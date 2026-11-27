@@ -173,6 +173,9 @@ Paginated seller requests, newest first. Row shape:
   "reference": null,
   "rejectionReason": null,
   "balanceSnapshot": "960.00",
+  "dueBy": "2026-11-20T10:00:00.000Z",
+  "overdue": false,
+  "paidLate": false,
   "createdAt": "2026-11-18T10:00:00.000Z",
   "processedAt": null
 }
@@ -258,10 +261,12 @@ Error codes: `400 VALIDATION_FAILED`, `404 NOT_FOUND`, `409 COMPLAINT_NOT_ALLOWE
 
 ## Admin: withdrawals and payouts
 
-### `GET /admin/withdrawals?status=PENDING`
+### `GET /admin/withdrawals?status=PENDING&due=soonest|overdue`
 
 Payout queue: the withdrawal row plus `seller { id, businessName, name }` and
 `balanceSnapshot`. Only seller-initiated rows (`requestedById != null`) are returned.
+`due=overdue` returns open requests past `dueBy`; `due=soonest` orders open requests by `dueBy`.
+Rows carry `dueBy`, `overdue` and `paidLate`.
 
 ### `POST /admin/withdrawals/:id/pay`
 
@@ -366,3 +371,66 @@ is limited to 5 requests/minute, returns `Cache-Control: no-store`, and writes t
 `404 NOT_FOUND` for a non-seller/manual payout, `422 WITHDRAWAL_DESTINATION_UNAVAILABLE` when the
 seller has no matching payout account. UI: masked list value + �Show payout details� ? password
 re-auth ? copy ? auto-hide after 60 seconds or navigation; the value is not put in a query cache.
+
+
+
+## Courier settlement and COD dues (Prompt 3 Parts A/B/E)
+
+### `POST /admin/courier/issues/:id/resolve-partial`
+
+```json
+{ "outcome": "DELIVERED", "note": "Rider delivered one of two bags" }
+```
+
+Admin-only; requires the single-use `x-settings-reauth` token for scope `courier.partial:<issueId>`. Only an OPEN `PARTIAL_DELIVERY` issue with a ShopOrder can be resolved. The order moves
+through SHIPPED if needed, then to DELIVERED (courier source, proof skipped) or FAILED_DELIVERY. The
+issue is marked RESOLVED with the note. A second call returns `400`; COD dues stay idempotent through
+`cod_dues:<shopOrderId>`.
+
+### `POST /admin/shops/:id/dues-grace` and `DELETE /admin/shops/:id/dues-grace`
+
+```json
+{ "days": 2, "reason": "Payment confirmed by bank" }
+```
+
+Keeps a shop visible above the COD dues limit for 1-30 days and records an audit entry. Deleting the
+grace re-evaluates visibility immediately. Neither endpoint changes the dues balance. When
+`dues.hideProductsAtLimit` is on, a shop at/over `wallet.codDuesLimit` is hidden from product,
+shop, category, search, wishlist, cart and checkout paths. The buyer sees the existing
+`SHOP_UNAVAILABLE` problem only; the reason is internal.
+
+### Withdrawal deadline
+
+New seller requests store `dueBy = requestedAt + withdrawal.payWithinHours`. Seller and admin rows expose
+`dueBy`, `overdue` and `paidLate`; paying after `dueBy` sets `paidLate=true`. An hourly job sends
+one due-soon reminder and one overdue notice, and does not change the payout state.
+
+
+
+## Steadfast payout reconciliation and delivery variance (Prompt 3 C/D)
+
+### `POST /admin/courier/payouts/sync`
+
+Queues one `PAYOUT_SYNC` durable job per ACTIVE connection. The job reads at most 5 pages and 20
+payment details, stops at the first already-known **complete** payout (`syncComplete=true`), skips non-ACTIVE connections and marks a
+401 connection INVALID. It never calls the real API from automation.
+
+### `GET /admin/courier/payouts?connectionId=&match=matched|unmatched&page=&limit=`
+
+Returns payout headers with raw times and raw JSON plus their lines. A line is MATCHED only when the
+invoice belongs to the same shop as the connection; foreign or unknown invoices stay UNMATCHED and
+open a `PAYOUT_LINE_UNMATCHED` issue. Matching can fill `courierDeliveryCharge` when the webhook did
+not, sets `courierPayoutCharge`, and opens `COD_AMOUNT_MISMATCH`, `PAID_NOT_DELIVERED` and
+`DELIVERED_NOT_PAID` issues. No payout path posts to the seller ledger.
+
+### `GET /admin/courier/variance?from=&to=&shopId=&lane=&origin=&destination=&quoteSource=&page=&limit=`
+
+Returns `{ rows, summary }`. Rows compare the Prompt 1 quote snapshot with the real courier charge
+for DELIVERED orders only. Summary has `count`, `shareAboveQuote`, `averageByLane` and
+`worstRoutes`. Rows include the Steadfast origin/destination ids for the prefilled override link.
+No balance is changed.
+
+The daily variance job alerts admins once per lane per week when at least 10 delivered orders in
+30 days average above `delivery.variance.alertAboveBdt`.
+
+Incomplete payout rows (header written, lines not finished) are reprocessed. Line upserts and issue dedupe make the retry safe; `syncComplete` is flipped only after every line and match effect succeeds.

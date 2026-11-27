@@ -11,6 +11,7 @@ import { encryptAesGcm } from "../src/common/utils/crypto";
 import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { Prisma } from "../src/generated/prisma/client";
+import { ShopAvailabilityService } from "../src/modules/availability/shop-availability.service";
 import { LedgerService } from "../src/modules/ledger/ledger.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
@@ -290,6 +291,8 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       .send({ amount: 600 })
       .expect(201);
     expect(withdrawal.body.data.status).toBe("PENDING");
+    expect(withdrawal.body.data.dueBy).toEqual(expect.any(String));
+    expect(withdrawal.body.data.overdue).toBe(false);
     balances = await ledger.balances(seller.profile.id);
     expect(balances.available.toFixed(2)).toBe("360.00");
     expect(balances.withdrawalReserved.toFixed(2)).toBe("600.00");
@@ -331,11 +334,25 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       .expect(400);
 
 
+    await prisma.payout.update({
+      where: { id: withdrawal.body.data.id },
+      data: { dueBy: new Date(Date.now() - 60_000) },
+    });
+    const overdue = await admin
+      .get(`${API}/admin/withdrawals?due=overdue`)
+      .expect(200);
+    expect(overdue.body.data[0].id).toBe(withdrawal.body.data.id);
+    expect(overdue.body.data[0].overdue).toBe(true);
+
     await admin
       .post(`${API}/admin/withdrawals/${withdrawal.body.data.id}/pay`)
       .set("Origin", ORIGIN)
       .send({ reference: "BKASH-REF-1" })
       .expect(200);
+    const paidPayout = await prisma.payout.findUniqueOrThrow({
+      where: { id: withdrawal.body.data.id },
+    });
+    expect(paidPayout.paidLate).toBe(true);
     balances = await ledger.balances(seller.profile.id);
     expect(balances.totalWithdrawn.toFixed(2)).toBe("600.00");
     expect(balances.withdrawalReserved.toFixed(2)).toBe("0.00");
@@ -513,7 +530,23 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
     expect(blocked.status).toBe(422);
     expect(blocked.body.error.code).toBe("PAYOUT_COD_DUES_BLOCKED");
 
+    const availability = app.get(ShopAvailabilityService);
+    await availability.refreshForShop(seller.shop.id);
+    await request(server).get(`${API}/products/${seller.product.slug}`).expect(404);
     const admin = await adminAgent();
+    const grace = await admin
+      .post(`${API}/admin/shops/${seller.shop.id}/dues-grace`)
+      .set("Origin", ORIGIN)
+      .send({ days: 2, reason: "Payment confirmed by bank" })
+      .expect(200);
+    expect(grace.body.data.hidden).toBe(false);
+    await request(server).get(`${API}/products/${seller.product.slug}`).expect(200);
+    await admin
+      .delete(`${API}/admin/shops/${seller.shop.id}/dues-grace`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    await request(server).get(`${API}/products/${seller.product.slug}`).expect(404);
+
     await admin
       .post(`${API}/admin/sellers/${seller.profile.id}/dues-payments`)
       .set("Origin", ORIGIN)
@@ -521,6 +554,8 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       .expect(200);
     balances = await ledger.balances(seller.profile.id);
     expect(balances.codDues.toFixed(2)).toBe("0.00");
+    await availability.refreshForShop(seller.shop.id);
+    await request(server).get(`${API}/products/${seller.product.slug}`).expect(200);
   });
 
   it("decides disputes: full refund posts refunds paid, reject returns funds", async () => {
@@ -841,5 +876,3 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
     });
   });
 });
-
-

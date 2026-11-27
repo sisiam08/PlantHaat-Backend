@@ -376,9 +376,17 @@ describe("Advance payments (real DB)", () => {
     const target = order.shopOrders.find((row: { shopId: string }) => row.shopId === shopA.shop.id);
     await customer.agent.post(`${API}/orders/shop-orders/${target.id}/cancel`).set("Origin", ORIGIN).send({ reason: "Changed mind" }).expect(200);
     const queue = await admin.get(`${API}/admin/advance-refunds`).expect(200);
-    expect(queue.body.data).toHaveLength(1);
-    expect(queue.body.data[0].amount).toBe("160");
-    const completed = await admin.post(`${API}/admin/advance-refunds/${queue.body.data[0].id}/complete`).set("Origin", ORIGIN).send({ refundTrxId: "REF12345" }).expect(200);
+    const cancellationRefund = queue.body.data.find(
+      (row: { reason: string }) => row.reason === "Changed mind",
+    );
+    expect(cancellationRefund?.amount).toBe("160");
+    expect(
+      queue.body.data.some(
+        (row: { reason: string; amount: string }) =>
+          row.reason === "Overpayment" && row.amount === "20",
+      ),
+    ).toBe(true);
+    const completed = await admin.post(`${API}/admin/advance-refunds/${cancellationRefund.id}/complete`).set("Origin", ORIGIN).send({ refundTrxId: "REF12345" }).expect(200);
     expect(completed.body.data.status).toBe("PARTIALLY_REFUNDED");
   });
 
@@ -445,4 +453,3 @@ describe("Advance payments (real DB)", () => {
     await admin.get(`${API}/advance-payments/orders/${order.id}`).expect(403);
   });
 });
-

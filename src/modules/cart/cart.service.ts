@@ -18,7 +18,11 @@ const CART_ITEM_INCLUDE = {
       product: {
         include: {
           images: { select: { url: true, isPrimary: true } },
-          shop: { include: { sellerProfile: { select: { status: true } } } },
+          shop: {
+            include: {
+              sellerProfile: { select: { status: true } },
+            },
+          },
         },
       },
     },
@@ -28,6 +32,7 @@ const CART_ITEM_INCLUDE = {
 interface CartIssue {
   code: string;
   available?: number;
+  reason?: string;
 }
 
 @Injectable()
@@ -53,10 +58,29 @@ export class CartService {
 
     const variant = await this.prisma.productVariant.findFirst({
       where: { id: dto.variantId, product: { deletedAt: null } },
-      select: { id: true, price: true },
+      select: {
+        id: true,
+        price: true,
+        product: {
+          select: {
+            shop: { select: { duesHidden: true, duesGraceUntil: true } },
+          },
+        },
+      },
     });
     if (!variant) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Variant not found");
+    }
+    const shop = variant.product.shop;
+    if (
+      shop.duesHidden &&
+      !(shop.duesGraceUntil && shop.duesGraceUntil.getTime() > Date.now())
+    ) {
+      throw AppException.unprocessable(
+        ErrorCode.SHOP_UNAVAILABLE,
+        "This shop is not accepting orders right now",
+        { reason: "DUES_LIMIT" },
+      );
     }
 
     const cart = await this.getOrCreateCart(userId);
@@ -148,6 +172,11 @@ export class CartService {
       }
       if (shop.status !== "ACTIVE" || shop.sellerProfile.status !== "APPROVED") {
         issues.push({ code: "SHOP_UNAVAILABLE" });
+      } else if (
+        shop.duesHidden &&
+        !(shop.duesGraceUntil && shop.duesGraceUntil.getTime() > Date.now())
+      ) {
+        issues.push({ code: "SHOP_UNAVAILABLE", reason: "DUES_LIMIT" });
       }
       if (variant.stockQty <= 0) {
         issues.push({ code: "OUT_OF_STOCK", available: 0 });
@@ -329,4 +358,3 @@ export class CartService {
     };
   }
 }
-

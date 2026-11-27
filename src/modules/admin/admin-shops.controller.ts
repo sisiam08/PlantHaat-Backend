@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -27,6 +28,7 @@ import {
   AdminShopSuspendDto,
 } from "./dto/admin-response.dto";
 import { AdminShopsService } from "./admin-shops.service";
+import { DuesGraceDto } from "./dto/dues-grace.dto";
 import { QueryShopsDto } from "./dto/query-shops.dto";
 import { SuspendDto } from "./dto/suspend.dto";
 
@@ -55,6 +57,29 @@ export class AdminShopsController {
   ) {
     await this.adminShops.suspend(id, dto.reason, actor, getRequestMeta(request));
     return { suspended: true };
+  }
+
+  @Post(":id/dues-grace")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Keep a shop visible above the COD dues limit" })
+  setDuesGrace(
+    @Param("id") id: string,
+    @Body() dto: DuesGraceDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() request: Request,
+  ) {
+    return this.adminShops.setDuesGrace(id, dto, actor, getRequestMeta(request));
+  }
+
+  @Delete(":id/dues-grace")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "End a COD dues grace window" })
+  clearDuesGrace(
+    @Param("id") id: string,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() request: Request,
+  ) {
+    return this.adminShops.clearDuesGrace(id, actor, getRequestMeta(request));
   }
 
   @Post(":id/reactivate")

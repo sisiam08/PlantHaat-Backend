@@ -425,3 +425,35 @@
 - **Duplicate names keep both ids.** Customer/seller selects de-duplicate by normalized name and keep the first id; the admin editor still lists every Steadfast id, so both remain resolvable and auditable.
 - **0 is the unset fallback sentinel.** The settings registry stores JSON numbers and cannot store null/NULL, so `delivery.fallback.* = 0` means unset (checkout blocked with `NO_RATE`, never a free charge). Negative and non-integer fallbacks are rejected.
 - **Settlement naming:** Prompt 2 = courier connection/booking/pickup/webhook/status; Prompt 3 = settlement/dues/reconciliation; Prompt 4 = tracking UI/manual tracking/dashboards.
+
+## 2026-11-27 Steadfast courier connection decisions
+
+- **Per-seller credentials, optional.** Each connection stores its own encrypted key/secret/token; `courier.steadfast.required` stays false. A seller without an ACTIVE connection keeps the manual flow unchanged.
+- **Booking is part of PACKED.** No separate retry button. The booking HTTP call happens outside the order transaction; one short lock creates the attempt, and the order only becomes PACKED after success. Unknown outcomes are reconciled by invoice (status/tracking) before a retry, never guessed.
+- **Courier is the status source for booked parcels.** Webhooks and polling share one pure mapper; approval-pending statuses never settle or move an order, and terminal states are sticky. Seller proof is not required for courier-confirmed delivery.
+- **Pickup and webhooks are durable jobs.** No new infrastructure; the existing scheduler processes `CourierJob` with `SKIP LOCKED`, backoff and 60-second polling floors. Webhook signatures are verified on the raw body and processing happens from the job table.
+- **Returns are courier-driven.** Cancellation requests a return; stock is not restored until the courier confirms receipt (auto only when the setting is on, otherwise seller confirmation). COD cancellations add a soft phone-risk note, never an auto-ban.
+
+
+## 2026-11-27 Settlement and dues decisions (Prompt 3 A/B/E)
+
+- **The platform line is generated server-side.** It is first in the note and is not editable by buyers/sellers; extra notes are optional suffixes. This prevents a seller note from hiding "full COD only / no partial delivery".
+- **Partial delivery is a manual admin outcome.** The courier signal opens an issue; only an admin records DELIVERED or FAILED with a note. The order still follows the state machine (PACKED -> SHIPPED -> terminal) and the ledger remains the idempotency guard.
+- **Dues visibility is a cached flag, not a second balance.** `Shop.duesHidden` is refreshed from the COD_DUES ledger after delivery, on grace changes and every five minutes. Public queries stay cheap and one code path decides visibility.
+- **Grace is visibility-only.** An admin grace window keeps the shop visible but never clears dues, blocks withdrawal rules or rewrites the ledger.
+- **Deadline is snapshotted.** `Payout.dueBy` is fixed when the seller requests, so changing the setting does not move existing promises. Overdue is computed for display; `paidLate` is stored when paid.
+
+
+## 2026-11-27 Payout reconciliation and variance decisions (Prompt 3 C/D)
+
+- **Raw first, parse defensively.** Payout header/line raw JSON and raw time strings are kept; malformed Steadfast times never crash a job.
+- **Reconciliation is informational.** It fills the actual charge, keeps webhook and payout values separately, flags conflicts and opens issues, but never posts to the ledger or gates a seller withdrawal.
+- **Connection-scoped matching.** A PH invoice is matched only to a ShopOrder in the same shop as the connection; foreign invoices stay unmatched.
+- **Variance lives in /admin/courier.** Payout reconciliation and delivery variance are courier operations, so the tabs sit together; the override action only prefills the existing delivery-rates form.
+- **Alerting is per lane, weekly.** The variance alert is notification-only and disabled by 0; no automatic rate change.
+
+
+## 2026-11-27 Payout sync completeness
+
+- **A complete payout is the idempotency boundary.** The header is created/updated first, every line is upserted, match effects run, then `syncComplete=true`. A crash before that flag leaves the payout eligible for the next run instead of permanently skipping it.
+- **Reprocessing is safe.** Lines are keyed by payout/invoice, order updates are assignments, and issues are deduped per order/type; the retry cannot duplicate money or issues.

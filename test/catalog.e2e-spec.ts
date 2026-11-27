@@ -295,7 +295,7 @@ describe("Catalog & addresses (e2e)", () => {
   describe("addresses", () => {
     it("creates, lists, updates, defaults and deletes addresses", async () => {
       const district = await prisma.district.create({
-        data: { name: "Dhaka", nameBn: "ঢাকা", division: "Dhaka" },
+        data: { name: "Chattogram", nameBn: "Chattogram", division: "Chattogram" },
       });
       const agent = request.agent(server);
       await agent.post(`${API}/auth/register`).send(registerPayload()).expect(201);
@@ -313,7 +313,7 @@ describe("Catalog & addresses (e2e)", () => {
         })
         .expect(201);
       expect(first.body.data.isDefault).toBe(true);
-      expect(first.body.data.district.name).toBe("Dhaka");
+      expect(first.body.data.district.name).toBe("Chattogram");
 
       const second = await agent
         .post(`${API}/addresses`)
@@ -374,7 +374,7 @@ describe("Catalog & addresses (e2e)", () => {
 
     it("returns 404 when accessing another user's address", async () => {
       const district = await prisma.district.create({
-        data: { name: "Dhaka", nameBn: "ঢাকা", division: "Dhaka" },
+        data: { name: "Chattogram", nameBn: "Chattogram", division: "Chattogram" },
       });
       const agentA = request.agent(server);
       await agentA.post(`${API}/auth/register`).send(registerPayload()).expect(201);

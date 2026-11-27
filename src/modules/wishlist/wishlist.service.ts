@@ -54,7 +54,16 @@ export class WishlistService {
               ratingAvg: true,
               ratingCount: true,
               deletedAt: true,
-              shop: { select: { id: true, name: true, slug: true, status: true } },
+              shop: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  status: true,
+                  duesHidden: true,
+                  duesGraceUntil: true,
+                },
+              },
             },
           },
         },
@@ -67,7 +76,10 @@ export class WishlistService {
       available:
         row.product.deletedAt === null &&
         row.product.status === "ACTIVE" &&
-        row.product.shop.status === "ACTIVE",
+        row.product.shop.status === "ACTIVE" &&
+        (!row.product.shop.duesHidden ||
+          (row.product.shop.duesGraceUntil !== null &&
+            row.product.shop.duesGraceUntil.getTime() > Date.now())),
       product: row.product,
     }));
     return paginate(data, total, page, limit);

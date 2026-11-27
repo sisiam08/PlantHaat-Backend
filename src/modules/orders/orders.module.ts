@@ -1,6 +1,7 @@
-import { Module } from "@nestjs/common";
+import { forwardRef, Module } from "@nestjs/common";
 
 import { CodRiskModule } from "../cod-risk/cod-risk.module";
+import { CourierModule } from "../courier/courier.module";
 import { DeliveryQuoteModule } from "../delivery-quote/delivery-quote.module";
 import { CommissionsModule } from "../commissions/commissions.module";
 import { NotificationsModule } from "../notifications/notifications.module";
@@ -21,6 +22,7 @@ import { SellerOrdersController } from "./seller-orders.controller";
     DeliveryQuoteModule,
     PaymentsModule,
     UploadsModule,
+    forwardRef(() => CourierModule),
   ],
   controllers: [
     CheckoutController,
@@ -33,4 +35,3 @@ import { SellerOrdersController } from "./seller-orders.controller";
   exports: [OrdersService],
 })
 export class OrdersModule {}
-

@@ -244,3 +244,24 @@ picked up by the release job because they have no `releaseAt`; their history sta
 ### 2026-11-25 Rocket and Upay (manual advance only)
 
 - `payment.rocket.enabled/number` and `payment.upay.enabled/number` were added; providers are included in the frozen intent snapshot and submission DTO. There is still no gateway SDK or webhook: PAID is reached only by admin verification of sender number + TrxID + amount. New providers default off with empty numbers; the enabled flag requires a valid BD receiving number. bKash/Nagad behavior is unchanged.
+
+
+## Settlement and dues edges (Prompt 3 A/B/E, 2026-11-27)
+
+- Courier booking notes are server-owned: platform line first, then buyer/seller suffixes within 480 chars. Partial delivery is an OPEN issue until an admin records DELIVERED/FAILED with a note; the order still passes through SHIPPED and the ledger key remains cod_dues:<shopOrderId>.
+- COD dues visibility is cached on Shop and refreshed from the ledger. A shop at/over the limit is hidden everywhere when dues.hideProductsAtLimit is on; an admin grace window keeps it visible without changing the balance. Buyers see SHOP_UNAVAILABLE, never a dues reason.
+- Payout.dueBy is snapshotted at request time from withdrawal.payWithinHours; overdue/paidLate are derived/stored without changing the payout state machine. Reminders are notification-only.
+
+
+
+## Payout reconciliation and variance (Prompt 3 C/D, 2026-11-27)
+
+- Steadfast payouts are stored raw first and parsed defensively. A payout header is unique per
+  connection/external id; lines are unique per payout/invoice. Times stay as raw strings because the
+  sample payloads contain malformed values.
+- Matching is scoped to the connection's shop. The webhook value wins for `courierDeliveryCharge`;
+  the payout value is kept separately and a conflict flag is raised. Reconciling never moves platform
+  or seller money; it only fills facts and opens admin issues.
+- The variance report is read-only and compares quote snapshot to actual charge. The override link
+  only prefills the existing admin form; it never applies a rate. Free delivery is labelled because
+  the customer paid zero delivery.

@@ -6,9 +6,12 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import type { AuthenticatedUser } from "../../common/types/authenticated-user";
 import { paginate, type PaginatedResult } from "../../common/types/paginated";
 import type { RequestMeta } from "../../common/utils/request-meta";
-import type { Prisma } from "../../generated/prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { ShopAvailabilityService } from "../availability/shop-availability.service";
+import { SettingsService } from "../settings/settings.service";
+import type { DuesGraceDto } from "./dto/dues-grace.dto";
 import type { QueryShopsDto } from "./dto/query-shops.dto";
 
 const SHOP_LIST_INCLUDE = {
@@ -20,6 +23,8 @@ export class AdminShopsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly availability: ShopAvailabilityService,
+    private readonly settings: SettingsService,
   ) {}
 
   async list(query: QueryShopsDto): Promise<PaginatedResult<unknown>> {
@@ -35,7 +40,50 @@ export class AdminShopsService {
       }),
       this.prisma.shop.count({ where }),
     ]);
-    return paginate(rows, total, page, limit);
+    const sellerIds = rows.map((row) => row.sellerProfile.id);
+    const [duesRows, codDuesLimit] = await Promise.all([
+      sellerIds.length
+        ? this.prisma.ledgerEntry.groupBy({
+            by: ["sellerProfileId"],
+            where: { sellerProfileId: { in: sellerIds }, account: "COD_DUES" },
+            _sum: { amount: true },
+          })
+        : Promise.resolve([]),
+      this.settings.getNumber("wallet.codDuesLimit"),
+    ]);
+    const dues = new Map(
+      duesRows.map((row) => [
+        row.sellerProfileId,
+        (row._sum.amount ?? new Prisma.Decimal(0)).negated().toFixed(2),
+      ]),
+    );
+    return paginate(
+      rows.map((row) => ({
+        ...row,
+        codDues: dues.get(row.sellerProfile.id) ?? "0.00",
+        codDuesLimit,
+      })),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  async setDuesGrace(
+    id: string,
+    dto: DuesGraceDto,
+    actor: AuthenticatedUser,
+    _meta: RequestMeta,
+  ) {
+    const shop = await this.getOrThrow(id);
+    const until = new Date(Date.now() + dto.days * 86_400_000);
+    const state = await this.availability.setGrace(shop.id, until, dto.reason, actor.id);
+    return { ...state, reason: dto.reason };
+  }
+
+  async clearDuesGrace(id: string, actor: AuthenticatedUser, _meta: RequestMeta) {
+    const shop = await this.getOrThrow(id);
+    return this.availability.clearGrace(shop.id, actor.id);
   }
 
   async suspend(

@@ -1,0 +1,619 @@
+import { createHmac } from "node:crypto";
+import { randomUUID } from "node:crypto";
+
+import { type INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import type { Server } from "node:http";
+import request from "supertest";
+
+import { AppModule } from "../src/app.module";
+import { configureApp } from "../src/app.setup";
+import { hashPassword } from "../src/common/utils/password";
+import { AppConfigService } from "../src/config/app-config.service";
+import { CourierJobsService } from "../src/modules/courier/courier-jobs.service";
+import { PrismaService } from "../src/prisma/prisma.service";
+import { resetDatabase } from "./cleanup";
+import { useTestDeliveryRates, mapDistrictToSteadfast } from "./delivery-fixtures";
+import { clearSettings } from "./settings-test-helper";
+import { startFakeSteadfast, type FakeSteadfastServer } from "./steadfast-fake-server";
+
+const API = "/api/v1";
+const ORIGIN = "http://localhost:3000";
+
+describe("Courier connection and booking (e2e)", () => {
+  let app: INestApplication;
+  let server: Server;
+  let prisma: PrismaService;
+  let fake: FakeSteadfastServer;
+  let categoryId: string;
+  let districtId: number;
+  let thanaId: string;
+
+  beforeAll(async () => {
+    fake = await startFakeSteadfast();
+    process.env.STEADFAST_BASE_URL = fake.url;
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    app = moduleRef.createNestApplication({ rawBody: true });
+    configureApp(app, app.get(AppConfigService), {
+      swagger: false,
+      helmet: false,
+      staticFiles: false,
+    });
+    await app.init();
+    server = app.getHttpServer() as Server;
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await fake.close();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    await clearSettings(app, prisma);
+    await useTestDeliveryRates(app, prisma);
+    const category = await prisma.category.create({
+      data: { name: "Plants", slug: `plants-${randomUUID()}`, isActive: true },
+    });
+    categoryId = category.id;
+    const district = await prisma.district.create({
+      data: {
+        name: "Dhaka",
+        nameBn: "ঢাকা",
+        division: "Dhaka",
+        insideDhaka: true,
+      },
+    });
+    districtId = district.id;
+    const thana = await prisma.thana.create({
+      data: {
+        name: "Mirpur",
+        districtId,
+        dhakaZone: "CITY",
+        steadfastPoliceStationId: 910001,
+      },
+    });
+    thanaId = thana.id;
+    await mapDistrictToSteadfast(prisma, districtId, 1);
+    fake.state.parcels.clear();
+    fake.state.pickups.clear();
+    fake.state.failBooking = null;
+    fake.state.payments.clear();
+  });
+
+  async function createShop() {
+    const id = randomUUID();
+    const user = await prisma.user.create({
+      data: {
+        email: `seller_${id}@example.com`,
+        name: "Seller",
+        passwordHash: await hashPassword("SellerPass1!"),
+        role: "SELLER",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const profile = await prisma.sellerProfile.create({
+      data: {
+        userId: user.id,
+        businessName: `Shop ${id}`,
+        contactPhone: "01712345678",
+        businessAddress: "addr",
+        status: "APPROVED",
+        verifiedAt: new Date(),
+      },
+    });
+    const shop = await prisma.shop.create({
+      data: {
+        sellerProfileId: profile.id,
+        name: `Shop ${id}`,
+        slug: `shop-${id}`,
+        status: "ACTIVE",
+        approvedAt: new Date(),
+        district: "Dhaka",
+        pickupDistrictId: districtId,
+        pickupThanaId: thanaId,
+      },
+    });
+    await prisma.shopDeliveryZone.create({
+      data: {
+        shopId: shop.id,
+        name: "Zone",
+        charge: 60,
+        districts: { create: [{ districtId }] },
+      },
+    });
+    const product = await prisma.product.create({
+      data: {
+        shopId: shop.id,
+        categoryId,
+        name: "Test Plant",
+        slug: `plant-${id}`,
+        description: "desc",
+        status: "ACTIVE",
+        publishedAt: new Date(),
+        minPrice: 500,
+        maxPrice: 500,
+        inStock: true,
+      },
+    });
+    const variant = await prisma.productVariant.create({
+      data: { productId: product.id, name: "Standard", price: 500, stockQty: 10 },
+    });
+    const agent = request.agent(server);
+    const login = await agent
+      .post(`${API}/auth/login`)
+      .set("Origin", ORIGIN)
+      .send({ email: user.email, password: "SellerPass1!" })
+      .expect(200);
+    void login;
+    return { shop, product, variant, agent };
+  }
+
+  async function createOrder(shop: Awaited<ReturnType<typeof createShop>>) {
+    const email = `customer_${randomUUID()}@example.com`;
+    const buyer = request.agent(server);
+    const reg = await buyer
+      .post(`${API}/auth/register`)
+      .send({ email, password: "Str0ngPass1!", name: "Customer" })
+      .expect(201);
+    const userId = reg.body.data.user.id as string;
+    await prisma.user.update({
+      where: { id: userId },
+      data: { emailVerifiedAt: new Date() },
+    });
+    const address = await prisma.address.create({
+      data: {
+        userId,
+        recipientName: "Customer",
+        phone: "01712345678",
+        districtId,
+        thanaId,
+        area: "Mirpur",
+        addressLine: "House 1",
+        isDefault: true,
+      },
+    });
+    await buyer
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 })
+      .expect(200);
+    const order = await buyer
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: address.id, paymentMethod: "COD" })
+      .expect(200);
+    return {
+      orderId: order.body.data.id as string,
+      shopOrderId: order.body.data.shopOrders[0].id as string,
+      buyer,
+    };
+  }
+
+  async function connect(agent: ReturnType<typeof request.agent>, key = "good-key") {
+    return agent
+      .put(`${API}/seller/courier/connection`)
+      .set("Origin", ORIGIN)
+      .send({ apiKey: key, secretKey: "good-secret" });
+  }
+
+  async function adminAgent() {
+    const email = `admin_${randomUUID().slice(0, 8)}@example.com`;
+    await prisma.user.create({
+      data: {
+        email,
+        name: "Admin",
+        passwordHash: await hashPassword("AdminStr0ng1!"),
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const agent = request.agent(server);
+    await agent
+      .post(`${API}/auth/login`)
+      .send({ email, password: "AdminStr0ng1!" })
+      .expect(200);
+    return agent;
+  }
+
+  it("stores nothing for a bad key and does not retry", async () => {
+    const shop = await createShop();
+    const response = await connect(shop.agent, "bad");
+    expect(response.status).toBe(401);
+    expect(await prisma.courierConnection.count()).toBe(0);
+  });
+
+  it("books on PACKED, requests pickup, and keeps CONFIRMED on a courier validation error", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    expect(connected.status).toBe(200);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-1",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Test pickup address",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const { shopOrderId } = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+
+    const packed = await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+    expect(packed.body.data.status).toBe("PACKED");
+    expect(packed.body.data.courierBookingStatus).toBe("BOOKED");
+    expect(packed.body.data.courierInvoice).toBeTruthy();
+    expect(fake.state.parcels.size).toBe(1);
+
+    await app.get(CourierJobsService).processDue();
+    const pickup = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+    });
+    expect(pickup.courierPickupStatus).toBe("REQUESTED");
+    expect(fake.state.pickups.size).toBe(1);
+
+    const second = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${second.shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    fake.state.failBooking = { error: ["INVALID_RECIPIENT_PHONE"] };
+    const failed = await shop.agent
+      .post(`${API}/seller/orders/${second.shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" });
+    expect(failed.status).toBe(400);
+    expect(failed.body.error.code).toBe("COURIER_BOOKING_REFUSED");
+    const unchanged = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: second.shopOrderId },
+    });
+    expect(unchanged.status).toBe("CONFIRMED");
+    expect(unchanged.courierBookingStatus).toBe("NOT_BOOKED");
+  });
+
+  it("accepts a signed webhook and moves PACKED to DELIVERED through SHIPPED", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-2",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Test pickup address",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const { shopOrderId } = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+    const order = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+    });
+    const invoice = order.courierInvoice!;
+    const body = {
+      notification_type: "delivery_status",
+      consignment_id: Number(order.courierConsignmentId),
+      invoice,
+      cod_amount: 560,
+      status: "delivered",
+      delivery_charge: 65,
+      tracking_message: "Delivered",
+      updated_at: new Date().toISOString(),
+    };
+    const raw = JSON.stringify(body);
+    const signature = createHmac("sha256", token).update(raw).digest("hex");
+    const webhook = await request(server)
+      .post(`${API}/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", signature)
+      .set("Idempotency-Key", randomUUID())
+      .set("Content-Type", "application/json")
+      .send(raw);
+    expect(webhook.status).toBe(200);
+    await app.get(CourierJobsService).processDue();
+    const delivered = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+    });
+    expect(delivered.status).toBe("DELIVERED");
+    expect(delivered.deliveredAtSource).toBe("COURIER");
+    expect(delivered.courierDeliveryCharge?.toString()).toBe("65");
+    const history = await prisma.orderStatusHistory.findMany({
+      where: { shopOrderId },
+      orderBy: { createdAt: "asc" },
+    });
+    expect(history.map((row) => row.toStatus)).toContain("SHIPPED");
+    expect(history.map((row) => row.toStatus)).toContain("DELIVERED");
+  });
+
+  it("resolves a partial-delivery issue once and posts COD dues once", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-2",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Test pickup address",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    void connected;
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const issue = await prisma.courierIssue.create({
+      data: {
+        shopOrderId,
+        type: "PARTIAL_DELIVERY",
+        status: "OPEN",
+        details: { rawStatus: "partial_delivered" },
+      },
+    });
+    const admin = await adminAgent();
+    const reauth = await admin
+      .post(`${API}/admin/settings/reauth`)
+      .set("Origin", ORIGIN)
+      .send({ keys: [`courier.partial:${issue.id}`], password: "AdminStr0ng1!" })
+      .expect(200);
+    const resolved = await admin
+      .post(`${API}/admin/courier/issues/${issue.id}/resolve-partial`)
+      .set("Origin", ORIGIN)
+      .set("x-settings-reauth", reauth.body.data.token as string)
+      .send({ outcome: "DELIVERED", note: "Rider delivered one of two bags" })
+      .expect(200);
+    expect(resolved.body.data.status).toBe("RESOLVED");
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    expect(order.status).toBe("DELIVERED");
+    expect(order.deliveredAtSource).toBe("COURIER");
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { account: "COD_DUES", shopOrderId },
+      }),
+    ).toBe(1);
+    const secondReauth = await admin
+      .post(`${API}/admin/settings/reauth`)
+      .set("Origin", ORIGIN)
+      .send({ keys: [`courier.partial:${issue.id}`], password: "AdminStr0ng1!" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/courier/issues/${issue.id}/resolve-partial`)
+      .set("Origin", ORIGIN)
+      .set("x-settings-reauth", secondReauth.body.data.token as string)
+      .send({ outcome: "DELIVERED", note: "Rider delivered one of two bags" })
+      .expect(400);
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { account: "COD_DUES", shopOrderId },
+      }),
+    ).toBe(1);
+  });
+
+  it("syncs Steadfast payouts, flags mismatches and stores unmatched lines", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-payout",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Payout test pickup",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const { shopOrderId } = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const invoice = order.courierInvoice!;
+    fake.state.payments.set(7001, {
+      payment_id: 7001,
+      amount: Number(order.total) + 10,
+      method: "BKASH",
+      due_bills: 1,
+      paid_bills: 1,
+      charges: 10,
+      total: Number(order.total),
+      status_label: "paid",
+      created_at: "2026-11-20T11:64:22",
+      ready_at: "not-a-time",
+      paid_at: null,
+      bills: [
+        {
+          invoice,
+          cod_amount: Number(order.total) + 5,
+          delivery_charge: 75,
+        },
+      ],
+    });
+    const admin = await adminAgent();
+    await admin.post(`${API}/admin/courier/payouts/sync`).set("Origin", ORIGIN).expect(200);
+    await app.get(CourierJobsService).processDue();
+
+    const payout = await prisma.courierPayout.findFirstOrThrow({
+      where: { externalId: "7001" },
+      include: { lines: true },
+    });
+    expect(payout.rawCreatedAt).toBe("2026-11-20T11:64:22");
+    expect(payout.lines).toHaveLength(1);
+    expect(payout.lines[0].matchState).toBe("MATCHED");
+    const synced = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    expect(synced.courierPayoutCharge?.toString()).toBe("75");
+    expect(synced.courierDeliveryCharge?.toString()).toBe("75");
+    expect(synced.courierChargeConflict).toBe(false);
+    const issueTypes = (
+      await prisma.courierIssue.findMany({
+        where: { shopOrderId, status: "OPEN" },
+        select: { type: true },
+      })
+    ).map((row) => row.type);
+    expect(issueTypes).toContain("COD_AMOUNT_MISMATCH");
+    expect(issueTypes).toContain("PAID_NOT_DELIVERED");
+
+    fake.state.payments.set(7002, {
+      payment_id: 7002,
+      amount: 100,
+      method: "BKASH",
+      bills: [{ invoice: "PH-FOREIGN-1", cod_amount: 90, delivery_charge: 60 }],
+    });
+    await admin.post(`${API}/admin/courier/payouts/sync`).set("Origin", ORIGIN).expect(200);
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { type: "PAYOUT_LINE_UNMATCHED", status: "OPEN" },
+      }),
+    ).toBe(1);
+    const list = await admin.get(`${API}/admin/courier/payouts?limit=10`).expect(200);
+    expect(list.body.data.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reprocesses an incomplete payout without duplicate issues", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-incomplete",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Incomplete payout pickup",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const connection = await prisma.courierConnection.findFirstOrThrow({
+      where: { shopId: shop.shop.id },
+    });
+    const incomplete = await prisma.courierPayout.create({
+      data: {
+        connectionId: connection.id,
+        externalId: "7003",
+        raw: { partial: true },
+        syncComplete: false,
+      },
+    });
+    fake.state.payments.set(7003, {
+      payment_id: 7003,
+      amount: Number(order.total),
+      method: "BKASH",
+      bills: [
+        {
+          invoice: order.courierInvoice!,
+          cod_amount: Number(order.total) + 7,
+          delivery_charge: 80,
+        },
+      ],
+    });
+    const admin = await adminAgent();
+    await admin.post(`${API}/admin/courier/payouts/sync`).set("Origin", ORIGIN).expect(200);
+    await app.get(CourierJobsService).processDue();
+    const completed = await prisma.courierPayout.findUniqueOrThrow({
+      where: { id: incomplete.id },
+      include: { lines: true },
+    });
+    expect(completed.syncComplete).toBe(true);
+    expect(completed.lines).toHaveLength(1);
+    const issueCount = await prisma.courierIssue.count({
+      where: { shopOrderId, status: "OPEN" },
+    });
+    expect(issueCount).toBe(2);
+    await admin.post(`${API}/admin/courier/payouts/sync`).set("Origin", ORIGIN).expect(200);
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierPayoutLine.count({ where: { payoutId: incomplete.id } }),
+    ).toBe(1);
+    expect(
+      await prisma.courierIssue.count({ where: { shopOrderId, status: "OPEN" } }),
+    ).toBe(issueCount);
+  });
+
+  it("flags a delivered COD order that Steadfast never paid", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-unpaid",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Unpaid test pickup",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED", "DELIVERED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    await prisma.shopOrder.update({
+      where: { id: shopOrderId },
+      data: { deliveredAt: new Date(Date.now() - 20 * 86_400_000) },
+    });
+    const admin = await adminAgent();
+    await admin.post(`${API}/admin/courier/payouts/sync`).set("Origin", ORIGIN).expect(200);
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId, type: "DELIVERED_NOT_PAID", status: "OPEN" },
+      }),
+    ).toBe(1);
+  });
+});
+
+
+
+
+
+
+
+
+
+

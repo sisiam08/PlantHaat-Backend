@@ -5,6 +5,13 @@ export class CartItemIssueDto {
   code!: string;
   @ApiProperty({ required: false, nullable: true, type: Number })
   available?: number;
+  @ApiProperty({
+    required: false,
+    nullable: true,
+    type: String,
+    description: "Optional reason, e.g. DUES_LIMIT",
+  })
+  reason?: string;
 }
 
 export class CartItemDto {

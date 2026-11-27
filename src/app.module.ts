@@ -18,6 +18,7 @@ import { AdminModule } from "./modules/admin/admin.module";
 import { AnalyticsModule } from "./modules/analytics/analytics.module";
 import { AnnouncementsModule } from "./modules/announcements/announcements.module";
 import { AuditModule } from "./modules/audit/audit.module";
+import { AvailabilityModule } from "./modules/availability/availability.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { CartModule } from "./modules/cart/cart.module";
 import { ClientIpModule } from "./common/client-ip/client-ip.module";
@@ -26,6 +27,7 @@ import { CategoriesModule } from "./modules/categories/categories.module";
 import { CommissionsModule } from "./modules/commissions/commissions.module";
 import { ComplaintsModule } from "./modules/complaints/complaints.module";
 import { ContentModule } from "./modules/content/content.module";
+import { CourierModule } from "./modules/courier/courier.module";
 import { DeliveryQuoteModule } from "./modules/delivery-quote/delivery-quote.module";
 import { HealthModule } from "./modules/health/health.module";
 import { LedgerModule } from "./modules/ledger/ledger.module";
@@ -78,6 +80,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     AddressesModule,
     NotificationsModule,
     SettingsModule,
+    AvailabilityModule,
     SellersModule,
     ProductsModule,
     QaModule,
@@ -103,6 +106,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     AuthModule,
     HealthModule,
     PaymentsModule,
+    CourierModule,
   ],
   providers: [
     {
@@ -124,4 +128,3 @@ import { PrismaModule } from "./prisma/prisma.module";
   ],
 })
 export class AppModule {}
-

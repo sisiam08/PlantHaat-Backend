@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron, CronExpression } from "@nestjs/schedule";
 
 import { resolvePagination } from "../../common/dto/pagination-query.dto";
 import { AppException } from "../../common/errors/app.exception";
@@ -36,6 +37,8 @@ function maskAccount(method: PayoutMethod, number: string): string {
 
 @Injectable()
 export class WalletService {
+  private readonly logger = new Logger(WalletService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
@@ -89,6 +92,7 @@ export class WalletService {
           await this.settings.getNumber("payout.maxPendingRequests"),
         ),
         codDuesLimit: Number(await this.settings.getNumber("wallet.codDuesLimit")),
+        payWithinHours: Number(await this.settings.getNumber("withdrawal.payWithinHours")),
         processingText: await this.settings.get<string>("payout.processingText"),
       },
     };
@@ -290,6 +294,8 @@ export class WalletService {
           `You already have ${pending} pending withdrawal request(s)`,
         );
       }
+      const dueHours = await this.settings.getNumber("withdrawal.payWithinHours");
+      const dueBy = new Date(Date.now() + dueHours * 3_600_000);
       const payout = await tx.payout.create({
         data: {
           payoutNumber: generatePayoutNumber(),
@@ -301,6 +307,7 @@ export class WalletService {
           requestedById: userId,
           balanceSnapshot: balances.available,
           idempotencyKey: idempotencyKey ?? null,
+          dueBy,
           note: "Seller withdrawal request",
         },
       });
@@ -368,15 +375,22 @@ export class WalletService {
     query: QueryWithdrawalsDto,
   ) {
     const { page, limit, skip } = resolvePagination(query);
+    const dueFilter =
+      query.due === "overdue"
+        ? { status: { in: ["PENDING", "PROCESSING"] as never }, dueBy: { lt: new Date() } }
+        : query.due === "soonest"
+          ? { status: { in: ["PENDING", "PROCESSING"] as never }, dueBy: { not: null } }
+          : {};
     const where: Prisma.PayoutWhereInput = {
       ...(scope.sellerProfileId ? { sellerProfileId: scope.sellerProfileId } : {}),
       ...(scope.requestedOnly ? { requestedById: { not: null } } : {}),
       ...(query.status ? { status: query.status as never } : {}),
+      ...dueFilter,
     };
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.payout.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: query.due === "soonest" ? { dueBy: "asc" } : { createdAt: "desc" },
         skip,
         take: limit,
         include: {
@@ -476,13 +490,15 @@ export class WalletService {
           "Only pending withdrawals can be paid",
         );
       }
+      const paidAt = new Date();
       const updated = await tx.payout.update({
         where: { id },
         data: {
           status: "PAID",
           reference: dto.reference,
-          processedAt: new Date(),
+          processedAt: paidAt,
           processedById: actor.id,
+          paidLate: payout.dueBy ? paidAt > payout.dueBy : false,
         },
       });
       await this.ledger.postBatch(tx, `withdrawal_paid:${id}`, [
@@ -593,6 +609,73 @@ export class WalletService {
     return this.toWithdrawal(rejected);
   }
 
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async notifyWithdrawalDeadlines(): Promise<void> {
+    const now = new Date();
+    const soonHours = await this.settings.getNumber("payout.dueSoonHours");
+    const soonBy = new Date(now.getTime() + soonHours * 3_600_000);
+    const open = await this.prisma.payout.findMany({
+      where: {
+        status: { in: ["PENDING", "PROCESSING"] },
+        dueBy: { not: null },
+      },
+      select: {
+        id: true,
+        payoutNumber: true,
+        sellerProfileId: true,
+        dueBy: true,
+        dueReminderSentAt: true,
+        overdueNotifiedAt: true,
+        sellerProfile: { select: { userId: true } },
+      },
+      take: 500,
+    });
+    let reminded = 0;
+    let overdue = 0;
+    for (const payout of open) {
+      if (!payout.dueBy) continue;
+      if (payout.dueBy < now && !payout.overdueNotifiedAt) {
+        await this.notifications.create({
+          userId: payout.sellerProfile.userId,
+          type: "PAYOUT_PROCESSED",
+          title: "Withdrawal past its due time",
+          body: "Your withdrawal is past its due time. Support has been notified.",
+          data: { payoutId: payout.id },
+        });
+        await this.notifications.createForAdmins({
+          type: "PAYOUT_PROCESSED",
+          title: "Withdrawal overdue",
+          body: `Withdrawal ${payout.payoutNumber} is past its due time.`,
+          data: { payoutId: payout.id },
+        });
+        await this.prisma.payout.update({
+          where: { id: payout.id },
+          data: { overdueNotifiedAt: now },
+        });
+        overdue += 1;
+        continue;
+      }
+      if (payout.dueBy > now && payout.dueBy < soonBy && !payout.dueReminderSentAt) {
+        await this.notifications.create({
+          userId: payout.sellerProfile.userId,
+          type: "PAYOUT_PROCESSED",
+          title: "Withdrawal due soon",
+          body: "Your withdrawal is due soon. It will be paid within the deadline shown.",
+          data: { payoutId: payout.id },
+        });
+        await this.prisma.payout.update({
+          where: { id: payout.id },
+          data: { dueReminderSentAt: now },
+        });
+        reminded += 1;
+      }
+    }
+    if (reminded || overdue) {
+      this.logger.log(`Withdrawal deadline notices: ${reminded} due soon, ${overdue} overdue`);
+    }
+  }
+
   private async notifySeller(sellerProfileId: string, title: string, body: string, data: unknown) {
     const profile = await this.prisma.sellerProfile.findUnique({
       where: { id: sellerProfileId },
@@ -620,6 +703,8 @@ export class WalletService {
     rejectionReason: string | null;
     requestedById: string | null;
     balanceSnapshot: Prisma.Decimal | null;
+    dueBy: Date | null;
+    paidLate: boolean;
     createdAt: Date;
     processedAt: Date | null;
   }) {
@@ -635,6 +720,9 @@ export class WalletService {
       rejectionReason: row.rejectionReason,
       requestedById: row.requestedById,
       balanceSnapshot: row.balanceSnapshot?.toFixed(2) ?? null,
+      dueBy: row.dueBy?.toISOString() ?? null,
+      overdue: row.dueBy ? row.dueBy.getTime() < Date.now() && ["PENDING", "PROCESSING"].includes(row.status) : false,
+      paidLate: row.paidLate,
       createdAt: row.createdAt.toISOString(),
       processedAt: row.processedAt?.toISOString() ?? null,
     };

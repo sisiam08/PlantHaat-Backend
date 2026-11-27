@@ -104,6 +104,7 @@ export class SearchService {
         WHERE p."status" = 'ACTIVE'
           AND p."deletedAt" IS NULL
           AND s."status" = 'ACTIVE'
+          AND s."duesHidden" = FALSE
           AND sp."status" = 'APPROVED'
       )
       SELECT "name", "name_bn", "slug", "image_url", "min_price", "instock"
@@ -137,6 +138,7 @@ export class SearchService {
       FROM "Shop" s
       JOIN "SellerProfile" sp ON sp."id" = s."sellerProfileId"
       WHERE s."status" = 'ACTIVE'
+        AND s."duesHidden" = FALSE
         AND sp."status" = 'APPROVED'
         AND (similarity(s."name", ${q}) > 0.09 OR s."name" ILIKE ${pattern})
       ORDER BY (s."name" ILIKE ${pattern}) DESC, similarity(s."name", ${q}) DESC, s."name" ASC

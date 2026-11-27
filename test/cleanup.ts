@@ -2,6 +2,14 @@ import type { PrismaService } from "../src/prisma/prisma.service";
 
 /** Deletes rows in dependency order so Restrict foreign keys never block. */
 export async function resetDatabase(prisma: PrismaService): Promise<void> {
+  await prisma.courierPayoutLine.deleteMany();
+  await prisma.courierPayout.deleteMany();
+  await prisma.courierIssue.deleteMany();
+  await prisma.courierJob.deleteMany();
+  await prisma.courierWebhookEvent.deleteMany();
+  await prisma.courierTrackingEvent.deleteMany();
+  await prisma.courierBookingAttempt.deleteMany();
+  await prisma.deliveryVarianceAlert.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.courierQuoteCache.deleteMany();
   await prisma.uploadedAsset.deleteMany();

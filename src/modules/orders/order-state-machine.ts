@@ -12,12 +12,12 @@ const TRANSITIONS: Record<OrderStatus, Partial<Record<OrderStatus, OrderActor[]>
     CANCELLED: ["SELLER", "ADMIN"],
   },
   PACKED: {
-    SHIPPED: ["SELLER"],
+    SHIPPED: ["SELLER", "SYSTEM"],
     CANCELLED: ["SELLER", "ADMIN"],
   },
   SHIPPED: {
-    DELIVERED: ["SELLER", "ADMIN"],
-    FAILED_DELIVERY: ["SELLER", "ADMIN"],
+    DELIVERED: ["SELLER", "ADMIN", "SYSTEM"],
+    FAILED_DELIVERY: ["SELLER", "ADMIN", "SYSTEM"],
     // Admin bulk-cancel when a seller is suspended.
     CANCELLED: ["ADMIN"],
   },

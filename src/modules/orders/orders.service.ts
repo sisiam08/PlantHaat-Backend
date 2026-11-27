@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Cron, CronExpression } from "@nestjs/schedule";
 
@@ -17,7 +17,12 @@ import { generateOrderNumber, toShopOrderNumber } from "../../common/utils/order
 import { Prisma } from "../../generated/prisma/client";
 import type { CodRiskStatus, OrderStatus } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ShopAvailabilityService } from "../availability/shop-availability.service";
 import { CodRiskService } from "../cod-risk/cod-risk.service";
+import {
+  CourierBookingService,
+  type CourierBookingResult,
+} from "../courier/courier-booking.service";
 import { CommissionsService } from "../commissions/commissions.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { MailService } from "../mail/mail.service";
@@ -42,6 +47,22 @@ import type { QueryOrdersDto } from "./dto/query-orders.dto";
 import type { QueryStuckOrdersDto } from "./dto/query-stuck-orders.dto";
 import type { TransitionOrderDto } from "./dto/transition-order.dto";
 import { canTransition, type OrderActor } from "./order-state-machine";
+
+export interface CourierTransitionOptions {
+  deliveredAt?: Date;
+  deliveredAtSource?: "COURIER" | "SELLER";
+  skipDeliveryProof?: boolean;
+  suppressRestock?: boolean;
+  returnHandled?: boolean;
+  softCodCancellation?: boolean;
+  courier?: {
+    rawStatus?: string | null;
+    statusAt?: Date;
+    deliveryCharge?: Prisma.Decimal | null;
+    reportedCod?: Prisma.Decimal | null;
+    returnStatus?: string | null;
+  };
+}
 
 interface LineGroup {
   shopId: string;
@@ -82,6 +103,8 @@ export class OrdersService {
     private readonly payments: PaymentsService,
     private readonly uploads: UploadsService,
     private readonly deliveryQuote: DeliveryQuoteService,
+    private readonly courierBooking: CourierBookingService,
+    @Optional() private readonly availability?: ShopAvailabilityService,
   ) {}
 
   async checkout(customerId: string, dto: CheckoutDto, idempotencyKey: string | undefined) {
@@ -178,6 +201,17 @@ export class OrdersService {
         problems.push({ variantId: variant.id, code: "SHOP_UNAVAILABLE" });
         continue;
       }
+      if (
+        shop.duesHidden &&
+        !(shop.duesGraceUntil && shop.duesGraceUntil.getTime() > Date.now())
+      ) {
+        problems.push({
+          variantId: variant.id,
+          code: "SHOP_UNAVAILABLE",
+          reason: "DUES_LIMIT",
+        });
+        continue;
+      }
       if (shop.isOnVacation) {
         problems.push({ variantId: variant.id, code: "SHOP_ON_VACATION" });
         continue;
@@ -241,6 +275,21 @@ export class OrdersService {
         extraChargeAfterQty: product.extraChargeAfterQty,
         extraChargePerUnit: product.extraChargePerUnit,
       });
+    }
+
+    if (await this.settings.getBoolean("courier.steadfast.required")) {
+      for (const group of groups.values()) {
+        const connection = await this.prisma.courierConnection.findFirst({
+          where: { shopId: group.shopId, status: "ACTIVE" },
+          select: { id: true },
+        });
+        if (!connection) {
+          problems.push({
+            variantId: group.lines[0]?.variantId ?? "",
+            code: ErrorCode.COURIER_CONNECTION_REQUIRED,
+          });
+        }
+      }
     }
 
     for (const group of groups.values()) {
@@ -474,6 +523,7 @@ export class OrdersService {
               contactPhone: parent.order.contactPhone,
               shippingDistrictId: parent.order.shippingDistrictId,
               shippingDistrictName: parent.order.shippingDistrictName,
+              shippingThanaName: parent.order.shippingThanaName,
               shippingArea: parent.order.shippingArea,
               shippingAddressLine: parent.order.shippingAddressLine,
               shippingPostalCode: parent.order.shippingPostalCode,
@@ -626,6 +676,7 @@ export class OrdersService {
       phone: string;
       districtId: number;
       district: { name: string };
+      thana?: { name: string } | null;
       area: string;
       addressLine: string;
       postalCode: string | null;
@@ -654,6 +705,7 @@ export class OrdersService {
               contactPhone: address.phone,
               shippingDistrictId: address.districtId,
               shippingDistrictName: address.district.name,
+              shippingThanaName: address.thana?.name ?? null,
               shippingArea: address.area,
               shippingAddressLine: address.addressLine,
               shippingPostalCode: address.postalCode,
@@ -905,6 +957,20 @@ export class OrdersService {
 
   async transitionByAdmin(shopOrderId: string, dto: TransitionOrderDto) {
     return this.transition(null, "ADMIN", shopOrderId, dto);
+  }
+
+  async applyCourierTransition(
+    shopOrderId: string,
+    status: OrderStatus,
+    options: CourierTransitionOptions & { note?: string } = {},
+  ) {
+    return this.transition(
+      null,
+      "SYSTEM",
+      shopOrderId,
+      { status, note: options.note },
+      options,
+    );
   }
 
   async cancelByCustomer(customerId: string, shopOrderId: string, dto: CancelOrderDto) {
@@ -1299,6 +1365,7 @@ export class OrdersService {
     actorRole: OrderActor,
     shopOrderId: string,
     dto: TransitionOrderDto,
+    options: CourierTransitionOptions = {},
   ) {
     const shopOrder = await this.prisma.shopOrder.findUnique({
       where: { id: shopOrderId },
@@ -1351,6 +1418,11 @@ export class OrdersService {
       );
     }
 
+    let courierBooking: CourierBookingResult | null = null;
+    if (to === "PACKED" && from === "CONFIRMED" && !options.deliveredAtSource) {
+      courierBooking = await this.courierBooking.prepare(shopOrderId);
+    }
+
     const proofUrls = [...new Set(dto.deliveryProofUrls ?? [])];
     if (proofUrls.length > 3) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "At most 3 delivery proofs are allowed");
@@ -1359,7 +1431,9 @@ export class OrdersService {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Delivery proof is only accepted when marking DELIVERED");
     }
     if (to === "DELIVERED") {
-      const proofRequired = await this.settings.getBoolean("order.deliveryProofRequired");
+      const proofRequired = options.skipDeliveryProof
+        ? false
+        : await this.settings.getBoolean("order.deliveryProofRequired");
       if (proofRequired && proofUrls.length === 0) {
         throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "A delivery proof photo is required");
       }
@@ -1369,8 +1443,16 @@ export class OrdersService {
     }
 
     const cancelling = to === "CANCELLED";
-    const restock = cancelling && shouldRestock(from, dto.restock);
-    const deliveredAt = to === "DELIVERED" ? new Date() : null;
+    if (cancelling && shopOrder.courierBookingStatus === "BOOKED" && !options.returnHandled) {
+      await this.courierBooking.requestReturn(
+        shopOrderId,
+        dto.note ?? "Order cancelled by " + actorRole.toLowerCase(),
+      );
+    }
+    const restock =
+      cancelling && !options.suppressRestock && shouldRestock(from, dto.restock);
+    const deliveredAt =
+      to === "DELIVERED" ? (options.deliveredAt ?? new Date()) : null;
     const releaseAt =
       to === "DELIVERED" && shopOrder.order.paymentMethod === "ADVANCE"
         ? await this.ledger.releaseAtFor(deliveredAt as Date)
@@ -1383,7 +1465,45 @@ export class OrdersService {
           status: to,
           ...timestampFor(to),
           ...(to === "DELIVERED"
-            ? { deliveredAt, deliveryVerifiedById: actorId, releaseAt }
+            ? {
+                deliveredAt,
+                deliveryVerifiedById: actorId,
+                releaseAt,
+                deliveredAtSource: options.deliveredAtSource ?? "SELLER",
+              }
+            : {}),
+          ...(courierBooking
+            ? {
+                courierProvider: "STEADFAST" as const,
+                courierBookingStatus: "BOOKED" as const,
+                courierInvoice: courierBooking.invoice,
+                courierConsignmentId: courierBooking.consignmentId,
+                courierTrackingCode: courierBooking.trackingCode,
+                courierTrackingLink: courierBooking.trackingLink,
+                courierStatus: courierBooking.rawStatus,
+                courierStatusAt: courierBooking.bookedAt,
+                courierBookedAt: courierBooking.bookedAt,
+                courierBookedCodAmount: courierBooking.codAmount,
+              }
+            : {}),
+          ...(options.courier
+            ? {
+                ...(options.courier.rawStatus !== undefined
+                  ? { courierStatus: options.courier.rawStatus }
+                  : {}),
+                ...(options.courier.statusAt !== undefined
+                  ? { courierStatusAt: options.courier.statusAt }
+                  : {}),
+                ...(options.courier.deliveryCharge !== undefined
+                  ? { courierDeliveryCharge: options.courier.deliveryCharge }
+                  : {}),
+                ...(options.courier.reportedCod !== undefined
+                  ? { courierReportedCodAmount: options.courier.reportedCod }
+                  : {}),
+                ...(options.courier.returnStatus !== undefined
+                  ? { courierReturnStatus: options.courier.returnStatus }
+                  : {}),
+              }
             : {}),
           ...(dto.note !== undefined ? { sellerNote: dto.note } : {}),
           ...(to === "DELIVERED" && dto.deliveryNote !== undefined
@@ -1528,6 +1648,17 @@ export class OrdersService {
       }
     });
 
+    if (courierBooking) {
+      await this.courierBooking.enqueuePickup(shopOrderId);
+    }
+
+    if (to === "DELIVERED" && shopOrder.order.paymentMethod === "COD") {
+      await this.availability?.refreshForSeller(
+        shopOrder.shop.sellerProfile.id,
+        actorId ?? undefined,
+      );
+    }
+
     if (to === "FAILED_DELIVERY" || to === "DELIVERED") {
       if (to === "DELIVERED") {
         await this.notifications.create({
@@ -1546,7 +1677,14 @@ export class OrdersService {
         addressLine: shopOrder.order.shippingAddressLine,
       });
       if (to === "FAILED_DELIVERY") {
-        await this.codRisk.recordFailure(shopOrder.order.contactPhone, fingerprint);
+        if (options.softCodCancellation) {
+          await this.codRisk.recordCourierCancellation(
+            shopOrder.order.contactPhone,
+            fingerprint,
+          );
+        } else {
+          await this.codRisk.recordFailure(shopOrder.order.contactPhone, fingerprint);
+        }
       } else {
         await this.codRisk.recordDelivery(shopOrder.order.contactPhone, fingerprint);
       }

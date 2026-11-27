@@ -166,3 +166,32 @@ blocked with `NO_RATE` instead of charging zero. Both fallbacks must be non-nega
 Source order: admin override ? fresh cache ? live (only when the switch is on) ? stale cache ? admin fallback.
 Never call Steadfast from the browser. The seller-entered Inside/Outside charge is kept for history but is no
 longer used to price a quote; the courier rate plus the per-product seller extra is the customer price.
+
+## Courier / Steadfast (Prompt 2, 2026-11-27)
+
+| Key | Default | Sensitive | Used by |
+|---|---:|:---:|---|
+| `courier.steadfast.required` | `false` | no | When on, a shop without an ACTIVE Steadfast connection cannot publish products or place/receive new orders. Leave off until sellers are ready. |
+| `courier.balance.warnBelow` | `-100` | yes | Seller courier card warning level; never blocks booking by itself. |
+| `courier.balance.criticalBelow` | `-200` | yes | Critical warning level; Steadfast remains the only booking gate. |
+| `courier.autoRestockOnReturnReceived` | `false` | no | When on, stock restores as soon as the courier confirms the return was received. Off = notify the seller to confirm. |
+| `courier.pickup.defaultEstimate` | `1` | no | Fallback `estm_qty` for a pickup request. |
+
+
+## Settlement, dues, payouts and variance (Prompt 3, 2026-11-27)
+
+| Key | Default | Group | Used by |
+|---|---:|---|---|
+| `courier.note.platformLine` | full-parcel COD line | courier | Always first in the Steadfast booking note; max 480 chars. |
+| `courier.note.prepaidLine` | prepaid/no-collection line | courier | Used instead of the COD line when `cod_amount = 0`; max 480 chars. |
+| `courier.cod.feePercent` | `1` | courier | Seller-side COD collection-fee estimate only. Range 0-5. |
+| `dues.hideProductsAtLimit` | `true` | wallet | Hide the shop/products when COD dues reach the limit and no admin grace is active. |
+| `dues.warnAtPercent` | `80` | wallet | Seller warning threshold as a share of `wallet.codDuesLimit`. Whole number 1-100. |
+| `withdrawal.payWithinHours` | `48` | payouts | Sets `Payout.dueBy` when a seller requests a withdrawal. Range 1-168. |
+| `payout.dueSoonHours` | `12` | payouts | Due-soon reminder window. Range 0-168. |
+| `courier.payout.expectedDays` | `14` | courier | Flag a delivered COD order that has not appeared in any Steadfast payout after this many days. Informational only. Range 3-60. |
+| `delivery.variance.alertAboveBdt` | `20` | delivery | Notify once per lane per week when at least 10 delivered orders in 30 days average more than this above the quote. `0` disables. |
+
+Dues visibility is cached on `Shop` as `duesHidden`, `duesWarningState` and the grace fields; it is
+refreshed from the COD_DUES ledger after delivery, on grace changes and by a five-minute sweep. A
+`wallet.codDuesLimit` of `0` means no hide/warn limit (withdrawal blocking keeps its existing behavior).

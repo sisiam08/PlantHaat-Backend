@@ -33,6 +33,7 @@ import {
 
 const PUBLIC_SHOP_FILTER = {
   status: "ACTIVE",
+  duesHidden: false,
   sellerProfile: { status: "APPROVED" },
 } satisfies Prisma.ShopWhereInput;
 
@@ -508,6 +509,7 @@ export class PublicProductsService {
     const { page, limit, skip } = resolvePagination(query);
     const where: Prisma.ShopWhereInput = {
       status: "ACTIVE",
+      duesHidden: false,
       sellerProfile: { status: "APPROVED" },
     };
     const [rows, total] = await this.prisma.$transaction([

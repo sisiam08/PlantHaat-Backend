@@ -21,7 +21,7 @@ const VISIBLE_PRODUCT_FILTER = {
   status: "ACTIVE",
   deletedAt: null,
   inStock: true,
-  shop: { status: "ACTIVE", sellerProfile: { status: "APPROVED" } },
+  shop: { status: "ACTIVE", duesHidden: false, sellerProfile: { status: "APPROVED" } },
   category: { isActive: true },
 } satisfies Prisma.ProductWhereInput;
 

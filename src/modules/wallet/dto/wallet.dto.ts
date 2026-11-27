@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
   IsEnum,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -65,4 +66,9 @@ export class QueryWithdrawalsDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   status?: string;
+
+  @ApiPropertyOptional({ enum: ["soonest", "overdue"] })
+  @IsOptional()
+  @IsIn(["soonest", "overdue"])
+  due?: "soonest" | "overdue";
 }
