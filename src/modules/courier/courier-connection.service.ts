@@ -1,0 +1,474 @@
+import { Injectable } from "@nestjs/common";
+
+import { AppException } from "../../common/errors/app.exception";
+import { AppConfigService } from "../../config/app-config.service";
+import { ErrorCode } from "../../common/errors/error-codes";
+import { PrismaService } from "../../prisma/prisma.service";
+import { NotificationsService } from "../notifications/notifications.service";
+import { SellerContextService } from "../sellers/seller-context.service";
+import { SettingsService } from "../settings/settings.service";
+import { CourierCryptoService } from "./courier-crypto.service";
+import {
+  SteadfastCourierClient,
+  SteadfastError,
+  type SteadfastCredentials,
+} from "./steadfast-courier.client";
+
+export interface SaveCourierConnectionDto {
+  apiKey: string;
+  secretKey: string;
+}
+
+export interface SavePickupDto {
+  pickupAddressId: string;
+  pickupContactNumber: string;
+  pickupAddressText: string;
+  defaultNote?: string | null;
+  pickupThanaId?: string | null;
+}
+
+const PICKUP_PHONE = /^01[3-9]\d{8}$/;
+
+@Injectable()
+export class CourierConnectionService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sellerContext: SellerContextService,
+    private readonly crypto: CourierCryptoService,
+    private readonly client: SteadfastCourierClient,
+    private readonly settings: SettingsService,
+    private readonly notifications: NotificationsService,
+    private readonly config: AppConfigService,
+  ) {}
+
+  async statusForSeller(userId: string) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+      include: {
+        issues: {
+          where: { status: "OPEN" },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        },
+      },
+    });
+    if (!connection) {
+      return this.emptyStatus(shop.id);
+    }
+    const [warnBelow, criticalBelow] = await Promise.all([
+      this.settings.getNumber("courier.balance.warnBelow"),
+      this.settings.getNumber("courier.balance.criticalBelow"),
+    ]);
+    const apiKey = this.safeDecrypt(connection.apiKeyEnc);
+    return {
+      state: connection.status === "ACTIVE" ? "CONNECTED" : connection.status,
+      status: connection.status,
+      provider: connection.provider,
+      maskedKey: this.crypto.mask(apiKey),
+      balance:
+        connection.lastBalance === null ? null : connection.lastBalance.toString(),
+      lastBalanceAt: connection.lastBalanceAt,
+      lowBalanceLevel: lowBalanceLevel(connection.lastBalance, warnBelow, criticalBelow),
+      webhookUrl: this.webhookUrl(connection.webhookPublicId),
+      webhookTokenMasked: this.maskedToken(connection.webhookTokenEnc),
+      lastWebhookAt: connection.lastWebhookAt,
+      lastVerifiedAt: connection.lastVerifiedAt,
+      lastErrorCode: connection.lastErrorCode,
+      pickup: {
+        pickupAddressId: connection.pickupAddressId,
+        pickupContactNumber: connection.pickupContactNumber,
+        pickupAddressText: connection.pickupAddressText,
+        defaultNote: connection.defaultNote,
+        pickupThanaId: shop.pickupThanaId,
+      },
+      issues: connection.issues.map((issue) => ({
+        id: issue.id,
+        type: issue.type,
+        status: issue.status,
+        createdAt: issue.createdAt,
+      })),
+    };
+  }
+
+  async save(userId: string, dto: SaveCourierConnectionDto) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    const apiKey = dto.apiKey.trim();
+    const secretKey = dto.secretKey.trim();
+    if (!apiKey || !secretKey) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_VALIDATION,
+        "API key and secret are required",
+      );
+    }
+    const balance = await this.verifyCredentials({ apiKey, secretKey });
+    const existing = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+    });
+    const publicId = existing?.webhookPublicId ?? this.crypto.newWebhookPublicId();
+    const webhookToken = this.crypto.newWebhookToken();
+    const row = await this.prisma.courierConnection.upsert({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+      update: {
+        status: "ACTIVE",
+        apiKeyEnc: this.crypto.encrypt(apiKey),
+        secretKeyEnc: this.crypto.encrypt(secretKey),
+        keyId: this.crypto.keyId,
+        webhookPublicId: publicId,
+        webhookTokenEnc: this.crypto.encrypt(webhookToken),
+        lastVerifiedAt: new Date(),
+        lastBalance: balance,
+        lastBalanceAt: new Date(),
+        lastErrorCode: null,
+      },
+      create: {
+        shopId: shop.id,
+        provider: "STEADFAST",
+        status: "ACTIVE",
+        apiKeyEnc: this.crypto.encrypt(apiKey),
+        secretKeyEnc: this.crypto.encrypt(secretKey),
+        keyId: this.crypto.keyId,
+        webhookPublicId: publicId,
+        webhookTokenEnc: this.crypto.encrypt(webhookToken),
+        lastVerifiedAt: new Date(),
+        lastBalance: balance,
+        lastBalanceAt: new Date(),
+      },
+    });
+    return {
+      ...(await this.statusForSeller(userId)),
+      webhookPublicId: row.webhookPublicId,
+      webhookUrl: this.webhookUrl(row.webhookPublicId),
+      webhookToken,
+    };
+  }
+
+  async test(userId: string) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+    });
+    if (!connection?.apiKeyEnc || !connection.secretKeyEnc) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_NOT_CONNECTED,
+        "Connect a Steadfast account first",
+      );
+    }
+    try {
+      const balance = await this.client.getBalance(this.credentials(connection));
+      await this.prisma.courierConnection.update({
+        where: { id: connection.id },
+        data: {
+          status: "ACTIVE",
+          lastVerifiedAt: new Date(),
+          lastBalance: balanceValue(balance),
+          lastBalanceAt: new Date(),
+          lastErrorCode: null,
+        },
+      });
+      return this.statusForSeller(userId);
+    } catch (error) {
+      await this.handleConnectionError(connection.id, shop.id, error);
+      throw this.mapError(error);
+    }
+  }
+
+  async updatePickup(userId: string, dto: SavePickupDto) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+    });
+    if (!connection) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_NOT_CONNECTED,
+        "Connect a Steadfast account first",
+      );
+    }
+    const contact = dto.pickupContactNumber.trim();
+    if (!PICKUP_PHONE.test(contact)) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_VALIDATION,
+        "Use an 11-digit pickup contact number starting 013-079",
+      );
+    }
+    const addressText = dto.pickupAddressText.trim();
+    if (!addressText || addressText.length > 255) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_VALIDATION,
+        "Pickup address must be 1-255 characters",
+      );
+    }
+    const addressId = dto.pickupAddressId.trim();
+    if (!addressId) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_VALIDATION,
+        "Pickup address id is required",
+      );
+    }
+    if (dto.defaultNote && dto.defaultNote.length > 500) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_VALIDATION,
+        "Default note must be 500 characters or fewer",
+      );
+    }
+    if (dto.pickupThanaId) {
+      const thana = await this.prisma.thana.findFirst({
+        where: { id: dto.pickupThanaId, districtId: shop.pickupDistrictId ?? -1 },
+        select: { id: true },
+      });
+      if (!thana) {
+        throw AppException.badRequest(
+          ErrorCode.COURIER_VALIDATION,
+          "Pickup thana must belong to the shop pickup district",
+        );
+      }
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.courierConnection.update({
+        where: { id: connection.id },
+        data: {
+          pickupAddressId: addressId,
+          pickupContactNumber: contact,
+          pickupAddressText: addressText,
+          defaultNote: dto.defaultNote ?? null,
+        },
+      });
+      if (dto.pickupThanaId !== undefined) {
+        await tx.shop.update({
+          where: { id: shop.id },
+          data: { pickupThanaId: dto.pickupThanaId },
+        });
+      }
+    });
+    return this.statusForSeller(userId);
+  }
+
+  async rotateWebhookToken(userId: string) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+    });
+    if (!connection) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_NOT_CONNECTED,
+        "Connect a Steadfast account first",
+      );
+    }
+    const token = this.crypto.newWebhookToken();
+    await this.prisma.courierConnection.update({
+      where: { id: connection.id },
+      data: { webhookTokenEnc: this.crypto.encrypt(token) },
+    });
+    return {
+      webhookUrl: this.webhookUrl(connection.webhookPublicId),
+      webhookToken: token,
+    };
+  }
+
+  async disconnect(userId: string) {
+    const { shop } = await this.sellerContext.requireShop(userId);
+    await this.prisma.courierConnection.updateMany({
+      where: { shopId: shop.id, provider: "STEADFAST" },
+      data: {
+        status: "PENDING",
+        apiKeyEnc: null,
+        secretKeyEnc: null,
+        webhookTokenEnc: null,
+        lastBalance: null,
+        lastBalanceAt: null,
+        lastErrorCode: null,
+      },
+    });
+    return this.statusForSeller(userId);
+  }
+
+  async activeForShop(shopId: string) {
+    const connection = await this.prisma.courierConnection.findFirst({
+      where: { shopId, provider: "STEADFAST", status: "ACTIVE" },
+    });
+    if (!connection?.apiKeyEnc || !connection.secretKeyEnc) return null;
+    return { ...connection, credentials: this.credentials(connection) };
+  }
+
+  async byPublicId(publicId: string) {
+    return this.prisma.courierConnection.findUnique({
+      where: { webhookPublicId: publicId },
+    });
+  }
+
+  decryptToken(encrypted: string | null | undefined): string | null {
+    return this.safeDecrypt(encrypted);
+  }
+
+  async markWebhook(connectionId: string): Promise<void> {
+    await this.prisma.courierConnection.update({
+      where: { id: connectionId },
+      data: { lastWebhookAt: new Date() },
+    });
+  }
+
+  async markInvalid(connectionId: string, shopId: string, code: string) {
+    await this.prisma.courierConnection.update({
+      where: { id: connectionId },
+      data: { status: "INVALID", lastErrorCode: code },
+    });
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { name: true, sellerProfile: { select: { userId: true } } },
+    });
+    if (shop) {
+      await this.notifications.create({
+        userId: shop.sellerProfile.userId,
+        type: "SYSTEM",
+        title: "Steadfast connection invalid",
+        body: "Your Steadfast API key was rejected. Reconnect from Seller > Courier.",
+      });
+      await this.notifications.createForAdmins({
+        type: "SYSTEM",
+        title: "Seller Steadfast connection invalid",
+        body: `${shop.name} has an invalid Steadfast connection.`,
+      });
+    }
+    const open = await this.prisma.courierIssue.findFirst({
+      where: { connectionId, type: "CONNECTION_INVALID", status: "OPEN" },
+    });
+    if (!open) {
+      await this.prisma.courierIssue.create({
+        data: {
+          connectionId,
+          type: "CONNECTION_INVALID",
+          details: { code },
+        },
+      });
+    }
+  }
+
+  private async verifyCredentials(credentials: SteadfastCredentials) {
+    try {
+      const balance = await this.client.getBalance(credentials);
+      return balanceValue(balance);
+    } catch (error) {
+      throw this.mapError(error);
+    }
+  }
+
+  private async handleConnectionError(connectionId: string, shopId: string, error: unknown) {
+    if (error instanceof SteadfastError && error.status === 401) {
+      await this.markInvalid(connectionId, shopId, "COURIER_AUTH_FAILED");
+    }
+  }
+
+  private mapError(error: unknown): AppException {
+    if (!(error instanceof SteadfastError)) {
+      return AppException.badRequest(
+        ErrorCode.COURIER_UNAVAILABLE,
+        "Could not reach Steadfast",
+      );
+    }
+    if (error.status === 401) {
+      return AppException.unauthorized(
+        ErrorCode.COURIER_AUTH_FAILED,
+        "Steadfast rejected the API key or secret",
+      );
+    }
+    if (error.status === 403) {
+      return AppException.forbidden(
+        ErrorCode.COURIER_ACCOUNT_RESTRICTED,
+        "The Steadfast account is inactive or needs KYC",
+      );
+    }
+    if (error.status === 429) {
+      return new AppException({
+        code: ErrorCode.COURIER_RATE_LIMITED,
+        message: "Steadfast is rate limiting requests; try again later",
+        status: 429,
+      });
+    }
+    return AppException.badRequest(
+      ErrorCode.COURIER_UNAVAILABLE,
+      error.kind === "TIMEOUT" ? "Steadfast timed out" : "Could not reach Steadfast",
+    );
+  }
+
+  private credentials(connection: {
+    apiKeyEnc: string | null;
+    secretKeyEnc: string | null;
+  }): SteadfastCredentials {
+    if (!connection.apiKeyEnc || !connection.secretKeyEnc) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_NOT_CONNECTED,
+        "Connect a Steadfast account first",
+      );
+    }
+    return {
+      apiKey: this.crypto.decrypt(connection.apiKeyEnc),
+      secretKey: this.crypto.decrypt(connection.secretKeyEnc),
+    };
+  }
+
+  private safeDecrypt(value: string | null | undefined): string | null {
+    if (!value) return null;
+    try {
+      return this.crypto.decrypt(value);
+    } catch {
+      return null;
+    }
+  }
+
+  private maskedToken(value: string | null): string | null {
+    const token = this.safeDecrypt(value);
+    return token ? this.crypto.mask(token) : null;
+  }
+
+  private webhookUrl(publicId: string): string {
+    return `${this.config.values.PUBLIC_API_BASE_URL.replace(/\/+$/, "")}/api/v1/webhooks/steadfast/${publicId}`;
+  }
+
+  private emptyStatus(shopId: string) {
+    return {
+      state: "MANUAL",
+      status: "PENDING" as const,
+      provider: "STEADFAST" as const,
+      maskedKey: null,
+      balance: null,
+      lastBalanceAt: null,
+      lowBalanceLevel: "OK" as const,
+      webhookUrl: null,
+      webhookTokenMasked: null,
+      lastWebhookAt: null,
+      lastVerifiedAt: null,
+      lastErrorCode: null,
+      pickup: {
+        pickupAddressId: null,
+        pickupContactNumber: null,
+        pickupAddressText: null,
+        defaultNote: null,
+        pickupThanaId: null,
+      },
+      shopId,
+      issues: [],
+    };
+  }
+}
+
+function balanceValue(response: Record<string, unknown>): number | null {
+  const raw = response.current_balance ?? response.balance;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function lowBalanceLevel(
+  balance: unknown,
+  warnBelow: number,
+  criticalBelow: number,
+): "OK" | "WARN" | "CRITICAL" {
+  const value = balance === null || balance === undefined ? null : Number(balance);
+  if (value === null || !Number.isFinite(value)) return "OK";
+  if (value <= criticalBelow) return "CRITICAL";
+  if (value <= warnBelow) return "WARN";
+  return "OK";
+}
+
+
+
+

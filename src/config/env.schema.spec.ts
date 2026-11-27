@@ -7,6 +7,8 @@ const base = {
   CORS_ORIGINS: "https://planthaat.example.com",
   JWT_ACCESS_SECRET: "a".repeat(32),
   DATA_ENCRYPTION_KEY: "k".repeat(32),
+  COURIER_SECRET_ENC_KEY: Buffer.alloc(32, 7).toString("base64"),
+  PUBLIC_API_BASE_URL: "https://api.planthaat.example.com",
   ADMIN_EMAIL: "owner@planthaat.example.com",
   ADMIN_PASSWORD: "Str0ngAdminPass1!",
 };

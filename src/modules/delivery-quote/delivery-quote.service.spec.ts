@@ -345,7 +345,7 @@ describe("DeliveryQuoteService.quoteShop", () => {
           available: true,
           charge: dec(75),
           lane: "outside_dhaka",
-          fetchedAt: new Date(Date.now() - 86_400_000),
+          fetchedAt: new Date(Date.now() - 2 * 86_400_000),
           isOverride: false,
         },
       },

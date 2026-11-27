@@ -15,7 +15,8 @@ export interface SettingDefinition {
     | "platform"
     | "security"
     | "home"
-    | "delivery";
+    | "delivery"
+    | "courier";
   labelEn: string;
   labelBn: string;
   helpEn?: string;
@@ -53,11 +54,15 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "commission.default", type: "number", default: 10, group: "wallet", labelEn: "Default commission (%)", labelBn: "ডিফল্ট কমিশন (%)" , isSensitive: true },
   { key: "wallet.deliveryChargeRecipient", type: "string", default: "seller", group: "wallet", labelEn: "Delivery charge recipient", labelBn: "ডেলিভারি চার্জ প্রাপক", isSensitive: true },
   { key: "wallet.codDuesLimit", type: "number", default: 1000, group: "wallet", labelEn: "COD dues limit", labelBn: "COD বকেয়া সীমা", isSensitive: true, wired: true },
+  { key: "dues.hideProductsAtLimit", type: "boolean", default: true, group: "wallet", labelEn: "Hide shop products when COD dues reach the limit", labelBn: "COD বাকি সীমায় পৌঁছালে দোকানের পণ্য লুকান", helpEn: "Hides the shop and its products from the storefront until dues are cleared or an admin grants a grace window.", helpBn: "বাকি পরিশোধ বা অ্যাডমিন গ্রেস না দেওয়া পর্যন্ত স্টোরফ্রন্ট থেকে দোকান ও পণ্য লুকানো থাকে।", wired: true },
+  { key: "dues.warnAtPercent", type: "number", default: 80, group: "wallet", labelEn: "Warn at (% of COD dues limit)", labelBn: "সতর্কতা (COD বাকি সীমার %)", helpEn: "Sends a warning notification when dues reach this share of the limit. 1-100.", helpBn: "বাকি সীমার এই অংশে পৌঁছালে সতর্কতা পাঠানো হয়। ১-১০০।", wired: true },
   { key: "wallet.codCommissionDeduct", type: "boolean", default: true, group: "wallet", labelEn: "Deduct COD commission from available", labelBn: "COD কমিশন কাটা হবে", isSensitive: true, wired: true },
   { key: "payout.minimumAmount", type: "number", default: 500, group: "payouts", labelEn: "Minimum withdrawal", labelBn: "সর্বনিম্ন উত্তোলন", isSensitive: true, wired: true },
   { key: "payout.methods", type: "json", default: ["BKASH", "NAGAD", "BANK"], group: "payouts", labelEn: "Allowed payout methods", labelBn: "পেআউট পদ্ধতি", isSensitive: true, wired: true },
   { key: "payout.cooldownHours", type: "number", default: 24, group: "payouts", labelEn: "Payout profile cooldown (hours)", labelBn: "প্রোফাইল কুলডাউন (ঘণ্টা)", isSensitive: true, wired: true },
   { key: "payout.maxPendingRequests", type: "number", default: 3, group: "payouts", labelEn: "Maximum pending withdrawals", labelBn: "সর্বোচ্চ অপেক্ষমাণ উইথড্র", isSensitive: true, wired: true },
+  { key: "withdrawal.payWithinHours", type: "number", default: 48, group: "payouts", labelEn: "Pay withdrawals within (hours)", labelBn: "উত্তোলন পরিশোধের সময় (ঘণ্টা)", helpEn: "Sets the due time shown to admins and sellers. 1-168 hours.", helpBn: "অ্যাডমিন ও সেলারকে দেখানো ডিউ সময় নির্ধারণ করে। ১-১৬৮ ঘণ্টা।", wired: true },
+  { key: "payout.dueSoonHours", type: "number", default: 12, group: "payouts", labelEn: "Due-soon warning (hours before)", labelBn: "ডিউ সতর্কতা (ঘণ্টা আগে)", helpEn: "Highlight and remind when a pending withdrawal is this close to its due time.", helpBn: "পেন্ডিং উত্তোলন ডিউ সময়ের এত কাছে এলে হাইলাইট ও রিমাইন্ডার।", wired: true },
   { key: "payout.processingText", type: "string", default: "Payouts are processed within 2 business days.", group: "payouts", labelEn: "Payout processing text", labelBn: "পেআউট প্রসেসিং বার্তা", isPublic: true },
   { key: "checkout.maxQtyPerItem", type: "number", default: 20, group: "orders", labelEn: "Max quantity per item", labelBn: "Max quantity per item", wired: true },
   { key: "order.sellerConfirmTimeoutHours", type: "number", default: 48, group: "orders", labelEn: "Seller confirm timeout (hours)", labelBn: "Seller confirm timeout (hours)", wired: true },
@@ -106,6 +111,16 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "delivery.fallback.insideDhaka", type: "number", default: 0, group: "delivery", labelEn: "Fallback charge inside Dhaka", labelBn: "ঢাকার ভিতরে ফলব্যাক চার্জ", helpEn: "Used only when no override, cache or live quote exists. 0 means not configured (quote unavailable instead of free).", helpBn: "ওভাররাইড, ক্যাশ বা লাইভ কোটেশন না থাকলে ব্যবহৃত হয়। 0 মানে কনফিগার করা নেই (ফ্রি নয়, কোটেশন অনুপলব্ধ)।", wired: true },
   { key: "delivery.fallback.outsideDhaka", type: "number", default: 0, group: "delivery", labelEn: "Fallback charge outside Dhaka", labelBn: "ঢাকার বাইরে ফলব্যাক চার্জ", helpEn: "Same rules as the inside-Dhaka fallback.", helpBn: "ঢাকার ভিতরের ফলব্যাকের মতোই নিয়ম।", wired: true },
   { key: "delivery.quote.cacheFreshHours", type: "number", default: 24, group: "delivery", labelEn: "Quote cache fresh window (hours)", labelBn: "কোটেশন ক্যাশ তাজা সময় (ঘণ্টা)", helpEn: "A live quote is reused without a network call for this long.", helpBn: "এই সময়ের মধ্যে নেটওয়ার্ক কল ছাড়াই লাইভ কোটেশন পুনরায় ব্যবহৃত হয়।", wired: true },
+  { key: "courier.steadfast.required", type: "boolean", default: false, group: "courier", labelEn: "Require a Steadfast connection", labelBn: "স্টেডফাস্ট সংযোগ বাধ্যতামূলক", helpEn: "When on, a shop without an ACTIVE Steadfast connection cannot publish products or receive new orders. Leave off until sellers are ready.", helpBn: "চালু থাকলে সক্রিয় স্টেডফাস্ট সংযোগ ছাড়া দোকান পণ্য প্রকাশ বা নতুন অর্ডার পাবে না। সেলাররা প্রস্তুত না হলে বন্ধ রাখুন।", wired: true },
+  { key: "courier.balance.warnBelow", type: "number", default: -100, group: "courier", labelEn: "Steadfast balance warning (BDT)", labelBn: "স্টেডফাস্ট ব্যালেন্স সতর্কতা (টাকা)", helpEn: "Show a warning at or below this balance. Never blocks booking by itself.", helpBn: "এই ব্যালেন্স বা নিচে হলে সতর্কতা দেখান। নিজে থেকে বুকিং ব্লক করে না।", isSensitive: true, wired: true },
+  { key: "courier.balance.criticalBelow", type: "number", default: -200, group: "courier", labelEn: "Steadfast balance critical (BDT)", labelBn: "স্টেডফাস্ট ব্যালেন্স গুরুতর (টাকা)", helpEn: "Show a critical warning at or below this balance.", helpBn: "এই ব্যালেন্স বা নিচে হলে গুরুতর সতর্কতা দেখান।", isSensitive: true, wired: true },
+  { key: "courier.autoRestockOnReturnReceived", type: "boolean", default: false, group: "courier", labelEn: "Auto-restock returned parcels", labelBn: "ফেরত পার্সেল স্বয়ংক্রিয় স্টক ফেরত", helpEn: "When on, stock is restored as soon as Steadfast confirms the return was received. Off = notify the seller to confirm.", helpBn: "চালু থাকলে স্টেডফাস্ট ফেরত গ্রহণ নিশ্চিত করলে স্টক ফিরে আসবে। বন্ধ = সেলারকে নিশ্চিত করতে জানান।", wired: true },
+  { key: "courier.note.platformLine", type: "string", default: "PlantHaat order. Deliver the full parcel only, no partial delivery. Collect the full COD amount or return the whole parcel.", group: "courier", labelEn: "Rider note (COD)", labelBn: "রাইডার নোট (COD)", helpEn: "Always first in the booking note; riders read English.", helpBn: "বুকিং নোটে সর্বদা প্রথমে; রাইডাররা ইংরেজি পড়েন।", wired: true },
+  { key: "courier.note.prepaidLine", type: "string", default: "PlantHaat order. PREPAID: do not collect any money. Deliver the full parcel only.", group: "courier", labelEn: "Rider note (prepaid)", labelBn: "রাইডার নোট (প্রিপেইড)", helpEn: "Used instead of the COD line when cod_amount is 0.", helpBn: "cod_amount 0 হলে COD লাইনের বদলে ব্যবহৃত।", wired: true },
+  { key: "courier.cod.feePercent", type: "number", default: 1, group: "courier", labelEn: "Steadfast COD collection fee (%)", labelBn: "স্টেডফাস্ট COD কালেকশন ফি (%)", helpEn: "Only used for the seller estimate; Steadfast decides the real fee.", helpBn: "শুধু সেলারের অনুমানের জন্য; আসল ফি স্টেডফাস্ট নির্ধারণ করে।", wired: true },
+  { key: "courier.payout.expectedDays", type: "number", default: 14, group: "courier", labelEn: "Steadfast payout expected within (days)", labelBn: "স্টেডফাস্ট পেআউট প্রত্যাশিত সময় (দিন)", helpEn: "Only flags a delivered COD order that has not appeared in any Steadfast payout after this many days. Informational, never moves money.", helpBn: "এই দিন পরে কোনো স্টেডফাস্ট পেআউটে না এলে ডেলিভারি হওয়া COD অর্ডার ফ্ল্যাগ করে। শুধু তথ্য, টাকা নড়ে না।", wired: true },
+  { key: "delivery.variance.alertAboveBdt", type: "number", default: 20, group: "delivery", labelEn: "Delivery variance alert above (BDT)", labelBn: "ডেলিভারি ভ্যারিয়েন্স সতর্কতা (টাকা)", helpEn: "Notify once per lane per week when at least 10 delivered orders in 30 days average more than this above the quote. 0 disables.", helpBn: "৩০ দিনে অন্তত ১০টি ডেলিভারির গড় কোটের চেয়ে এই পরিমাণ বেশি হলে প্রতি লেনে সপ্তাহে একবার জানায়। ০ বন্ধ করে।", wired: true },
+  { key: "courier.pickup.defaultEstimate", type: "number", default: 1, group: "courier", labelEn: "Default pickup estimate", labelBn: "ডিফল্ট পিকআপ সংখ্যা", helpEn: "Fallback estm_qty when the shop has no other PACKED parcels.", helpBn: "দোকানে অন্য প্যাকড পার্সেল না থাকলে estm_qty এর ডিফল্ট।", wired: true },
   { key: "delivery.quote.staleDays", type: "number", default: 30, group: "delivery", labelEn: "Quote stale window (days)", labelBn: "কোটেশন পুরনো সময় (দিন)", helpEn: "A stale quote may be shown for this long, and is always preferred over the fallback.", helpBn: "পুরনো কোটেশন এই সময় পর্যন্ত দেখানো যায়, এবং ফ্যালব্যাকের চেয়ে সবসময় অগ্রাধিকার পায়।", wired: true },
 ];
 
@@ -190,6 +205,14 @@ export function validateSettingValue(key: string, value: unknown): void {
   if (definition.type === "string" && typeof value !== "string") {
     throw new SettingValidationError(`${key} must be a string`);
   }
+  if (
+    definition.type === "string" &&
+    key.startsWith("courier.note.") &&
+    typeof value === "string" &&
+    value.trim().length > 480
+  ) {
+    throw new SettingValidationError("Rider note must be 480 characters or fewer");
+  }
   if (definition.type === "json" && value === undefined) {
     throw new SettingValidationError(`${key} must be JSON`);
   }
@@ -219,6 +242,12 @@ export function validateSettingValue(key: string, value: unknown): void {
     if (key === "payout.maxPendingRequests" && (value < 0 || value > 20)) {
       throw new SettingValidationError("Pending withdrawal limit must be 0–20");
     }
+    if (key === "withdrawal.payWithinHours" && (value < 1 || value > 168)) {
+      throw new SettingValidationError("Withdrawal due window must be 1-168 hours");
+    }
+    if (key === "payout.dueSoonHours" && (value < 0 || value > 168)) {
+      throw new SettingValidationError("Withdrawal due-soon warning must be 0-168 hours");
+    }
     if (key === "payout.cooldownHours" && (value < 0 || value > 720)) {
       throw new SettingValidationError("Payout cooldown must be 0–720 hours");
     }
@@ -227,6 +256,9 @@ export function validateSettingValue(key: string, value: unknown): void {
     }
     if (key === "order.codMaxAmount" && value < 0) {
       throw new SettingValidationError("COD maximum cannot be negative");
+    }
+    if (key === "dues.warnAtPercent" && (value < 1 || value > 100 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Dues warning percent must be a whole number 1-100");
     }
     if (key === "wallet.codDuesLimit" && value < 0) {
       throw new SettingValidationError("COD dues limit cannot be negative");
@@ -263,6 +295,21 @@ export function validateSettingValue(key: string, value: unknown): void {
     }
     if (key === "home.highlights.maxSlides" && (value < 1 || value > 10)) {
       throw new SettingValidationError("Highlights maximum must be 1–10 slides");
+    }
+    if (key === "courier.cod.feePercent" && (value < 0 || value > 5)) {
+      throw new SettingValidationError("Steadfast COD fee must be 0-5 percent");
+    }
+    if (key === "courier.payout.expectedDays" && (value < 3 || value > 60 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Payout expected days must be a whole number 3-60");
+    }
+    if (
+      key === "delivery.variance.alertAboveBdt" &&
+      (value < 0 || value > 100000 || !Number.isInteger(value))
+    ) {
+      throw new SettingValidationError("Delivery variance alert must be a whole number 0-100000");
+    }
+    if (key === "courier.pickup.defaultEstimate" && (value < 1 || value > 100 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Default pickup estimate must be a whole number 1-100");
     }
     if (key === "delivery.quote.cacheFreshHours" && (value < 0 || value > 720)) {
       throw new SettingValidationError("Quote fresh window must be 0-720 hours");
@@ -423,5 +470,4 @@ export function maskSensitive(values: Record<string, unknown>): Record<string, u
     Object.entries(values).map(([key, value]) => [key, sensitive.has(key) ? "••••••" : value]),
   );
 }
-
 

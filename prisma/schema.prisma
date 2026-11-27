@@ -180,6 +180,84 @@ enum DeliveryQuoteSource {
   FALLBACK
 }
 
+enum CourierProvider {
+  STEADFAST
+}
+
+enum CourierConnectionOwnerType {
+  SELLER
+  PLATFORM
+}
+
+enum CourierConnectionStatus {
+  PENDING
+  ACTIVE
+  INVALID
+  DISABLED_BY_ADMIN
+}
+
+enum CourierBookingStatus {
+  NOT_BOOKED
+  BOOKING
+  BOOKED
+  FAILED
+}
+
+enum CourierPickupStatus {
+  NONE
+  REQUESTED
+  FAILED
+}
+
+enum CourierDeliverySource {
+  COURIER
+  SELLER
+}
+
+enum CourierBookingAttemptState {
+  BOOKING
+  SUCCESS
+  FAILED
+  UNKNOWN
+}
+
+enum CourierTrackingSource {
+  WEBHOOK
+  POLL
+  BOOKING
+}
+
+enum CourierIssueType {
+  HOLD
+  EXCEPTIONAL
+  UNKNOWN_STATUS
+  PARTIAL_DELIVERY
+  CONSIGNMENT_CHANGED
+  RETURN_REQUESTED_BY_HUB
+  PICKUP_FAILED
+  BOOKING_REPEATEDLY_FAILED
+  CONNECTION_INVALID
+  WEBHOOK_SIGNATURE_FAILURES
+  COD_AMOUNT_MISMATCH
+  PAID_NOT_DELIVERED
+  DELIVERED_NOT_PAID
+  PAYOUT_LINE_UNMATCHED
+}
+
+enum CourierIssueStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum CourierJobType {
+  PICKUP_REQUEST
+  POLL_ORDER
+  WEBHOOK_PROCESS
+  RETURN_FOLLOW_UP
+  PAYOUT_SYNC
+}
+
 enum CancelledBy {
   CUSTOMER
   SELLER
@@ -622,6 +700,12 @@ model Shop {
   longitude        Decimal?   @db.Decimal(9, 6)
   status           ShopStatus @default(PENDING)
   isOnVacation     Boolean    @default(false)
+  duesHidden       Boolean    @default(false)
+  duesWarningState String?
+  duesStateUpdatedAt DateTime?
+  duesGraceUntil   DateTime?
+  duesGraceReason  String?
+  duesGraceById    String?
   vacationUntil    DateTime?
   vacationMessage  String?
   suspensionReason String?
@@ -641,11 +725,13 @@ model Shop {
   reviews       Review[]
   complaints    Complaint[]
   conversations Conversation[]
+  courierConnections CourierConnection[]
 
   @@index([status])
   @@index([sellerProfileId])
   @@index([pickupDistrictId])
   @@index([pickupThanaId])
+  @@index([duesHidden])
 }
 
 model ShopDeliveryZone {
@@ -687,6 +773,57 @@ model ZoneDistrict {
 
 // Cached Steadfast quotes keyed by the two location ids and the rounded weight
 // step. Admin overrides (isOverride=true) always win and are never refreshed.
+model CourierPayout {
+  id             String   @id @default(uuid())
+  connectionId   String
+  externalId     String
+  amount         Decimal? @db.Decimal(12, 2)
+  method         String?
+  dueBills       Int?
+  paidBills      Int?
+  charges        Decimal? @db.Decimal(12, 2)
+  total          Decimal? @db.Decimal(12, 2)
+  statusLabel    String?
+  rawCreatedAt   String?
+  rawReadyAt     String?
+  rawPaidAt      String?
+  raw            Json
+  syncComplete   Boolean  @default(false)
+  firstSeenAt    DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  connection CourierConnection  @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  lines      CourierPayoutLine[]
+
+  @@unique([connectionId, externalId])
+  @@index([connectionId, firstSeenAt])
+}
+
+model CourierPayoutLine {
+  id              String   @id @default(uuid())
+  payoutId        String
+  invoice         String
+  shopOrderId     String?
+  codAmount       Decimal? @db.Decimal(12, 2)
+  deliveryCharge  Decimal? @db.Decimal(12, 2)
+  matchState      String   @default("UNMATCHED")
+  raw             Json
+  createdAt       DateTime @default(now())
+
+  payout    CourierPayout @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  shopOrder ShopOrder?    @relation(fields: [shopOrderId], references: [id], onDelete: SetNull)
+
+  @@unique([payoutId, invoice])
+  @@index([shopOrderId])
+}
+
+model DeliveryVarianceAlert {
+  id             String   @id @default(uuid())
+  lane           String   @unique
+  lastNotifiedAt DateTime
+  createdAt      DateTime @default(now())
+}
+
 model CourierQuoteCache {
   id              String             @id @default(uuid())
   fromSteadfastId Int
@@ -704,6 +841,123 @@ model CourierQuoteCache {
   @@unique([fromSteadfastId, toSteadfastId, weightStep])
   @@index([fromSteadfastId, toSteadfastId])
   @@index([isOverride])
+}
+
+model CourierConnection {
+  id                  String                    @id @default(uuid())
+  shopId              String
+  provider            CourierProvider           @default(STEADFAST)
+  ownerType           CourierConnectionOwnerType @default(SELLER)
+  status              CourierConnectionStatus   @default(PENDING)
+  apiKeyEnc           String?
+  secretKeyEnc        String?
+  keyId               String?
+  webhookPublicId     String                    @unique
+  webhookTokenEnc     String?
+  pickupAddressId     String?
+  pickupContactNumber String?
+  pickupAddressText   String?
+  defaultNote         String?
+  lastVerifiedAt      DateTime?
+  lastBalance         Decimal?                  @db.Decimal(12, 2)
+  lastBalanceAt       DateTime?
+  lastWebhookAt       DateTime?
+  lastErrorCode       String?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  shop          Shop                 @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  webhookEvents CourierWebhookEvent[]
+  issues        CourierIssue[]
+  payouts       CourierPayout[]
+
+  @@unique([shopId, provider])
+  @@index([status])
+  @@index([provider])
+}
+
+model CourierBookingAttempt {
+  id               String                     @id @default(uuid())
+  shopOrderId      String
+  state            CourierBookingAttemptState  @default(BOOKING)
+  requestHash      String
+  outcomeCode      String?
+  responseRedacted Json?
+  startedAt        DateTime                   @default(now())
+  finishedAt       DateTime?
+
+  shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+
+  @@index([shopOrderId, state])
+  @@index([startedAt])
+}
+
+model CourierWebhookEvent {
+  id               String   @id @default(uuid())
+  connectionId     String
+  idempotencyKey   String
+  notificationType String?
+  rawBody          Json
+  signatureValid   Boolean  @default(false)
+  receivedAt       DateTime @default(now())
+  processedAt      DateTime?
+  processingError  String?
+
+  connection CourierConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, idempotencyKey])
+  @@index([receivedAt])
+  @@index([processedAt])
+}
+
+model CourierTrackingEvent {
+  id               String                @id @default(uuid())
+  shopOrderId      String
+  text             String
+  courierCreatedAt DateTime?
+  source           CourierTrackingSource
+  dedupeHash       String
+  createdAt        DateTime              @default(now())
+
+  shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([shopOrderId, dedupeHash])
+  @@index([shopOrderId, courierCreatedAt])
+}
+
+model CourierIssue {
+  id             String              @id @default(uuid())
+  shopOrderId    String?
+  connectionId   String?
+  type           CourierIssueType
+  status         CourierIssueStatus  @default(OPEN)
+  details        Json?
+  createdAt      DateTime            @default(now())
+  resolvedById   String?
+  resolvedAt     DateTime?
+  resolutionNote String?
+
+  shopOrder  ShopOrder?        @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
+  connection CourierConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([type, status])
+  @@index([connectionId, status])
+  @@index([shopOrderId, status])
+}
+
+// Small durable job table; processed by the existing scheduler with SKIP LOCKED.
+model CourierJob {
+  id        String         @id @default(uuid())
+  type      CourierJobType
+  payload   Json
+  runAt     DateTime       @default(now())
+  attempts  Int            @default(0)
+  lockedAt  DateTime?
+  lastError String?
+  createdAt DateTime       @default(now())
+
+  @@index([runAt, lockedAt])
+  @@index([type])
 }
 
 // ───────────────────────── CATALOG ─────────────────────────
@@ -882,6 +1136,7 @@ model Order {
   contactPhone        String
   shippingDistrictId  Int
   shippingDistrictName String
+  shippingThanaName   String?
   shippingArea        String
   shippingAddressLine String
   shippingPostalCode  String?
@@ -929,6 +1184,27 @@ model ShopOrder {
   quoteSource           DeliveryQuoteSource?
   quoteFetchedAt        DateTime?
   freeDeliveryApplied   Boolean     @default(false)
+  // Steadfast booking/status snapshot (Prompt 2).
+  courierProvider       CourierProvider?
+  courierBookingStatus  CourierBookingStatus @default(NOT_BOOKED)
+  courierInvoice        String?
+  courierConsignmentId  String?
+  courierTrackingCode   String?
+  courierTrackingLink   String?
+  courierStatus         String?
+  courierStatusAt       DateTime?
+  courierLastPolledAt   DateTime?
+  courierBookedAt       DateTime?
+  courierBookedCodAmount Decimal?   @db.Decimal(12, 2)
+  courierPickupStatus   CourierPickupStatus @default(NONE)
+  courierReturnStatus   String?
+  courierReturnReceivedAt DateTime?
+  courierDeliveryCharge Decimal?    @db.Decimal(12, 2)
+  courierReportedCodAmount Decimal? @db.Decimal(12, 2)
+  courierPayoutCharge    Decimal?    @db.Decimal(12, 2)
+  courierPayoutMatchedAt DateTime?
+  courierChargeConflict  Boolean     @default(false)
+  deliveredAtSource     CourierDeliverySource?
   courierName           String?
   trackingCode          String?
   estimatedDeliveryFrom DateTime?
@@ -969,6 +1245,10 @@ model ShopOrder {
   payments             Payment[]
   ledgerEntries        LedgerEntry[]
   paymentAllocation    PaymentIntentAllocation?
+  courierBookingAttempts CourierBookingAttempt[]
+  courierTrackingEvents  CourierTrackingEvent[]
+  courierIssues          CourierIssue[]
+  courierPayoutLines     CourierPayoutLine[]
 
   @@index([shopId, status, createdAt])
   @@index([orderId])
@@ -976,6 +1256,9 @@ model ShopOrder {
   @@unique([parentShopOrderId])
   @@index([kind, status])
   @@index([status, estimatedDeliveryTo])
+  @@index([courierBookingStatus, courierLastPolledAt])
+  @@index([courierConsignmentId])
+  @@index([courierInvoice])
   @@index([status, releaseAt])
 }
 
@@ -1272,6 +1555,10 @@ model Payout {
   periodTo        DateTime?
   processedById   String?
   processedAt     DateTime?
+  dueBy           DateTime?
+  paidLate        Boolean      @default(false)
+  dueReminderSentAt DateTime?
+  overdueNotifiedAt DateTime?
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
@@ -1280,6 +1567,7 @@ model Payout {
 
   @@index([sellerProfileId, status])
   @@index([status, createdAt])
+  @@index([status, dueBy])
 }
 
 // ───────────────────────── ENGAGEMENT: WISHLIST, REVIEWS, COMPLAINTS ─────────────────────────

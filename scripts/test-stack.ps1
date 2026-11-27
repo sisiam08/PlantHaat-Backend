@@ -43,6 +43,8 @@ switch ($Action) {
       if ($LASTEXITCODE -ne 0) { Write-Output "Test seed failed"; exit 1 }
       & npm.cmd run db:seed:e2e-demo
       if ($LASTEXITCODE -ne 0) { Write-Output "E2E demo seed failed"; exit 1 }
+      & npm.cmd run db:seed:delivery-test-stack
+      if ($LASTEXITCODE -ne 0) { Write-Output "Delivery fixture seed failed"; exit 1 }
     } finally { Pop-Location }
     Push-Location $frontend
     try {
@@ -50,9 +52,13 @@ switch ($Action) {
       if ($LASTEXITCODE -ne 0) { Write-Output "Frontend build failed"; exit 1 }
     } finally { Pop-Location }
 
+    Stop-Port 5003
     Stop-Port 5001
     Stop-Port 3002
     Start-Sleep -Seconds 2
+    Start-Process -FilePath node -ArgumentList "--import", "tsx", "scripts/run-steadfast-fake.ts" -WorkingDirectory $backend `
+      -RedirectStandardInput $empty -RedirectStandardOutput (Join-Path $logDir "ph-fake-steadfast.log") `
+      -RedirectStandardError (Join-Path $logDir "ph-fake-steadfast.err.log") -WindowStyle Hidden
     Start-Process -FilePath node -ArgumentList "--import", "tsx", "scripts/run-test-api.mjs" -WorkingDirectory $backend `
       -RedirectStandardInput $empty -RedirectStandardOutput (Join-Path $logDir "ph-test-api.log") `
       -RedirectStandardError (Join-Path $logDir "ph-test-api.err.log") -WindowStyle Hidden
@@ -74,12 +80,13 @@ switch ($Action) {
     exit 1
   }
   "stop" {
+    Stop-Port 5003
     Stop-Port 5001
     Stop-Port 3002
     Write-Output "Test stack stopped (:5001, :3002)."
   }
   "status" {
-    foreach ($port in 5001, 3002) {
+    foreach ($port in 5001, 3002, 5003) {
       $conn = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -eq $port } | Select-Object -First 1
       if ($conn) { Write-Output "$port listening pid=$($conn.OwningProcess)" } else { Write-Output "$port down" }
     }

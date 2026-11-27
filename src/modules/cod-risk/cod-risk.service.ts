@@ -102,6 +102,37 @@ export class CodRiskService {
     };
   }
 
+  /**
+   * Courier-cancelled COD parcels are a soft signal only: note it on the
+   * profile but never auto-block or change the status.
+   */
+  async recordCourierCancellation(
+    phone: string | null | undefined,
+    addressFingerprint: string | null,
+  ): Promise<void> {
+    const phoneNormalized = this.normalize(phone);
+    if (!phoneNormalized) return;
+    const note = `COURIER_CANCELLED ${new Date().toISOString()}`;
+    try {
+      await this.prisma.phoneRiskProfile.upsert({
+        where: { phoneNormalized },
+        update: { note, addressFingerprint },
+        create: {
+          phoneNormalized,
+          note,
+          addressFingerprint,
+          status: "OK",
+        },
+      });
+    } catch (error) {
+      this.logger.debug(
+        `Could not record courier cancellation for ${phoneNormalized}: ${
+          error instanceof Error ? error.message : "unknown"
+        }`,
+      );
+    }
+  }
+
   async recordFailure(
     phone: string | null | undefined,
     addressFingerprint: string | null,

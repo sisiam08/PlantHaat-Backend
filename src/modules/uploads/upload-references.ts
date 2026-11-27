@@ -45,6 +45,12 @@ export const UPLOAD_JSON_REFERENCES: readonly UploadReference[] = [
   { model: "systemSetting", table: "SystemSetting", column: "value" },
   { model: "systemSettingHistory", table: "SystemSettingHistory", column: "oldValue" },
   { model: "systemSettingHistory", table: "SystemSettingHistory", column: "newValue" },
+  { model: "courierBookingAttempt", table: "CourierBookingAttempt", column: "responseRedacted" },
+  { model: "courierWebhookEvent", table: "CourierWebhookEvent", column: "rawBody" },
+  { model: "courierIssue", table: "CourierIssue", column: "details" },
+  { model: "courierJob", table: "CourierJob", column: "payload" },
+  { model: "courierPayout", table: "CourierPayout", column: "raw" },
+  { model: "courierPayoutLine", table: "CourierPayoutLine", column: "raw" },
 ] as const;
 
 /** Private document keys: never auto-deleted; listed for admin review only. */

@@ -9,7 +9,7 @@ import { AppConfigService } from "./config/app-config.service";
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger("Bootstrap");
-  const app = await NestFactory.create(AppModule, { bufferLogs: false });
+  const app = await NestFactory.create(AppModule, { bufferLogs: false, rawBody: true });
   const config = app.get(AppConfigService);
 
   configureApp(app, config);

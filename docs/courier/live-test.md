@@ -1,0 +1,50 @@
+# Steadfast live test (owner only)
+
+Real parcels cost money and trigger real riders. The agent must never create one from code or tests.
+Use only after the owner's Steadfast account is out of "booking on hold".
+
+## 1. Connect
+1. Seller > Courier: paste the live API key and secret. Expect "Connected" and the balance.
+2. Save the pickup address id, contact, address and thana. Expect "Pickup details saved".
+3. Copy the webhook URL and token into the Steadfast Webhook page. The token is shown only once.
+
+## 2. Prepaid parcel (cod 0)
+1. Place a test order paid by advance and verify the payment.
+2. Seller confirms then packs. Expect PACKED + courier invoice/consignment/tracking code.
+3. Expect a pickup request in Steadfast. A 409 means a pickup is already pending (still success).
+4. Send a signed test webhook or wait for the real one. Expect SHIPPED, then DELIVERED.
+5. Check the admin order courier block: invoice, consignment, raw status, delivery charge.
+
+## 3. COD parcel
+1. Place a COD order, confirm, pack. Expect `cod_amount` equal to the shop order total (products + delivery the customer saw).
+2. Change the COD amount or address in the Steadfast dashboard; expect a CONSIGNMENT_CHANGED admin issue.
+3. Deliver; expect DELIVERED with `deliveredAtSource=COURIER` and the reported COD/charge stored.
+
+## 4. Return request
+1. Create a booked parcel, then cancel it before delivery.
+2. Expect a return request (201 or 422 duplicate), "return pending", and **no restock yet**.
+3. When Steadfast reports the return received, stock restores only if `courier.autoRestockOnReturnReceived` is on; otherwise the seller is asked to confirm.
+4. A cancellation after delivery must be blocked and point to the normal return/complaint flow.
+
+## 5. Webhook through HTTPS tunnel
+1. Expose `PUBLIC_API_BASE_URL` with HTTPS.
+2. Send one event from the Steadfast dashboard and check Admin > Courier > Webhook events: signature valid, processed, and the order moved exactly once.
+3. Retry the same Idempotency-Key: expect 200 duplicate, no second history entry.
+
+## What to record
+- Exact raw payloads seen (without secrets).
+- Whether the balance refusal wording is clear enough.
+- Whether `partial_delivered` means COD was partially collected.
+- Any payload shape not covered by the documentation.
+
+
+## Settlement checks (Prompt 3)
+
+1. **Prepaid parcel:** after DELIVERED, seller wallet should show one pending total (products + delivery - fee on products); after the return window it becomes available. No separate delivery bucket. Courier charge must not appear as a ledger reimbursement or deduction.
+2. **COD parcel:** after DELIVERED, seller wallet shows the COD due (fee on products only); Steadfast pays the COD to the seller's Steadfast account. The seller breakdown shows the courier charge and the estimated 1% Steadfast COD fee. Confirm the ledger has no courier-charge entry.
+3. **Failed/cancelled COD:** no platform fee and no due. Advance cancellation creates the same REFUND_REQUIRED obligation as a seller-marked failed delivery.
+4. **Dues limit:** on a test shop, set `wallet.codDuesLimit` just below the accrued dues. Confirm the shop/products disappear from the storefront, cart checkout blocks with the generic unavailable message, and existing orders still move. Clear dues by manual payment; confirm the shop returns. Test grace: admin keeps it visible with a reason, then clears it.
+5. **Payout reconciliation:** wait for a real Steadfast payout or use a non-production test account. Check Admin > Courier > Steadfast payouts for the lines, match state, actual charge and conflict flags. Confirm no seller ledger entry is created by reconciliation.
+6. **Variance:** open Admin > Courier > Delivery variance after a few delivered parcels; check quoted vs actual, free-delivery label, CSV, and the prefilled rate override. The report must not change a balance.
+7. **Withdrawal deadline:** request a withdrawal; confirm the seller sees "Pay by" and admin sees the due filter. Paying late must set the late flag; changing the setting must not move an existing request's deadline.
+8. **Partial delivery:** if Steadfast ever reports it, resolve from Admin > Courier with a note + admin password. Choose fully delivered or failed; no adjusted amount is allowed. Check the audit log and that COD dues post once.

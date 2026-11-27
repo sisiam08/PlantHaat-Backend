@@ -126,6 +126,19 @@ export class SellerProductsService {
       dto.scientificName !== undefined ||
       dto.description !== undefined;
 
+    if (await this.settings.getBoolean("courier.steadfast.required")) {
+      const connection = await this.prisma.courierConnection.findFirst({
+        where: { shopId: product.shopId, status: "ACTIVE" },
+        select: { id: true },
+      });
+      if (!connection) {
+        throw AppException.badRequest(
+          ErrorCode.COURIER_CONNECTION_REQUIRED,
+          "Connect a Steadfast account before publishing products",
+        );
+      }
+    }
+
     const autoApprove = await this.settings.getBoolean("product.autoApprove");
     if (!autoApprove && contentChanged && product.status === "ACTIVE") {
       data.status = "PENDING_REVIEW";
@@ -171,6 +184,19 @@ export class SellerProductsService {
         ErrorCode.VARIANT_UNAVAILABLE,
         "Add at least one active variant first",
       );
+    }
+
+    if (await this.settings.getBoolean("courier.steadfast.required")) {
+      const connection = await this.prisma.courierConnection.findFirst({
+        where: { shopId: product.shopId, status: "ACTIVE" },
+        select: { id: true },
+      });
+      if (!connection) {
+        throw AppException.badRequest(
+          ErrorCode.COURIER_CONNECTION_REQUIRED,
+          "Connect a Steadfast account before publishing products",
+        );
+      }
     }
 
     const autoApprove = await this.settings.getBoolean("product.autoApprove");
@@ -576,5 +602,3 @@ export class SellerProductsService {
     };
   }
 }
-
-

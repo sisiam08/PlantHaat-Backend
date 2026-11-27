@@ -49,6 +49,11 @@ export const envSchema = z.object({
   REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(20),
 
   DATA_ENCRYPTION_KEY: z.string().min(1, "DATA_ENCRYPTION_KEY is required"),
+  COURIER_SECRET_ENC_KEY: z.string().min(1, "COURIER_SECRET_ENC_KEY is required"),
+  COURIER_SECRET_ENC_KEY_ID: z.string().min(1).default("v1"),
+  PUBLIC_API_BASE_URL: z.string().url().default("http://localhost:5000"),
+  STEADFAST_BASE_URL: z.string().url().default("https://portal.packzy.com/api/v1"),
+  STEADFAST_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 
   MAIL_TRANSPORT: z.enum(["log", "smtp"]).default("log"),
   SMTP_HOST: optionalString,
@@ -88,6 +93,13 @@ export const envSchema = z.object({
   REALTIME_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(900),
   REALTIME_MAX_CONNECTIONS_PER_USER: z.coerce.number().int().positive().default(5),
 }).superRefine((value, ctx) => {
+  if (Buffer.from(value.COURIER_SECRET_ENC_KEY, "base64").length !== 32) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["COURIER_SECRET_ENC_KEY"],
+      message: "COURIER_SECRET_ENC_KEY must be base64 for exactly 32 bytes",
+    });
+  }
   if (value.NODE_ENV === "production") {
     const localOrigin = (origin: string) =>
       /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin) ||
@@ -100,6 +112,15 @@ export const envSchema = z.object({
     }
     if (!value.API_URL.startsWith("https://") || localOrigin(value.API_URL)) {
       add("API_URL", "API_URL must be a public https URL in production");
+    }
+    if (
+      !value.PUBLIC_API_BASE_URL.startsWith("https://") ||
+      localOrigin(value.PUBLIC_API_BASE_URL)
+    ) {
+      add(
+        "PUBLIC_API_BASE_URL",
+        "PUBLIC_API_BASE_URL must be a public https URL in production",
+      );
     }
     if (value.CORS_ORIGINS.length === 0) {
       add("CORS_ORIGINS", "At least one CORS origin is required in production");
