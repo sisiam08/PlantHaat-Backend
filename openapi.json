@@ -7084,6 +7084,21 @@
         ]
       }
     },
+    "/api/v1/seller/courier/stats": {
+      "get": {
+        "operationId": "SellerCourierController_statsForSeller",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cached Steadfast outcome stats (10 minutes, never blocking)",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
     "/api/v1/seller/courier/connection": {
       "put": {
         "operationId": "SellerCourierController_save",
@@ -8801,6 +8816,36 @@
         "summary": "Reject a withdrawal and return the reserved amount",
         "tags": [
           "Admin: withdrawals"
+        ]
+      }
+    },
+    "/api/v1/seller/earnings-report": {
+      "get": {
+        "operationId": "SellerEarningsReportController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Stored per-order earnings breakdown for a Dhaka date range",
+        "tags": [
+          "Seller: earnings report"
+        ]
+      }
+    },
+    "/api/v1/seller/earnings-report/export": {
+      "get": {
+        "operationId": "SellerEarningsReportController_csv",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "CSV earnings report",
+        "tags": [
+          "Seller: earnings report"
         ]
       }
     },

@@ -62,3 +62,18 @@ Use only after the owner's Steadfast account is out of "booking on hold".
    has one edit entry.
 5. Try a `javascript:`/credentialed URL and a past date; both must be rejected. Confirm connected
    booked parcels hide the manual fields.
+
+## Earnings report and lost-connection fallback (Prompt 4 C/E)
+
+1. Deliver one COD and one prepaid parcel, then open Seller > Wallet > Earnings report for the same
+   Dhaka date range. Compare gross sales, delivery collected, platform fee, courier charge and COD fee
+   against the order detail and the wallet; confirm matched payout figures are labelled separately
+   from estimates. Download and open the CSV.
+2. Check the Steadfast stats card after a real booking/payout window. Confirm it either shows the
+   reported success/cancellation figures or an honest “not available”, and does not block the page.
+3. Disconnect a connection with a BOOKED parcel. Confirm the dialog shows the in-flight count and that
+   the parcel is not cancelled. Reconnect and confirm the parcel still follows Steadfast.
+4. Wait the configured fallback window after disconnecting with a booked parcel. Confirm the seller can
+   mark it delivered with the normal proof and that Admin > Courier has `COURIER_FALLBACK_USED`.
+5. If Steadfast later reports a different terminal status, confirm `COURIER_CONFLICT` is opened and
+   nothing is reversed automatically.

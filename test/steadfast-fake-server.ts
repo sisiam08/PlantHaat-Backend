@@ -111,6 +111,22 @@ export async function startFakeSteadfast(
       json(res, 403, { status: 403, message: "Inactive account" });
       return;
     }
+    if (url.pathname === "/stats") {
+      json(res, 200, {
+        status: 200,
+        from: "2026-11-01",
+        to: "2026-11-30",
+        total: { count: 12, cod_amount: 12000 },
+        success_rate: 83,
+        cancel_rate: 8,
+        delivered: { count: 10, cod_amount: 10000, share: 83 },
+        partial: { count: 1, cod_amount: 1000, share: 8 },
+        cancelled: { count: 1, cod_amount: 1000, share: 8 },
+        pending: { count: 0, cod_amount: 0, share: 0 },
+        approval: { count: 0, cod_amount: 0, share: 0 },
+      });
+      return;
+    }
     if (url.pathname === "/get_balance") {
       json(res, 200, { status: 200, current_balance: state.balance });
       return;

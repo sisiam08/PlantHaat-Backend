@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { AppException } from "../../common/errors/app.exception";
 import { AppConfigService } from "../../config/app-config.service";
+import { normalizeBdPhone } from "../../common/utils/phone";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -56,12 +57,21 @@ export class CourierConnectionService {
     if (!connection) {
       return this.emptyStatus(shop.id);
     }
-    const [warnBelow, criticalBelow] = await Promise.all([
+    const [warnBelow, criticalBelow, fallbackHours] = await Promise.all([
       this.settings.getNumber("courier.balance.warnBelow"),
       this.settings.getNumber("courier.balance.criticalBelow"),
+      this.settings.getNumber("courier.lostFallbackHours"),
     ]);
     const apiKey = this.safeDecrypt(connection.apiKeyEnc);
+    const inFlightCount = await this.prisma.shopOrder.count({
+      where: {
+        shopId: shop.id,
+        courierBookingStatus: "BOOKED",
+        status: { notIn: ["DELIVERED", "CANCELLED", "FAILED_DELIVERY"] },
+      },
+    });
     return {
+      shopId: shop.id,
       state: connection.status === "ACTIVE" ? "CONNECTED" : connection.status,
       status: connection.status,
       provider: connection.provider,
@@ -82,6 +92,8 @@ export class CourierConnectionService {
         defaultNote: connection.defaultNote,
         pickupThanaId: shop.pickupThanaId,
       },
+      inFlightCount,
+      fallbackHours,
       issues: connection.issues.map((issue) => ({
         id: issue.id,
         type: issue.type,
@@ -184,11 +196,11 @@ export class CourierConnectionService {
         "Connect a Steadfast account first",
       );
     }
-    const contact = dto.pickupContactNumber.trim();
-    if (!PICKUP_PHONE.test(contact)) {
+    const contact = normalizePickupContact(dto.pickupContactNumber);
+    if (!contact) {
       throw AppException.badRequest(
         ErrorCode.COURIER_VALIDATION,
-        "Use an 11-digit pickup contact number starting 013-079",
+        "Use an 11-digit pickup contact number starting 013-019",
       );
     }
     const addressText = dto.pickupAddressText.trim();
@@ -446,8 +458,18 @@ export class CourierConnectionService {
         pickupThanaId: null,
       },
       shopId,
+      inFlightCount: 0,
       issues: [],
     };
+  }
+}
+
+function normalizePickupContact(value: string): string | null {
+  try {
+    const local = normalizeBdPhone(value).replace(/^\+88/, "");
+    return PICKUP_PHONE.test(local) ? local : null;
+  } catch {
+    return null;
   }
 }
 
@@ -468,7 +490,3 @@ function lowBalanceLevel(
   if (value <= warnBelow) return "WARN";
   return "OK";
 }
-
-
-
-

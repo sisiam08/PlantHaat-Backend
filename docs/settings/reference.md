@@ -210,3 +210,11 @@ were already the intended ranges; verification added range tests rather than cha
   and cannot price a checkout. Pinning never calls Steadfast.
 - Kadamtali raw seed rows (22 and 604) still show Dhaka City in every available Steadfast field; no
   field distinguishes Keraniganj, so the `DEFAULT_UNVERIFIED` Dhaka thana classification is unchanged.
+
+## Courier fallback and reporting (Prompt 4)
+
+| Key | Default | Folder | Notes |
+|---|---:|---|---|
+| `courier.lostFallbackHours` | 24 | courier | Whole hours 1-168. A connected BOOKED parcel can use the seller's normal manual DELIVERED/FAILED actions only after the connection has not been ACTIVE for this long. ACTIVE connections still block seller completion. Every fallback completion opens `COURIER_FALLBACK_USED`; a later contradicting terminal courier signal opens `COURIER_CONFLICT` without reversing anything. |
+
+`GET /stats` is read for the seller stats card and admin connection list; it is cached in memory for 10 minutes and refreshed in the background. It stores only counts/rates, never credentials or payloads. `/seller/earnings-report` is a read-only projection over delivered ShopOrder snapshots; it does not change ledger, commission, dues or withdrawal rows.

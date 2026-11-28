@@ -57,7 +57,7 @@ import {
 
 export interface CourierTransitionOptions {
   deliveredAt?: Date;
-  deliveredAtSource?: "COURIER" | "SELLER";
+  deliveredAtSource?: "COURIER" | "SELLER" | "SELLER_FALLBACK";
   skipDeliveryProof?: boolean;
   suppressRestock?: boolean;
   returnHandled?: boolean;
@@ -1550,6 +1550,34 @@ export class OrdersService {
       );
     }
 
+    let sellerFallback = false;
+    let fallbackConnectionId: string | null = null;
+    if (
+      actorRole === "SELLER" &&
+      shopOrder.courierBookingStatus === "BOOKED" &&
+      (to === "DELIVERED" || to === "FAILED_DELIVERY")
+    ) {
+      const connection = await this.prisma.courierConnection.findFirst({
+        where: { shopId: shopOrder.shopId, provider: "STEADFAST" },
+        select: { id: true, status: true, updatedAt: true },
+      });
+      if (connection?.status === "ACTIVE") {
+        throw AppException.badRequest(
+          ErrorCode.COURIER_VALIDATION,
+          "This parcel is managed by Steadfast while the connection is ACTIVE",
+        );
+      }
+      const hours = await this.settings.getNumber("courier.lostFallbackHours");
+      const since = connection?.updatedAt ?? shopOrder.courierBookedAt;
+      if (!since || Date.now() - since.getTime() < hours * 3_600_000) {
+        throw AppException.badRequest(
+          ErrorCode.COURIER_VALIDATION,
+          "Manual fallback is not available until the connection has been inactive long enough",
+        );
+      }
+      sellerFallback = true;
+      fallbackConnectionId = connection?.id ?? null;
+    }
     let courierBooking: CourierBookingResult | null = null;
     if (to === "PACKED" && from === "CONFIRMED" && !options.deliveredAtSource) {
       courierBooking = await this.courierBooking.prepare(shopOrderId);
@@ -1613,7 +1641,9 @@ export class OrdersService {
                 deliveredAt,
                 deliveryVerifiedById: actorId,
                 releaseAt,
-                deliveredAtSource: options.deliveredAtSource ?? "SELLER",
+                deliveredAtSource:
+                  options.deliveredAtSource ??
+                  (sellerFallback ? "SELLER_FALLBACK" : "SELLER"),
               }
             : {}),
           ...(courierBooking
@@ -1706,6 +1736,20 @@ export class OrdersService {
           note: dto.note ?? null,
         },
       });
+
+      if (sellerFallback) {
+        await tx.courierIssue.create({
+          data: {
+            shopOrderId,
+            connectionId: fallbackConnectionId,
+            type: "COURIER_FALLBACK_USED",
+            details: {
+              recordedStatus: to,
+              deliveredAtSource: to === "DELIVERED" ? "SELLER_FALLBACK" : null,
+            },
+          },
+        });
+      }
 
       if (restock) {
         for (const item of shopOrder.items) {
@@ -1808,6 +1852,15 @@ export class OrdersService {
       await this.courierBooking.enqueuePickup(shopOrderId);
     }
 
+    if (sellerFallback) {
+      await this.notifications.createForAdmins({
+        type: "SYSTEM",
+        title: "Courier fallback used",
+        body: `${shopOrder.shopOrderNumber} was completed manually because the Steadfast connection was not active.`,
+        data: { shopOrderId, recordedStatus: to },
+      });
+    }
+
     if (to === "DELIVERED" && shopOrder.order.paymentMethod === "COD") {
       await this.availability?.refreshForSeller(
         shopOrder.shop.sellerProfile.id,
@@ -1873,7 +1926,40 @@ export class OrdersService {
     if (!shopOrder) {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     }
-    return (await this.attachCodRisk([shopOrder]))[0];
+    const withRisk = (await this.attachCodRisk([shopOrder]))[0];
+    const fallback = await this.courierFallbackInfo(shopOrder);
+    return {
+      ...withRisk,
+      courierFallbackEligible: fallback.eligible,
+      courierFallbackHours: fallback.hours,
+    };
+  }
+
+  private async courierFallbackInfo(shopOrder: {
+    shopId: string;
+    courierBookingStatus: string;
+    status: string;
+    courierBookedAt: Date | null;
+  }): Promise<{ eligible: boolean; hours: number }> {
+    const hours = await this.settings.getNumber("courier.lostFallbackHours");
+    if (
+      shopOrder.courierBookingStatus !== "BOOKED" ||
+      ["DELIVERED", "CANCELLED", "FAILED_DELIVERY"].includes(shopOrder.status)
+    ) {
+      return { eligible: false, hours };
+    }
+    const connection = await this.prisma.courierConnection.findFirst({
+      where: { shopId: shopOrder.shopId, provider: "STEADFAST" },
+      select: { status: true, updatedAt: true },
+    });
+    if (connection?.status === "ACTIVE") return { eligible: false, hours };
+    const since = connection?.updatedAt ?? shopOrder.courierBookedAt;
+    return {
+      eligible: Boolean(
+        since && Date.now() - since.getTime() >= hours * 3_600_000,
+      ),
+      hours,
+    };
   }
 
   async listAdminOrders(query: QueryOrdersDto): Promise<PaginatedResult<unknown>> {

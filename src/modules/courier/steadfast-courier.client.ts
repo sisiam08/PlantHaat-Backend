@@ -50,6 +50,17 @@ export class SteadfastCourierClient {
     return this.get(credentials, "/get_balance");
   }
 
+  async getStats(
+    credentials: SteadfastCredentials,
+    from: string,
+    to: string,
+  ): Promise<Record<string, unknown>> {
+    return this.get(
+      credentials,
+      `/stats?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+    );
+  }
+
   async createBulkOrderExtended(
     credentials: SteadfastCredentials,
     payload: Record<string, unknown>,
@@ -200,4 +211,3 @@ export class SteadfastCourierClient {
     }
   }
 }
-

@@ -532,3 +532,36 @@ date cannot be before today in Asia/Dhaka. Connected BOOKED parcels return `400 
 The update writes one SHIPPED->SHIPPED history row and one
 `order.manual_courier_updated` audit row. The same optional fields are accepted on the transition to
 SHIPPED.
+
+## Earnings report, stats and fallback (Prompt 4 C/D/E)
+
+### `GET /seller/earnings-report?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Seller-scoped, read-only. Defaults to the last 30 Asia/Dhaka days. Returns delivered shop-order rows
+with `grossProductSales`, `deliveryCollected`, `platformFee`, `courierCharge`, `codFee`,
+`netAfterCourier`, `walletNet`, `freeDelivery`, `matched`/`courierSource`, plus a summary, a daily
+net series and the legend. `courierCharge` uses the matched payout charge or the webhook-reported
+charge; otherwise 0 is marked as an estimate. Summary totals equal the row sums. No customer PII or
+other seller data is returned.
+
+### `GET /seller/earnings-report/export?from=&to=`
+
+Same range, `text/csv` attachment. Amounts are unformatted decimal strings; fields with commas,
+quotes or newlines are escaped.
+
+### `GET /seller/courier/stats`
+
+Returns `{ available, stale, fetchedAt, stats }`. The first request may return `available:false`
+while a background `/stats` refresh runs. Cached for 10 minutes; failures are honest “not available”
+and never block the page. Only counts/rates are stored.
+
+Admin `GET /admin/courier/connections` includes the cached stats for ACTIVE connections.
+
+### Lost-connection fallback
+
+A seller may transition a BOOKED, non-terminal parcel to DELIVERED or FAILED_DELIVERY only when the
+Steadfast connection is not ACTIVE and has been inactive for `courier.lostFallbackHours` (1-168,
+default 24). ACTIVE connections return `400 COURIER_VALIDATION` for seller completion. A completed
+fallback sets `deliveredAtSource=SELLER_FALLBACK` for DELIVERED, opens `COURIER_FALLBACK_USED`, and
+uses the normal manual proof/settlement/dispute path. A later terminal courier signal that contradicts
+the seller's terminal status opens `COURIER_CONFLICT`; it never reverses the order automatically.

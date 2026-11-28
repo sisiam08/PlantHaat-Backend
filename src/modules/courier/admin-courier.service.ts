@@ -10,6 +10,7 @@ import { AuditService } from "../audit/audit.service";
 import { OrdersService } from "../orders/orders.service";
 import { CourierJobQueueService } from "./courier-job-queue.service";
 import { CourierPayoutService } from "./courier-payout.service";
+import { CourierStatsService } from "./courier-stats.service";
 import { DeliveryVarianceService } from "./delivery-variance.service";
 import type {
   AdminCourierQueryDto,
@@ -28,6 +29,7 @@ export class AdminCourierService {
     private readonly orders: OrdersService,
     private readonly payoutService: CourierPayoutService,
     private readonly varianceService: DeliveryVarianceService,
+    private readonly stats: CourierStatsService,
   ) {}
 
   async connections(query: AdminCourierQueryDto) {
@@ -71,6 +73,7 @@ export class AdminCourierService {
         webhookPublicId: row.webhookPublicId,
         openIssueCount: row.issues.length,
         openIssues: row.issues,
+        stats: row.status === "ACTIVE" ? this.stats.peek(row.shopId) : null,
       })),
       total,
       page,
@@ -346,10 +349,3 @@ export class AdminCourierService {
     return { queued: true };
   }
 }
-
-
-
-
-
-
-

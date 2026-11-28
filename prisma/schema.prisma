@@ -219,6 +219,7 @@ enum CourierPickupStatus {
 enum CourierDeliverySource {
   COURIER
   SELLER
+  SELLER_FALLBACK
 }
 
 enum CourierBookingAttemptState {
@@ -249,6 +250,8 @@ enum CourierIssueType {
   PAID_NOT_DELIVERED
   DELIVERED_NOT_PAID
   PAYOUT_LINE_UNMATCHED
+  COURIER_FALLBACK_USED
+  COURIER_CONFLICT
 }
 
 enum CourierIssueStatus {

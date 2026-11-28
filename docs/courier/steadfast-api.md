@@ -551,7 +551,7 @@ Each key sees its own profile (business key = business parcels, account key = ac
 | `address_id` | number | Yes | Your saved pickup address ID (from Pickup Addresses page) |
 | `police_station_id` | number | Yes | Thana the address is in (from `/police_stations`) |
 | `address` | string | Yes | Address in words, max 255 chars |
-| `contact_number` | string | Yes | Who rider should call. 11 digits starting 013-079 |
+| `contact_number` | string | Yes | Who rider should call. 11 digits starting 013-019; normalize +88/88 prefixes before sending |
 | `note` | string | No | Rider instructions, max 500 chars |
 | `estm_qty` | number | No | Rough parcel count waiting |
 

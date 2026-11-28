@@ -492,3 +492,20 @@
 - **Notification exactly once.** The generic status event is the only customer transition notification;
   DELIVERED-specific copy moved into that listener with `releaseAt`, removing the duplicate that
   existed when a delivery was both transitioned and directly notified.
+
+## 2026-11-28 earnings, stats and lost-connection decisions
+
+- **The earnings report is a projection, not a ledger.** It reads delivered order snapshots and
+  labels every courier figure as matched or estimate. It never posts, reverses or recalculates money;
+  `walletNet` is the existing `sellerNetAmount` snapshot for the same rows.
+- **Stats are best-effort.** `/stats` is cached for 10 minutes, refreshed off the request path and
+  parsed defensively. A missing or failed response returns “not available”; no page waits for it and
+  nothing sensitive is stored.
+- **Fallback eligibility is time-based on the connection's last state change.** The seller can only
+  use existing manual completion after `courier.lostFallbackHours` of the connection not being
+  ACTIVE. ACTIVE booked parcels remain courier-owned.
+- **Fallback completion is the normal manual path plus provenance.** It sets
+  `SELLER_FALLBACK` for delivered and opens `COURIER_FALLBACK_USED`; proof, windows, settlement and
+  disputes are unchanged.
+- **Late courier terminal signals never reverse.** They open `COURIER_CONFLICT` with both facts for
+  an admin decision.

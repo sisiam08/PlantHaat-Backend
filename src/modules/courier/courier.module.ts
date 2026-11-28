@@ -12,6 +12,7 @@ import { CourierJobQueueService } from "./courier-job-queue.service";
 import { CourierPayoutService } from "./courier-payout.service";
 import { DeliveryVarianceService } from "./delivery-variance.service";
 import { CourierJobsService } from "./courier-jobs.service";
+import { CourierStatsService } from "./courier-stats.service";
 import { CourierSyncService } from "./courier-sync.service";
 import { CourierWebhookController } from "./courier-webhook.controller";
 import { SellerCourierController } from "./seller-courier.controller";
@@ -34,6 +35,7 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
     CourierConnectionService,
     CourierBookingService,
     CourierSyncService,
+    CourierStatsService,
     CourierJobsService,
     CourierJobQueueService,
     CourierPayoutService,
@@ -46,11 +48,10 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
     CourierConnectionService,
     CourierBookingService,
     CourierSyncService,
+    CourierStatsService,
     CourierJobsService,
     CourierJobQueueService,
     AdminCourierService,
   ],
 })
 export class CourierModule {}
-
-

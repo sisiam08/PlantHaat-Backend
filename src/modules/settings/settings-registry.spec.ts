@@ -60,6 +60,10 @@ describe("settings registry", () => {
     expect(() => validateSettingValue("delivery.quote.staleDays", 366)).toThrow(/stale/);
     expect(() => validateSettingValue("delivery.quote.cacheFreshHours", 720)).not.toThrow();
     expect(() => validateSettingValue("delivery.quote.staleDays", 365)).not.toThrow();
+    expect(() => validateSettingValue("courier.lostFallbackHours", 1)).not.toThrow();
+    expect(() => validateSettingValue("courier.lostFallbackHours", 168)).not.toThrow();
+    expect(() => validateSettingValue("courier.lostFallbackHours", 0)).toThrow(/fallback/);
+    expect(() => validateSettingValue("courier.lostFallbackHours", 169)).toThrow(/fallback/);
     expect(() => validateSettingValue("security.refresh.graceSeconds", 301)).toThrow(/grace/);
     expect(() =>
       validateSettingsMap(

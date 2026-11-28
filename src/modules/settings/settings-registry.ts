@@ -120,6 +120,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "courier.cod.feePercent", type: "number", default: 1, group: "courier", labelEn: "Steadfast COD collection fee (%)", labelBn: "স্টেডফাস্ট COD কালেকশন ফি (%)", helpEn: "Only used for the seller estimate; Steadfast decides the real fee.", helpBn: "শুধু সেলারের অনুমানের জন্য; আসল ফি স্টেডফাস্ট নির্ধারণ করে।", wired: true },
   { key: "courier.payout.expectedDays", type: "number", default: 14, group: "courier", labelEn: "Steadfast payout expected within (days)", labelBn: "স্টেডফাস্ট পেআউট প্রত্যাশিত সময় (দিন)", helpEn: "Only flags a delivered COD order that has not appeared in any Steadfast payout after this many days. Informational, never moves money.", helpBn: "এই দিন পরে কোনো স্টেডফাস্ট পেআউটে না এলে ডেলিভারি হওয়া COD অর্ডার ফ্ল্যাগ করে। শুধু তথ্য, টাকা নড়ে না।", wired: true },
   { key: "delivery.variance.alertAboveBdt", type: "number", default: 20, group: "delivery", labelEn: "Delivery variance alert above (BDT)", labelBn: "ডেলিভারি ভ্যারিয়েন্স সতর্কতা (টাকা)", helpEn: "Notify once per lane per week when at least 10 delivered orders in 30 days average more than this above the quote. 0 disables.", helpBn: "৩০ দিনে অন্তত ১০টি ডেলিভারির গড় কোটের চেয়ে এই পরিমাণ বেশি হলে প্রতি লেনে সপ্তাহে একবার জানায়। ০ বন্ধ করে।", wired: true },
+  { key: "courier.lostFallbackHours", type: "number", default: 24, group: "courier", labelEn: "Lost-connection fallback (hours)", labelBn: "সংযোগ হারানোর ফলব্যাক (ঘণ্টা)", helpEn: "After the connection has not been ACTIVE this long, a BOOKED parcel can be completed manually by the seller. 1-168 hours.", helpBn: "সংযোগ এতক্ষণ ACTIVE না থাকলে বিক্রেতা BOOKED পার্সেল ম্যানুয়ালি সম্পন্ন করতে পারবেন। ১-১৬৮ ঘণ্টা।", wired: true },
   { key: "courier.pickup.defaultEstimate", type: "number", default: 1, group: "courier", labelEn: "Default pickup estimate", labelBn: "ডিফল্ট পিকআপ সংখ্যা", helpEn: "Fallback estm_qty when the shop has no other PACKED parcels.", helpBn: "দোকানে অন্য প্যাকড পার্সেল না থাকলে estm_qty এর ডিফল্ট।", wired: true },
   { key: "delivery.quote.staleDays", type: "number", default: 30, group: "delivery", labelEn: "Quote stale window (days)", labelBn: "কোটেশন পুরনো সময় (দিন)", helpEn: "A stale quote may be shown for this long, and is always preferred over the fallback.", helpBn: "পুরনো কোটেশন এই সময় পর্যন্ত দেখানো যায়, এবং ফ্যালব্যাকের চেয়ে সবসময় অগ্রাধিকার পায়।", wired: true },
 ];
@@ -308,6 +309,9 @@ export function validateSettingValue(key: string, value: unknown): void {
     ) {
       throw new SettingValidationError("Delivery variance alert must be a whole number 0-100000");
     }
+    if (key === "courier.lostFallbackHours" && (value < 1 || value > 168 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Lost-connection fallback must be a whole number 1-168 hours");
+    }
     if (key === "courier.pickup.defaultEstimate" && (value < 1 || value > 100 || !Number.isInteger(value))) {
       throw new SettingValidationError("Default pickup estimate must be a whole number 1-100");
     }
@@ -470,4 +474,3 @@ export function maskSensitive(values: Record<string, unknown>): Record<string, u
     Object.entries(values).map(([key, value]) => [key, sensitive.has(key) ? "••••••" : value]),
   );
 }
-

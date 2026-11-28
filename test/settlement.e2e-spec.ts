@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Server } from "node:http";
+import { jest } from "@jest/globals";
 import request from "supertest";
 
 import { AppModule } from "../src/app.module";
@@ -23,6 +24,8 @@ import {
 
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
+
+jest.setTimeout(120_000);
 
 describe("Settlement ledger, release, disputes and withdrawals (real DB)", () => {
   let app: INestApplication;

@@ -850,3 +850,27 @@ Branch: `redesign/phase2` (frontend); backend `feature/payments`. API `:5000`, f
   Bengali labels for the new tracking/manual UI were not browser-driven in this pass.
 - **Not started:** Prompt 4 Parts C (earnings report), D (courier stats) and E (lost-connection
   fallback), as requested.
+
+- **Part C API:** `GET /seller/earnings-report` and `/export` return a stored, seller-scoped
+  per-delivered-order breakdown, daily net series, summary, matched/estimate legend and CSV. Totals
+  are computed from the rows; `walletNet` exposes the same `sellerNetAmount` snapshot. No ledger,
+  commission, dues or withdrawal logic changed.
+- **Part D API:** `GET /stats` client method and `CourierStatsService`; 10-minute in-memory cache,
+  background refresh, defensive parsing and no secret/PII storage. Seller stats endpoint and admin
+  connection list read the cache without blocking.
+- **Part E:** migration `20261128120000_courier_fallback` adds `SELLER_FALLBACK`,
+  `COURIER_FALLBACK_USED` and `COURIER_CONFLICT`. Seller completion of a BOOKED parcel is blocked
+  while the connection is ACTIVE and becomes eligible after `courier.lostFallbackHours` (1-168).
+  Eligible completion sets `deliveredAtSource=SELLER_FALLBACK` for delivered, opens one fallback
+  issue and follows the normal manual proof/settlement path. A later contradicting terminal courier
+  signal opens one conflict issue without reversal. Disconnect copy includes the in-flight count.
+- **Admin additions:** manual fields/courier events already shown; connection stats column and
+  fallback/conflict issue filters added.
+- **Verification actually run:** backend typecheck/lint green; full unit **341/341**; courier e2e
+  **13/13** (earnings, stats, inactive fallback, conflict and active-blocked completion); full e2e
+  **26 suites / 199 passed / 3 skipped** on a freshly reset test DB; frontend typecheck/lint green;
+  full Vitest **122/122**; `.next-test` build green; browser earnings/stats/disconnect **1/1 desktop +
+  1/1 mobile** with axe/overflow clean. Fallback completion itself was backend-e2e verified, not
+  browser-driven; Bengali labels for these new screens were not independently browser-driven.
+- **Correction:** pickup contact validation now accepts only `01[3-9]XXXXXXXX` after normalizing
+  +88/88 and stores the 11-digit local form; docs updated to 013-019.

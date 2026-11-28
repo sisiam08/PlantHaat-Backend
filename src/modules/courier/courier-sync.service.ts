@@ -505,6 +505,11 @@ export class CourierSyncService {
       include: {
         order: true,
         items: true,
+        courierIssues: {
+          where: { type: "COURIER_FALLBACK_USED" },
+          select: { id: true },
+          take: 1,
+        },
         shop: {
           select: {
             sellerProfile: { select: { userId: true } },
@@ -527,6 +532,29 @@ export class CourierSyncService {
         );
       }
     }
+    const rawTerminal =
+      input.rawStatus.trim().toLowerCase() === "delivered"
+        ? "DELIVERED"
+        : input.rawStatus.trim().toLowerCase() === "cancelled"
+          ? "FAILED_DELIVERY"
+          : null;
+    const fallbackUsed =
+      shopOrder.deliveredAtSource === "SELLER_FALLBACK" ||
+      shopOrder.courierIssues.length > 0;
+    if (
+      fallbackUsed &&
+      TERMINAL_STATUSES.includes(shopOrder.status) &&
+      rawTerminal &&
+      rawTerminal !== shopOrder.status
+    ) {
+      await this.createIssue(shopOrder.id, connectionId, "COURIER_CONFLICT", {
+        sellerStatus: shopOrder.status,
+        courierStatus: input.rawStatus,
+        deliveredAtSource: shopOrder.deliveredAtSource,
+      });
+      return;
+    }
+
     const mapped = mapCourierStatus({
       currentStatus: shopOrder.status,
       rawStatus: input.rawStatus,

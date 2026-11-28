@@ -12,10 +12,11 @@ import { configureApp } from "../src/app.setup";
 import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { CourierJobsService } from "../src/modules/courier/courier-jobs.service";
+import { CourierSyncService } from "../src/modules/courier/courier-sync.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
 import { useTestDeliveryRates, mapDistrictToSteadfast } from "./delivery-fixtures";
-import { clearSettings } from "./settings-test-helper";
+import { clearSettings, setSettings } from "./settings-test-helper";
 import { startFakeSteadfast, type FakeSteadfastServer } from "./steadfast-fake-server";
 
 const API = "/api/v1";
@@ -602,13 +603,27 @@ describe("Courier connection and booking (e2e)", () => {
       })
       .expect(200);
     const { shopOrderId } = await createOrder(shop);
-    for (const status of ["CONFIRMED", "PACKED", "SHIPPED", "DELIVERED"]) {
+    for (const status of ["CONFIRMED", "PACKED"]) {
       await shop.agent
         .post(`${API}/seller/orders/${shopOrderId}/status`)
         .set("Origin", ORIGIN)
         .send({ status })
         .expect(200);
     }
+    const bookedRow = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+      select: { courierInvoice: true },
+    });
+    const parcel = fake.state.parcels.get(bookedRow.courierInvoice!);
+    expect(parcel).toBeTruthy();
+    parcel!.status = "delivered";
+    parcel!.tracking.push({
+      consignment_id: parcel!.consignmentId,
+      tracking_type: "delivered",
+      text: "Courier delivered this parcel.",
+      created_at: new Date().toISOString(),
+    });
+    await app.get(CourierSyncService).pollOrder(shopOrderId);
     await prisma.shopOrder.update({
       where: { id: shopOrderId },
       data: { deliveredAt: new Date(Date.now() - 20 * 86_400_000) },
@@ -767,4 +782,189 @@ describe("Courier connection and booking (e2e)", () => {
     ).toBe(1);
   });
 
+
+  it("normalizes pickup +88/88 prefixes and restricts 013-019", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const body = {
+      pickupAddressId: "addr-phone",
+      pickupContactNumber: "+8801712345678",
+      pickupAddressText: "Phone normalization pickup",
+      pickupThanaId: thanaId,
+    };
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send(body)
+      .expect(200);
+    let connection = await prisma.courierConnection.findFirstOrThrow({
+      where: { shopId: shop.shop.id },
+    });
+    expect(connection.pickupContactNumber).toBe("01712345678");
+
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({ ...body, pickupContactNumber: "8801812345678" })
+      .expect(200);
+    connection = await prisma.courierConnection.findFirstOrThrow({
+      where: { shopId: shop.shop.id },
+    });
+    expect(connection.pickupContactNumber).toBe("01812345678");
+
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({ ...body, pickupContactNumber: "01212345678" })
+      .expect(400);
+  });
+
+  it("keeps earnings report totals equal to its rows and exports CSV", async () => {
+    const shop = await createShop();
+    const { orderId, shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED", "DELIVERED"]) {
+      const response = await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status });
+      expect(response.status).toBe(200);
+    }
+    void orderId;
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const report = await shop.agent
+      .get(`${API}/seller/earnings-report?from=${today}&to=${today}`)
+      .expect(200);
+    expect(report.body.data.rows).toHaveLength(1);
+    const row = report.body.data.rows[0];
+    expect(report.body.data.summary.grossProductSales).toBe(row.grossProductSales);
+    expect(report.body.data.summary.walletNet).toBe(row.walletNet);
+    expect(report.body.data.summary.netAfterCourier).toBe(row.netAfterCourier);
+    expect(report.body.data.series).toHaveLength(1);
+    const csv = await shop.agent
+      .get(`${API}/seller/earnings-report/export?from=${today}&to=${today}`)
+      .expect(200);
+    expect(csv.text).toContain("grossProductSales");
+    expect(csv.text).toContain(row.shopOrderNumber);
+  });
+
+  it("caches Steadfast stats without blocking the page", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const first = await shop.agent.get(`${API}/seller/courier/stats`).expect(200);
+    expect(first.body.data.available).toBe(false);
+    let available = false;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const response = await shop.agent.get(`${API}/seller/courier/stats`);
+      available = Boolean(response.body.data.available);
+      if (available) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(available).toBe(true);
+    const cached = await shop.agent.get(`${API}/seller/courier/stats`).expect(200);
+    expect(cached.body.data.stats.successRate).toBe(83);
+    expect(cached.body.data.stats.cancelRate).toBe(8);
+    const admin = await adminAgent();
+    const connections = await admin.get(`${API}/admin/courier/connections`).expect(200);
+    const row = (connections.body.data as { shopId: string; stats: { stats: { successRate: number } | null } }[]).find(
+      (item) => item.shopId === shop.shop.id,
+    );
+    expect(row?.stats.stats?.successRate).toBe(83);
+  });
+
+  it("allows fallback completion after inactivity and flags conflicts", async () => {
+    const shop = await createShop();
+    const connectionResponse = await connect(shop.agent);
+    const connected = connectionResponse.body.data as {
+      webhookToken: string;
+      webhookPublicId: string;
+    };
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-fallback",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Fallback pickup",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const fallbackOrder = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${fallbackOrder.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    await shop.agent
+      .post(`${API}/seller/orders/${fallbackOrder.shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "DELIVERED", deliveryProofUrls: [] })
+      .expect(400);
+
+    await setSettings(app, prisma, {
+      "courier.lostFallbackHours": 1,
+      "order.deliveryProofRequired": false,
+    });
+    await prisma.$executeRaw`
+      UPDATE "CourierConnection"
+      SET "status" = 'INVALID', "updatedAt" = NOW() - INTERVAL '2 hours'
+      WHERE "shopId" = ${shop.shop.id}
+    `;
+    const before = await shop.agent
+      .get(`${API}/seller/orders/${fallbackOrder.shopOrderId}`)
+      .expect(200);
+    expect(before.body.data.courierFallbackEligible).toBe(true);
+    await shop.agent
+      .post(`${API}/seller/orders/${fallbackOrder.shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "DELIVERED", deliveryProofUrls: [] })
+      .expect(200);
+    const delivered = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: fallbackOrder.shopOrderId },
+    });
+    expect(delivered.deliveredAtSource).toBe("SELLER_FALLBACK");
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: fallbackOrder.shopOrderId, type: "COURIER_FALLBACK_USED" },
+      }),
+    ).toBe(1);
+
+    await prisma.courierConnection.updateMany({
+      where: { shopId: shop.shop.id },
+      data: { status: "ACTIVE" },
+    });
+    const order = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: fallbackOrder.shopOrderId },
+      select: { courierInvoice: true, courierConsignmentId: true },
+    });
+    const body = {
+      notification_type: "delivery_status",
+      consignment_id: Number(order.courierConsignmentId),
+      invoice: order.courierInvoice,
+      status: "cancelled",
+      updated_at: new Date().toISOString(),
+    };
+    const raw = JSON.stringify(body);
+    const signature = createHmac("sha256", connected.webhookToken).update(raw).digest("hex");
+    await request(server)
+      .post(`${API}/webhooks/steadfast/${connected.webhookPublicId}`)
+      .set("Authorization", `Bearer ${connected.webhookToken}`)
+      .set("X-Signature", signature)
+      .set("Idempotency-Key", randomUUID())
+      .set("Content-Type", "application/json")
+      .send(raw)
+      .expect(200);
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: fallbackOrder.shopOrderId, type: "COURIER_CONFLICT" },
+      }),
+    ).toBe(1);
+  });
 });
