@@ -48,3 +48,17 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 6. **Variance:** open Admin > Courier > Delivery variance after a few delivered parcels; check quoted vs actual, free-delivery label, CSV, and the prefilled rate override. The report must not change a balance.
 7. **Withdrawal deadline:** request a withdrawal; confirm the seller sees "Pay by" and admin sees the due filter. Paying late must set the late flag; changing the setting must not move an existing request's deadline.
 8. **Partial delivery:** if Steadfast ever reports it, resolve from Admin > Courier with a note + admin password. Choose fully delivered or failed; no adjusted amount is allowed. Check the audit log and that COD dues post once.
+
+## Customer tracking and manual seller checks (Prompt 4 A/B)
+
+1. Book a real parcel as a connected seller. Open the customer order page and confirm Pending ->
+   Confirmed -> Packed with Asia/Dhaka timestamps, the Steadfast tracking code/link, and the ETA.
+2. Send a real tracking update. Confirm the courier text appears verbatim under Courier updates and
+   that Refresh is enabled only when its 60-second countdown ends.
+3. Deliver through the courier. Confirm Delivered, one customer notification, and the latest courier
+   event time on the Orders list.
+4. With a manual seller, mark a parcel Shipped with courier Pathao, tracking code and an HTTPS link.
+   Confirm the customer sees all three, edit the fields while SHIPPED, and confirm the admin history
+   has one edit entry.
+5. Try a `javascript:`/credentialed URL and a past date; both must be rejected. Confirm connected
+   booked parcels hide the manual fields.

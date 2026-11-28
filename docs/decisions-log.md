@@ -457,3 +457,38 @@
 
 - **A complete payout is the idempotency boundary.** The header is created/updated first, every line is upserted, match effects run, then `syncComplete=true`. A crash before that flag leaves the payout eligible for the next run instead of permanently skipping it.
 - **Reprocessing is safe.** Lines are keyed by payout/invoice, order updates are assignments, and issues are deduped per order/type; the retry cannot duplicate money or issues.
+
+## 2026-11-27 delivery cache durability
+
+- **DB job, not an inline loop.** A refresh request writes a durable job; the existing scheduler owns
+  the paced network batch (max 200 rows, oldest first, 1 req/s, timeout and circuit breaker). A page
+  reload or process restart cannot lose the request.
+- **Pinned rows are permanent overrides.** Pinning copies cache values into the existing override
+  table instead of adding a new source. Existing overrides win and are skipped.
+- **Expired is visible, not deleted.** Expired cache rows stay for audit/manual review but cannot
+  price a checkout; fresh/stale precedence is unchanged.
+- **No thana guess from Kadamtali.** Raw rows 22 and 604 contain only Dhaka City fields; there is no
+  Keraniganj signal, so the classification is unchanged rather than fabricated.
+- **Mobile tables drop secondary columns.** The admin delivery-rate screens must fit 360 px without
+  page overflow while keeping the primary IDs, charges, zone/selectability controls and scrollable
+  regions keyboard accessible.
+
+
+## 2026-11-28 tracking and manual courier decisions
+
+- **Customer tracking is a whitelist, not an order dump.** The endpoint serializes only platform
+  history, ETA, courier name/code/link/status and stored courier text; internal actors, notes, raw
+  payloads and connection secrets never enter the response.
+- **The 60-second floor is a database claim.** `pollOrder` now atomically claims
+  `courierLastPolledAt` before calling Steadfast, so concurrent viewers and the scheduled poller
+  share one request per parcel. A failed on-demand refresh keeps the last saved data and marks it
+  stale instead of failing the page.
+- **Manual fields are seller-owned and separate from Steadfast.** They are accepted only while
+  SHIPPED on unbooked parcels; editing them is audited and creates one history row. Connected booked
+  parcels reject manual values so the courier snapshot stays authoritative.
+- **Expected date reuses the ETA snapshot.** The request field is `expectedDeliveryDate`; it is
+  validated against the Asia/Dhaka calendar and stored in the existing estimated delivery timestamps,
+  avoiding a second parallel ETA column.
+- **Notification exactly once.** The generic status event is the only customer transition notification;
+  DELIVERED-specific copy moved into that listener with `releaseAt`, removing the duplicate that
+  existed when a delivery was both transitioned and directly notified.

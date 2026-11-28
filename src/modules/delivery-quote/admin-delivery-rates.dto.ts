@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
@@ -92,6 +94,15 @@ export class OverrideInputDto {
   lane?: string | null;
 }
 
+export class PinCacheDto {
+  @ApiPropertyOptional({ type: [String], description: "Cache row ids; omit to pin all" })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsString({ each: true })
+  ids?: string[];
+}
+
 export class UpdateMappingDto {
   @ApiPropertyOptional({ nullable: true, type: Number })
   @IsOptional()
@@ -138,4 +149,3 @@ export class WarmUpDto {
   @IsString()
   shopId!: string;
 }
-

@@ -13,6 +13,9 @@ export class OrderListShopOrderRefDto {
   @ApiProperty() shopId!: string;
   @ApiProperty({ enum: Object.values(ShopOrderKind) }) kind!: ShopOrderKind;
   @ApiProperty({ nullable: true, type: String }) parentShopOrderId!: string | null;
+  @ApiProperty() shopOrderNumber!: string;
+  @ApiProperty({ nullable: true, type: String, format: "date-time" })
+  latestCourierEventAt!: string | null;
 }
 
 export class OrderListItemDto {

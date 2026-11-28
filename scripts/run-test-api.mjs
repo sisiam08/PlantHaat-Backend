@@ -4,12 +4,15 @@
  */
 import { config } from "dotenv";
 import { resolve } from "node:path";
+import { register } from "tsx/esm/api";
 
 config({ path: resolve(".env.test"), override: true });
+register();
 
 process.env.PORT = "5001";
 process.env.API_URL = "http://localhost:5001";
 process.env.APP_URL = "http://localhost:3002";
 process.env.CORS_ORIGINS = "http://localhost:3002,http://localhost:3000";
+process.env.STEADFAST_QUOTE_URL = "http://127.0.0.1:5003/pricing/quote";
 
 await import("../dist/main.js");

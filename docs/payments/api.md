@@ -434,3 +434,101 @@ The daily variance job alerts admins once per lane per week when at least 10 del
 30 days average above `delivery.variance.alertAboveBdt`.
 
 Incomplete payout rows (header written, lines not finished) are reprocessed. Line upserts and issue dedupe make the retry safe; `syncComplete` is flipped only after every line and match effect succeeds.
+
+## Delivery quote cache durability
+
+### `GET /admin/delivery-rates/cache/export`
+
+Admin-only JSON export of the current quote cache (same `source`/date filters as the cache table):
+`{ "csv": "..." }`. Columns:
+`from,to,weightStep,charge,lane,base,weight_extra,source,fetchedAt`; the admin UI downloads the
+string as `courier-cache.csv`.
+
+### `POST /admin/delivery-rates/cache/pin`
+
+```json
+{ "ids": ["..."] }
+```
+
+Pins cache rows as permanent admin overrides. `ids` is optional; omitted means all priced cache rows.
+Already-overridden rows are skipped; `{ "count": n }` is the number of new overrides. This is not a
+sync and never calls Steadfast. The cache table also has a per-row Pin action.
+
+### `POST /admin/delivery-rates/cache/refresh`
+
+Queues one durable `DELIVERY_QUOTE_REFRESH` job for cache rows older than
+`delivery.quote.cacheFreshHours`. Returns `{ queued, liveEnabled, jobId? }`. If live is disabled it
+returns `queued:false` and writes no job. The scheduler processes up to 200 stale rows per tick
+(oldest first) and respects the 1 req/s limit, timeout and circuit breaker. Rate-limit/5xx failures
+are counted per row and do not abort the batch.
+
+### `GET /admin/delivery-rates/cache/refresh/:id`
+
+Returns the durable job status: `PENDING|RUNNING|DONE|FAILED`, `total`, `fetched`, `failed`,
+`skipped`, `error` and timestamps.
+
+Cache age summary on `GET /admin/delivery-rates/cache` is `fresh|stale|expired|pinnable`; expired
+rows cannot price a checkout and remain visible for manual review. The refresh job is additively
+stored in `DeliveryQuoteRefreshJob` (migration `20261127170000_delivery_quote_refresh_job`).
+
+
+## Customer tracking and manual courier fields (Prompt 4 A/B)
+
+### `GET /orders/:orderId/shop-orders/:shopOrderId/tracking?page=&limit=`
+
+Customer owner only; any other customer gets `404 ORDER_NOT_FOUND`. Throttled to 10 requests/minute
+per user. Returns:
+
+```json
+{
+  "shopOrderId": "...",
+  "shopOrderNumber": "PH-...",
+  "status": "SHIPPED",
+  "placedAt": "...",
+  "history": [{ "id": "...", "status": "PACKED", "at": "..." }],
+  "expectedDeliveryFrom": "...",
+  "expectedDeliveryTo": "...",
+  "courier": {
+    "connected": true,
+    "provider": "STEADFAST",
+    "name": "Steadfast",
+    "trackingCode": "...",
+    "trackingUrl": "https://...",
+    "status": "delivered",
+    "statusAt": "...",
+    "bookedAt": "..."
+  },
+  "events": [{ "id": "...", "text": "Parcel received at hub.", "at": "..." }],
+  "latestEventAt": "...",
+  "canRefresh": false,
+  "nextRefreshAt": "...",
+  "refreshedAt": "...",
+  "stale": false,
+  "staleReason": null,
+  "meta": { "page": 1, "limit": 20, "total": 3, "totalPages": 1 }
+}
+```
+
+Events are newest first; `source`, notes, actors, rider phone, credentials, webhook data, raw
+payloads and issues are never exposed. Text is tag/control-character stripped and capped at 500
+characters. For a connected BOOKED non-terminal parcel a request may refresh status through the
+same mapper/storage as Prompt 2; the shared per-parcel floor is 60 seconds. A failed refresh returns
+stored data with `stale`/`staleReason` instead of failing.
+
+### `PATCH /seller/orders/:id/manual-courier`
+
+```json
+{
+  "courierName": "Pathao",
+  "trackingCode": "PATH-123",
+  "trackingUrl": "https://pathao.example/t/PATH-123",
+  "expectedDeliveryDate": "2026-11-30T12:00:00+06:00"
+}
+```
+
+Seller-owned, SHIPPED only, unbooked parcels only. All fields optional but at least one is required.
+Names/codes are capped at 100 printable characters; URL must be HTTPS with no credentials, max 500;
+date cannot be before today in Asia/Dhaka. Connected BOOKED parcels return `400 VALIDATION_FAILED`.
+The update writes one SHIPPED->SHIPPED history row and one
+`order.manual_courier_updated` audit row. The same optional fields are accepted on the transition to
+SHIPPED.

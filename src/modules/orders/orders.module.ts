@@ -11,6 +11,7 @@ import { AdminOrdersController } from "./admin-orders.controller";
 import { AdminStuckOrdersController } from "./admin-stuck-orders.controller";
 import { CheckoutController } from "./checkout.controller";
 import { OrdersController } from "./orders.controller";
+import { OrderTrackingService } from "./order-tracking.service";
 import { OrdersService } from "./orders.service";
 import { SellerOrdersController } from "./seller-orders.controller";
 
@@ -31,7 +32,7 @@ import { SellerOrdersController } from "./seller-orders.controller";
     AdminOrdersController,
     AdminStuckOrdersController,
   ],
-  providers: [OrdersService],
+  providers: [OrdersService, OrderTrackingService],
   exports: [OrdersService],
 })
 export class OrdersModule {}

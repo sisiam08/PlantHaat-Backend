@@ -221,10 +221,20 @@ export class CourierSyncService {
     }
     const connection = await this.connections.activeForShop(shopOrder.shopId);
     if (!connection) return;
-    await this.prisma.shopOrder.update({
-      where: { id: shopOrder.id },
+    const claimed = await this.prisma.shopOrder.updateMany({
+      where: {
+        id: shopOrder.id,
+        courierBookingStatus: "BOOKED",
+        status: { notIn: TERMINAL_STATUSES },
+        courierConsignmentId: { not: null },
+        OR: [
+          { courierLastPolledAt: null },
+          { courierLastPolledAt: { lt: new Date(Date.now() - POLL_FLOOR_MS) } },
+        ],
+      },
       data: { courierLastPolledAt: new Date() },
     });
+    if (claimed.count === 0) return;
     try {
       const response = await this.client.statusWithReturnByCid(
         connection.credentials,
@@ -769,5 +779,3 @@ function asString(value: unknown, fallback = ""): string {
     ? String(value)
     : fallback;
 }
-
-

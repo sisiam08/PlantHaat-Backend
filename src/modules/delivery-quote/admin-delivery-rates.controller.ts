@@ -13,12 +13,14 @@ import {
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { Role } from "../../generated/prisma/enums";
 import {
   CacheQueryDto,
   ImportOverridesDto,
   OverrideInputDto,
+  PinCacheDto,
   UpdateMappingDto,
   UpdateThanaDto,
   WarmUpDto,
@@ -35,6 +37,32 @@ export class AdminDeliveryRatesController {
   @ApiOperation({ summary: "List the courier quote cache (filterable)" })
   listCache(@Query() query: CacheQueryDto) {
     return this.service.listCache(query);
+  }
+
+  @Get("cache/export")
+  @ApiOperation({ summary: "Export live-fetched cache rows as CSV" })
+  async exportCache(@Query() query: CacheQueryDto) {
+    return { csv: await this.service.exportCacheCsv(query) };
+  }
+
+  @Post("cache/pin")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Convert current cache rows into non-expiring overrides" })
+  pinCache(@Body() dto: PinCacheDto) {
+    return this.service.pinCacheAsOverrides(dto.ids);
+  }
+
+  @Post("cache/refresh")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Queue a durable refresh of stale cache rows" })
+  refreshCache(@CurrentUser("id") actorId: string) {
+    return this.service.enqueueRefreshStale(actorId);
+  }
+
+  @Get("cache/refresh/:id")
+  @ApiOperation({ summary: "Read a stale-rate refresh job" })
+  refreshCacheJob(@Param("id") id: string) {
+    return this.service.refreshJob(id);
   }
 
   @Get("health")

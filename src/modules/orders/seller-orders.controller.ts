@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -27,7 +28,10 @@ import {
   SellerCancellationRequestDto,
   SellerShopOrderDto,
 } from "./dto/seller-order-response.dto";
-import { TransitionOrderDto } from "./dto/transition-order.dto";
+import {
+  ManualCourierFieldsDto,
+  TransitionOrderDto,
+} from "./dto/transition-order.dto";
 import { OrdersService } from "./orders.service";
 
 @ApiTags("Seller: orders")
@@ -61,6 +65,18 @@ export class SellerOrdersController {
     @Body() dto: TransitionOrderDto,
   ) {
     return this.ordersService.transitionBySeller(sellerUserId, id, dto);
+  }
+
+  @Patch("orders/:id/manual-courier")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Edit manual courier details while SHIPPED" })
+  @ApiEnvelopeResponse(SellerShopOrderDto)
+  updateManualCourier(
+    @CurrentUser("id") sellerUserId: string,
+    @Param("id") id: string,
+    @Body() dto: ManualCourierFieldsDto,
+  ) {
+    return this.ordersService.updateManualCourier(sellerUserId, id, dto);
   }
 
   @Get("cancellation-requests")

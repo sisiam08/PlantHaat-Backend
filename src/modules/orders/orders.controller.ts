@@ -1,8 +1,10 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
+import { PaginationQueryDto } from "../../common/dto/pagination-query.dto";
 import {
   ApiEnvelopeResponse,
   ApiPaginatedResponse,
@@ -13,13 +15,17 @@ import { OrderDetailDto, OrderListItemDto } from "./dto/order-response.dto";
 import { CancellationRequestDto } from "./dto/cancellation-request.dto";
 import { SellerCancellationRequestDto, SellerShopOrderDto } from "./dto/seller-order-response.dto";
 import { QueryOrdersDto } from "./dto/query-orders.dto";
+import { OrderTrackingService } from "./order-tracking.service";
 import { OrdersService } from "./orders.service";
 
 @ApiTags("Orders")
 @Roles(Role.CUSTOMER)
 @Controller("orders")
 export class OrdersController {
-  constructor(private readonly ordersService: OrdersService) {}
+  constructor(
+    private readonly ordersService: OrdersService,
+    private readonly trackingService: OrderTrackingService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "List the current customer's orders" })
@@ -32,6 +38,18 @@ export class OrdersController {
   @ApiOperation({ summary: "Count the current customer's orders by overall status" })
   statusCounts(@CurrentUser("id") customerId: string) {
     return this.ordersService.customerOrderStatusCounts(customerId);
+  }
+
+  @Get(":id/shop-orders/:shopOrderId/tracking")
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({ summary: "Customer-safe live tracking for one shop order" })
+  tracking(
+    @CurrentUser("id") customerId: string,
+    @Param("id") id: string,
+    @Param("shopOrderId") shopOrderId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.trackingService.getForCustomer(customerId, id, shopOrderId, query);
   }
 
   @Get(":id")

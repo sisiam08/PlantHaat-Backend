@@ -156,8 +156,8 @@ public quote endpoint is undocumented and permission is still pending.
 | `delivery.quote.live.enabled` | `false` | Calls `steadfast.com.bd/pricing/quote` (server-side only, 1 req/s, 3 s timeout, 5-failure/5-minute circuit breaker). Keep off until the owner confirms permission. |
 | `delivery.fallback.insideDhaka` | `0` | Used only when no override, fresh/stale cache or live quote exists. `0` means **unset** (quote unavailable, never a fake free charge). Applied when both Steadfast ids are 1 (Dhaka City ? Dhaka City). |
 | `delivery.fallback.outsideDhaka` | `0` | Same rule for every other pair. |
-| `delivery.quote.cacheFreshHours` | `24` | Fresh cache is reused without a network call. |
-| `delivery.quote.staleDays` | `30` | Stale cache is usable and always preferred over the fallback. |
+| `delivery.quote.cacheFreshHours` | `24` | Fresh cache is reused without a network call. Range 0-720 hours. |
+| `delivery.quote.staleDays` | `30` | Stale cache is usable and always preferred over the fallback. Range 1-365 days. |
 
 Limitation: `SystemSetting` stores a JSON number, so `null`/NULL cannot represent "unset".
 `0` is the sentinel for an unset fallback (a real zero-taka fallback is not supported); checkout is
@@ -195,3 +195,18 @@ longer used to price a quote; the courier rate plus the per-product seller extra
 Dues visibility is cached on `Shop` as `duesHidden`, `duesWarningState` and the grace fields; it is
 refreshed from the COD_DUES ledger after delivery, on grace changes and by a five-minute sweep. A
 `wallet.codDuesLimit` of `0` means no hide/warn limit (withdrawal blocking keeps its existing behavior).
+
+## Delivery quote cache durability (2026-11-27)
+
+`delivery.quote.cacheFreshHours` (0-720, default 24) and `delivery.quote.staleDays` (1-365, default 30)
+were already the intended ranges; verification added range tests rather than changing the registry.
+
+- Admin `/admin/delivery-rates` now exports the cache as CSV, dry-runs/imports CSV overrides, pins
+  cached rows as permanent overrides, and queues a durable stale refresh.
+- `DeliveryQuoteRefreshJob` (migration `20261127170000_delivery_quote_refresh_job`) records
+  `PENDING|RUNNING|DONE|FAILED`, `total`, `fetched`, `failed`, `skipped`, `error` and timestamps. The scheduler processes
+  up to 200 stale rows per tick, oldest first, and obeys the live switch/rate limit/timeout/circuit.
+- Cache age is `fresh`, `stale`, `expired` or `pinnable`; expired rows are retained for manual review
+  and cannot price a checkout. Pinning never calls Steadfast.
+- Kadamtali raw seed rows (22 and 604) still show Dhaka City in every available Steadfast field; no
+  field distinguishes Keraniganj, so the `DEFAULT_UNVERIFIED` Dhaka thana classification is unchanged.

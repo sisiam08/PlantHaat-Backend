@@ -437,6 +437,65 @@ export class DeliveryQuoteService {
     };
   }
 
+  async refreshCacheRow(
+    from: number,
+    to: number,
+    weightStep: Prisma.Decimal,
+  ): Promise<"fetched" | "skipped"> {
+    const existing = await this.prisma.courierQuoteCache.findUnique({
+      where: {
+        fromSteadfastId_toSteadfastId_weightStep: {
+          fromSteadfastId: from,
+          toSteadfastId: to,
+          weightStep,
+        },
+      },
+      select: { isOverride: true },
+    });
+    if (existing?.isOverride) return "skipped";
+    const quote = await this.client.fetch(from, to, weightStep);
+    const updated = await this.prisma.courierQuoteCache.updateMany({
+      where: {
+        fromSteadfastId: from,
+        toSteadfastId: to,
+        weightStep,
+        isOverride: false,
+      },
+      data: {
+        charge: quote.charge,
+        available: quote.available,
+        lane: quote.lane,
+        base: quote.base,
+        weightExtra: quote.weightExtra,
+        fetchedAt: new Date(),
+        source: "LIVE",
+      },
+    });
+    return updated.count > 0 ? "fetched" : "skipped";
+  }
+
+  async pinCacheAsOverrides(ids?: string[]): Promise<number> {
+    const rows = await this.prisma.courierQuoteCache.findMany({
+      where: {
+        isOverride: false,
+        charge: { not: null },
+        ...(ids?.length ? { id: { in: ids } } : {}),
+      },
+      orderBy: [{ fetchedAt: "asc" }],
+    });
+    for (const row of rows) {
+      await this.upsertOverride({
+        fromSteadfastId: row.fromSteadfastId,
+        toSteadfastId: row.toSteadfastId,
+        weightStep: Number(row.weightStep.toString()),
+        charge: Number(row.charge!.toString()),
+        available: row.available,
+        lane: row.lane,
+      });
+    }
+    return rows.length;
+  }
+
   private async fetchAndCache(
     from: number,
     to: number,
@@ -657,7 +716,3 @@ export class DeliveryQuoteService {
     await this.prisma.courierQuoteCache.deleteMany({ where: { id, isOverride: true } });
   }
 }
-
-
-
-

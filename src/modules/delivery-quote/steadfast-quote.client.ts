@@ -44,7 +44,6 @@ export class SteadfastRequestError extends Error {
   }
 }
 
-const QUOTE_URL = "https://steadfast.com.bd/pricing/quote";
 const TIMEOUT_MS = 3_000;
 const MIN_INTERVAL_MS = 1_000;
 const FAILURE_THRESHOLD = 5;
@@ -65,6 +64,7 @@ function decimalOrNull(value: unknown): Prisma.Decimal | null {
 export class SteadfastQuoteClient {
   private readonly logger = new Logger(SteadfastQuoteClient.name);
   private readonly userAgent: string;
+  private readonly quoteUrl: string;
   private chain: Promise<void> = Promise.resolve();
   private nextAllowedAt = 0;
   private cooldownUntil = 0;
@@ -78,6 +78,7 @@ export class SteadfastQuoteClient {
 
   constructor(config: AppConfigService) {
     this.userAgent = `PlantHaat/1.0 (+${supportEmail(config.values.MAIL_FROM)})`;
+    this.quoteUrl = config.values.STEADFAST_QUOTE_URL;
   }
 
   async fetch(from: number, to: number, weightKg: Prisma.Decimal): Promise<SteadfastQuote> {
@@ -138,7 +139,7 @@ export class SteadfastQuoteClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     const url =
-      `${QUOTE_URL}?from=${from}&to=${to}&category=1` +
+      `${this.quoteUrl}?from=${from}&to=${to}&category=1` +
       `&weight=${encodeURIComponent(weightKg.toString())}` +
       "&service=1&delivery=0&cod=0";
     try {

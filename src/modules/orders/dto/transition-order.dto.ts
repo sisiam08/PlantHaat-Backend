@@ -1,19 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsISO8601, IsOptional, IsString, MaxLength } from "class-validator";
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsEnum,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+} from "class-validator";
 
 import { OrderStatus } from "../../../generated/prisma/enums";
 
-export class TransitionOrderDto {
-  @ApiProperty({ enum: OrderStatus })
-  @IsEnum(OrderStatus)
-  status!: OrderStatus;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(500)
-  note?: string;
-
+export class ManualCourierFieldsDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -25,6 +25,30 @@ export class TransitionOrderDto {
   @IsString()
   @MaxLength(100)
   trackingCode?: string;
+
+  @ApiPropertyOptional({ description: "HTTPS tracking link only" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  @IsUrl({ protocols: ["https"], require_protocol: true, disallow_auth: true })
+  trackingUrl?: string;
+
+  @ApiPropertyOptional({ description: "Expected delivery date (not in the past)" })
+  @IsOptional()
+  @IsISO8601()
+  expectedDeliveryDate?: string;
+}
+
+export class TransitionOrderDto extends ManualCourierFieldsDto {
+  @ApiProperty({ enum: OrderStatus })
+  @IsEnum(OrderStatus)
+  status!: OrderStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
 
   @ApiPropertyOptional({ description: "Optional seller note recorded when marking DELIVERED" })
   @IsOptional()

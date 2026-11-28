@@ -91,7 +91,9 @@ export class SellerShopOrderDto {
   @ApiProperty({ type: String, description: "Decimal as string" }) commissionAmount!: string;
   @ApiProperty({ type: String, description: "Decimal as string" }) sellerNetAmount!: string;
   @ApiProperty({ nullable: true, type: String }) courierName!: string | null;
+  @ApiProperty({ nullable: true, type: String }) courierBookingStatus!: string | null;
   @ApiProperty({ nullable: true, type: String }) trackingCode!: string | null;
+  @ApiProperty({ nullable: true, type: String }) trackingUrl!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" })
   estimatedDeliveryFrom!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" })

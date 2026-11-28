@@ -249,6 +249,20 @@ export async function startFakeSteadfast(
       });
       return;
     }
+    if (url.pathname === "/pricing/quote" && req.method === "GET") {
+      const from = Number(url.searchParams.get("from") ?? "0");
+      const to = Number(url.searchParams.get("to") ?? "0");
+      const weight = Number(url.searchParams.get("weight") ?? "0.5");
+      const charge = 50 + Math.ceil(weight * 2) * 10 + (from === 1 && to === 1 ? 5 : 0);
+      json(res, 200, {
+        charge,
+        base: 50,
+        lane: from === 1 && to === 1 ? "inside_dhaka" : "outside_dhaka",
+        available: true,
+        options: { home: charge },
+      });
+      return;
+    }
     if (url.pathname.startsWith("/status_with_return_status_by_cid/")) {
       const cid = Number(url.pathname.split("/").pop());
       const parcel = [...state.parcels.values()].find((p) => p.consignmentId === cid);
@@ -336,5 +350,3 @@ export function setParcelStatus(
 function asString(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
-
-

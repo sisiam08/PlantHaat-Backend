@@ -792,3 +792,61 @@ Branch: `redesign/phase2` (frontend); backend `feature/payments`. API `:5000`, f
 - **Full e2e on a clean test DB:** seeded via `test-stack.ps1 seed`, then run in three slices before browser seeding. **26 suites / 193 passed / 3 skipped**, including advance-payments **13/13** and catalog **38 passed / 2 skipped**. Two stale tests were fixed: catalog created a Dhaka address without the Prompt 1B thana requirement (now uses Chattogram in that address test), and advance-payments assumed the cancellation refund was the only queue row while the overpayment payable is also returned (now targets the "Changed mind" row and asserts the 20 BDT overpayment). No production behavior changed for those fixes.
 - **Populated browser data:** fake Steadfast payout endpoint seeded via `POST /__test/payments`; admin sync created a completed payout and variance row. Playwright `prompt3-c-populated-ui` **1/1 desktop (1280, en) + 1/1 mobile (360, bn)**: payouts table with matched line, variance row, CSV download, and both partial-delivery outcomes with note + admin re-auth. Axe/overflow clean.
 - **Checks:** backend typecheck/lint green; full unit **337/337**; courier e2e **7/7**; full e2e slices above; frontend typecheck/lint green; full Vitest **122/122**; `.next-test` build succeeded; `db:status:all` **28 migrations** up to date.
+
+## 2026-11-27 Prompt 3C delivery cache durability
+
+- **Durable refresh:** migration `20261127170000_delivery_quote_refresh_job` adds
+  `DeliveryQuoteRefreshJob`. Admin `POST /admin/delivery-rates/cache/refresh` queues stale cache
+  rows; the scheduler processes at most 200 per tick, oldest first, and records
+  `QUEUED|RUNNING|DONE|FAILED`, `fetched`, `failed`, `skipped`. Live off = skipped; rate-limit/5xx
+  failures never abort the batch. Pinning and imports never call Steadfast.
+- **Admin UI/API:** cache CSV export, dry-run/import, pin selected cache rows as permanent
+  overrides, expired counts, and refresh status. Cache summary exposes fresh/stale/expired/pinnable.
+- **Ranges:** `delivery.quote.cacheFreshHours` 0-720 and `delivery.quote.staleDays` 1-365 were
+  already correct; added tests/docs, no registry change. Kadamtali rows 22/604 have no
+  Keraniganj field; classification stays `DEFAULT_UNVERIFIED`.
+- **Responsive admin table fix:** the delivery-rates tables now drop secondary columns below `sm`
+  and keep the scroll regions keyboard-focusable, removing 360 px horizontal overflow found by the
+  new browser spec.
+- **Checks actually run:** backend typecheck/lint green; full unit **341/341** (new durability spec
+  4/4); full e2e **26 suites / 193 passed / 3 skipped** (courier-booking raised to a 120 s test timeout
+  after one full-suite timeout; final full rerun green); frontend typecheck/lint green; full Vitest
+  **122/122** with `--maxWorkers=1`; `.next-test` build succeeded; `prompt3-delivery-durability`
+  **2/2** (desktop + mobile) including per-row pin, axe/overflow clean; `db:status:all` **29
+  migrations** up to date on dev + test.
+
+
+## 2026-11-28 Prompt 4 Parts A/B: customer tracking and manual courier fields
+
+- **Part B data:** additive migration `20261128090000_manual_courier_tracking` adds
+  `ShopOrder.trackingUrl`. The Shipped action now accepts `courierName`, `trackingCode`,
+  `trackingUrl`, and `expectedDeliveryDate`; HTTPS-only URLs reject credentials/protocol-relative
+  values, text is length/control-character checked, and expected dates cannot be in the past.
+  Connected BOOKED parcels reject manual overrides. `PATCH /seller/orders/:id/manual-courier`
+  edits the fields only while SHIPPED, writes exactly one SHIPPED->SHIPPED history row and one
+  `order.manual_courier_updated` audit row.
+- **Part A API:** `GET /orders/:orderId/shop-orders/:shopOrderId/tracking` is customer-owner only
+  (another customer gets 404). It returns platform history, ETA, a safe courier summary, and newest-first
+  stored tracking events with pagination. Never returns credentials, webhook data, rider phone,
+  internal issues, raw payloads or another customer's data; courier text strips tags/control
+  characters and is capped at 500 characters. On-demand refresh shares the existing 60-second
+  parcel floor (`courierLastPolledAt` atomic claim) and the route is throttled to 10/min per user.
+  A failed refresh serves stored data with a stale/refresh-failed reason.
+- **Notifications:** removed the duplicate DELIVERED notification; one `order.status_changed` event
+  now carries `releaseAt`, and the listener emits exactly one Shipped/Delivered/Cancelled/Failed
+  notice whichever path (seller, webhook, poll) made the transition.
+- **UI:** customer order page adds the vertical platform timeline, courier updates verbatim with a
+  localized note, expected delivery, copyable tracking code, HTTPS-only external link, polling every
+  60 seconds (paused in background), disabled refresh countdown, empty/error/stale states. Orders list
+  shows each shop order's status and latest courier event. Manual sellers get Courier select/free text,
+  tracking code/link and expected date on Mark Shipped plus an edit form while SHIPPED; connected
+  booked parcels hide those fields. Admin order detail shows the manual fields and courier events.
+- **Verification actually run:** backend typecheck/lint green; unit **341/341**; courier e2e **9/9**
+  (ownership/leakage, refresh floor, sanitization, manual validation/audit, notification once);
+  full e2e **26 suites / 195 passed / 3 skipped**; frontend typecheck/lint green; full Vitest
+  **122/122** with `--maxWorkers=1`; `.next-test` build succeeded; bundle budget check ran (existing
+  `/admin/courier` and `/seller/courier` manifest warnings unchanged); Playwright
+  `prompt4-tracking-manual` **4/4** (desktop + mobile at 360/1280; English labels), axe/overflow clean.
+  Bengali labels for the new tracking/manual UI were not browser-driven in this pass.
+- **Not started:** Prompt 4 Parts C (earnings report), D (courier stats) and E (lost-connection
+  fallback), as requested.

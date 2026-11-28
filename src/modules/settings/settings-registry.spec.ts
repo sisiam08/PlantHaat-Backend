@@ -56,6 +56,10 @@ describe("settings registry", () => {
     expect(() => validateSettingValue("security.refresh.admin.maxDays", 731)).toThrow(
       /Maximum session/,
     );
+    expect(() => validateSettingValue("delivery.quote.cacheFreshHours", 721)).toThrow(/fresh/);
+    expect(() => validateSettingValue("delivery.quote.staleDays", 366)).toThrow(/stale/);
+    expect(() => validateSettingValue("delivery.quote.cacheFreshHours", 720)).not.toThrow();
+    expect(() => validateSettingValue("delivery.quote.staleDays", 365)).not.toThrow();
     expect(() => validateSettingValue("security.refresh.graceSeconds", 301)).toThrow(/grace/);
     expect(() =>
       validateSettingsMap(
@@ -185,4 +189,3 @@ describe("settings registry", () => {
     expect(masked["payment.cod.enabled"]).toBe(true);
   });
 });
-

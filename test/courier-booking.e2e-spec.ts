@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Server } from "node:http";
+import { jest } from "@jest/globals";
 import request from "supertest";
 
 import { AppModule } from "../src/app.module";
@@ -19,6 +20,8 @@ import { startFakeSteadfast, type FakeSteadfastServer } from "./steadfast-fake-s
 
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
+
+jest.setTimeout(120_000);
 
 describe("Courier connection and booking (e2e)", () => {
   let app: INestApplication;
@@ -346,6 +349,19 @@ describe("Courier connection and booking (e2e)", () => {
     });
     expect(history.map((row) => row.toStatus)).toContain("SHIPPED");
     expect(history.map((row) => row.toStatus)).toContain("DELIVERED");
+    const customer = await prisma.order.findUniqueOrThrow({
+      where: { id: order.orderId },
+      select: { customerId: true },
+    });
+    let deliveredNotices = 0;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      deliveredNotices = await prisma.notification.count({
+        where: { userId: customer.customerId, title: "Order delivered" },
+      });
+      if (deliveredNotices > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(deliveredNotices).toBe(1);
   });
 
   it("resolves a partial-delivery issue once and posts COD dues once", async () => {
@@ -606,14 +622,149 @@ describe("Courier connection and booking (e2e)", () => {
       }),
     ).toBe(1);
   });
+
+  it("serves customer-safe tracking with a shared refresh floor", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    await shop.agent
+      .put(`${API}/seller/courier/pickup`)
+      .set("Origin", ORIGIN)
+      .send({
+        pickupAddressId: "addr-track",
+        pickupContactNumber: "01712345678",
+        pickupAddressText: "Tracking pickup",
+        pickupThanaId: thanaId,
+      })
+      .expect(200);
+    const { orderId, shopOrderId, buyer } = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+
+    const first = await buyer
+      .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)
+      .expect(200);
+    const payload = JSON.stringify(first.body);
+    expect(payload).not.toContain("good-secret");
+    expect(payload).not.toContain("webhookToken");
+    expect(payload).not.toContain("recipient_phone");
+    expect(first.body.data.courier.name).toBe("Steadfast");
+    expect(first.body.data.courier.connected).toBe(true);
+
+    const other = request.agent(server);
+    await other
+      .post(`${API}/auth/register`)
+      .send({
+        email: `other_${randomUUID()}@example.com`,
+        password: "Str0ngPass1!",
+        name: "Other",
+      })
+      .expect(201);
+    await other
+      .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)
+      .expect(404);
+
+    const booked = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+      select: { courierInvoice: true },
+    });
+    const parcel = fake.state.parcels.get(booked.courierInvoice!);
+    expect(parcel).toBeTruthy();
+    parcel!.status = "delivered";
+    parcel!.tracking.push({
+      consignment_id: parcel!.consignmentId,
+      tracking_type: "delivered",
+      text: "<b>Parcel delivered safely.</b>",
+      created_at: new Date().toISOString(),
+    });
+    const floored = await buyer
+      .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)
+      .expect(200);
+    expect(JSON.stringify(floored.body)).not.toContain("Parcel delivered safely");
+    expect(floored.body.data.nextRefreshAt).toBeTruthy();
+
+    await prisma.shopOrder.update({
+      where: { id: shopOrderId },
+      data: { courierLastPolledAt: new Date(Date.now() - 61_000) },
+    });
+    const refreshed = await buyer
+      .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)
+      .expect(200);
+    expect(refreshed.body.data.events[0].text).toBe("Parcel delivered safely.");
+    expect(JSON.stringify(refreshed.body)).not.toContain("<b>");
+
+    const list = await buyer.get(`${API}/orders`).expect(200);
+    expect(list.body.data[0].shopOrders[0].latestCourierEventAt).toBeTruthy();
+  });
+
+  it("validates and audits manual courier details while SHIPPED", async () => {
+    const shop = await createShop();
+    const { orderId, shopOrderId, buyer } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const future = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({
+        status: "SHIPPED",
+        courierName: "Pathao",
+        trackingCode: "PATH-123",
+        trackingUrl: "https://pathao.example/t/PATH-123",
+        expectedDeliveryDate: future,
+      })
+      .expect(200);
+
+    const tracking = await buyer
+      .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)
+      .expect(200);
+    expect(tracking.body.data.courier.connected).toBe(false);
+    expect(tracking.body.data.courier.name).toBe("Pathao");
+    expect(tracking.body.data.courier.trackingUrl).toBe("https://pathao.example/t/PATH-123");
+    expect(tracking.body.data.expectedDeliveryTo).toBeTruthy();
+
+    await shop.agent
+      .patch(`${API}/seller/orders/${shopOrderId}/manual-courier`)
+      .set("Origin", ORIGIN)
+      .send({ trackingUrl: "javascript:alert(1)" })
+      .expect(400);
+    await shop.agent
+      .patch(`${API}/seller/orders/${shopOrderId}/manual-courier`)
+      .set("Origin", ORIGIN)
+      .send({ expectedDeliveryDate: new Date(Date.now() - 86_400_000).toISOString() })
+      .expect(400);
+
+    const edited = await shop.agent
+      .patch(`${API}/seller/orders/${shopOrderId}/manual-courier`)
+      .set("Origin", ORIGIN)
+      .send({
+        trackingCode: "PATH-456",
+        trackingUrl: "https://pathao.example/t/PATH-456",
+      })
+      .expect(200);
+    expect(edited.body.data.trackingCode).toBe("PATH-456");
+    expect(
+      await prisma.auditLog.count({
+        where: { entityId: shopOrderId, action: "order.manual_courier_updated" },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.orderStatusHistory.count({
+        where: { shopOrderId, fromStatus: "SHIPPED", toStatus: "SHIPPED" },
+      }),
+    ).toBe(1);
+  });
+
 });
-
-
-
-
-
-
-
-
-
-

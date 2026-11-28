@@ -53,6 +53,10 @@ export const envSchema = z.object({
   COURIER_SECRET_ENC_KEY_ID: z.string().min(1).default("v1"),
   PUBLIC_API_BASE_URL: z.string().url().default("http://localhost:5000"),
   STEADFAST_BASE_URL: z.string().url().default("https://portal.packzy.com/api/v1"),
+  STEADFAST_QUOTE_URL: z
+    .string()
+    .url()
+    .default("https://steadfast.com.bd/pricing/quote"),
   STEADFAST_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
 
   MAIL_TRANSPORT: z.enum(["log", "smtp"]).default("log"),

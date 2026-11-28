@@ -1,4 +1,5 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron, CronExpression } from "@nestjs/schedule";
 
 import { resolvePagination } from "../../common/dto/pagination-query.dto";
 import { AppException } from "../../common/errors/app.exception";
@@ -9,6 +10,10 @@ import type { CourierQuoteSource, DhakaZone } from "../../generated/prisma/enums
 import { PrismaService } from "../../prisma/prisma.service";
 import { SettingsService } from "../settings/settings.service";
 import { DeliveryQuoteService } from "./delivery-quote.service";
+import {
+  SteadfastCircuitOpenError,
+  SteadfastRateLimitedError,
+} from "./steadfast-quote.client";
 
 export interface CacheQuery {
   from?: number;
@@ -32,6 +37,8 @@ const DHAKA_DISTRICT = "Dhaka";
 
 @Injectable()
 export class AdminDeliveryRatesService {
+  private readonly logger = new Logger(AdminDeliveryRatesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
@@ -81,23 +88,37 @@ export class AdminDeliveryRatesService {
         this.settings.getNumber("delivery.fallback.insideDhaka"),
         this.settings.getNumber("delivery.fallback.outsideDhaka"),
       ]);
+    const staleDays = await this.settings.getNumber("delivery.quote.staleDays");
     const cutoff = new Date(Date.now() - freshHours * 3_600_000);
-    const [cached, stale, overrides] = await Promise.all([
+    const staleCutoff = new Date(Date.now() - staleDays * 86_400_000);
+    const [cached, stale, expired, overrides, pinnable] = await Promise.all([
       this.prisma.courierQuoteCache.count({
         where: { isOverride: false, fetchedAt: { gte: cutoff } },
       }),
       this.prisma.courierQuoteCache.count({
-        where: { isOverride: false, fetchedAt: { lt: cutoff } },
+        where: {
+          isOverride: false,
+          fetchedAt: { lt: cutoff, gte: staleCutoff },
+        },
+      }),
+      this.prisma.courierQuoteCache.count({
+        where: { isOverride: false, fetchedAt: { lt: staleCutoff } },
       }),
       this.prisma.courierQuoteCache.count({ where: { isOverride: true } }),
+      this.prisma.courierQuoteCache.count({
+        where: { isOverride: false, charge: { not: null } },
+      }),
     ]);
     return {
       ...health,
       locations,
       cached,
       stale,
+      expired,
       overrides,
+      pinnable,
       freshHours,
+      staleDays,
       fallbackInside,
       fallbackOutside,
     };
@@ -248,6 +269,138 @@ export class AdminDeliveryRatesService {
     return [header, ...body].join("\n");
   }
 
+  async exportCacheCsv(query: CacheQuery = {}): Promise<string> {
+    const rows = await this.prisma.courierQuoteCache.findMany({
+      where: {
+        isOverride: false,
+        ...(query.from ? { fromSteadfastId: query.from } : {}),
+        ...(query.to ? { toSteadfastId: query.to } : {}),
+        ...(query.source ? { source: query.source } : {}),
+      },
+      orderBy: [{ fetchedAt: "desc" }, { fromSteadfastId: "asc" }],
+    });
+    const header =
+      "from,to,weightStep,charge,lane,base,weight_extra,source,fetchedAt";
+    const body = rows.map((row) =>
+      [
+        row.fromSteadfastId,
+        row.toSteadfastId,
+        row.weightStep.toString(),
+        row.charge?.toString() ?? "",
+        row.lane ?? "",
+        row.base?.toString() ?? "",
+        row.weightExtra.toString(),
+        row.source,
+        row.fetchedAt.toISOString(),
+      ].join(","),
+    );
+    return [header, ...body].join("\n");
+  }
+
+  async pinCacheAsOverrides(ids?: string[]) {
+    return { count: await this.quotes.pinCacheAsOverrides(ids) };
+  }
+
+  async enqueueRefreshStale(actorId: string) {
+    const liveEnabled = await this.settings.getBoolean("delivery.quote.live.enabled");
+    if (!liveEnabled) {
+      return { queued: false, liveEnabled: false };
+    }
+    const job = await this.prisma.deliveryQuoteRefreshJob.create({
+      data: { requestedById: actorId },
+    });
+    return { queued: true, liveEnabled: true, jobId: job.id };
+  }
+
+  async refreshJob(id: string) {
+    return this.prisma.deliveryQuoteRefreshJob.findUnique({ where: { id } });
+  }
+
+  @Cron(CronExpression.EVERY_10_SECONDS)
+  async processRefreshJobs(): Promise<void> {
+    const pending = await this.prisma.deliveryQuoteRefreshJob.findFirst({
+      where: { status: "PENDING" },
+      orderBy: { createdAt: "asc" },
+    });
+    if (!pending) return;
+    const claimed = await this.prisma.deliveryQuoteRefreshJob.updateMany({
+      where: { id: pending.id, status: "PENDING" },
+      data: { status: "RUNNING", startedAt: new Date() },
+    });
+    if (claimed.count === 0) return;
+    let fetched = 0;
+    let failed = 0;
+    let skipped = 0;
+    try {
+      const liveEnabled = await this.settings.getBoolean("delivery.quote.live.enabled");
+      if (!liveEnabled) throw new Error("Live quotes are disabled");
+      const freshHours = await this.settings.getNumber("delivery.quote.cacheFreshHours");
+      const cutoff = new Date(Date.now() - freshHours * 3_600_000);
+      const rows = await this.prisma.courierQuoteCache.findMany({
+        where: {
+          isOverride: false,
+          charge: { not: null },
+          fetchedAt: { lt: cutoff },
+        },
+        orderBy: { fetchedAt: "asc" },
+        take: 200,
+      });
+      await this.prisma.deliveryQuoteRefreshJob.update({
+        where: { id: pending.id },
+        data: { total: rows.length },
+      });
+      for (const [index, row] of rows.entries()) {
+        try {
+          const result = await this.quotes.refreshCacheRow(
+            row.fromSteadfastId,
+            row.toSteadfastId,
+            row.weightStep,
+          );
+          if (result === "fetched") fetched += 1;
+          else skipped += 1;
+        } catch (error) {
+          if (
+            error instanceof SteadfastRateLimitedError ||
+            error instanceof SteadfastCircuitOpenError
+          ) {
+            skipped += rows.length - index;
+            await this.prisma.deliveryQuoteRefreshJob.update({
+              where: { id: pending.id },
+              data: { error: error.message },
+            });
+            break;
+          }
+          failed += 1;
+        }
+      }
+      await this.prisma.deliveryQuoteRefreshJob.update({
+        where: { id: pending.id },
+        data: {
+          status: "DONE",
+          fetched,
+          failed,
+          skipped,
+          finishedAt: new Date(),
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Delivery quote refresh failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      await this.prisma.deliveryQuoteRefreshJob.update({
+        where: { id: pending.id },
+        data: {
+          status: "FAILED",
+          error: error instanceof Error ? error.message : "unknown",
+          fetched,
+          failed,
+          skipped,
+          finishedAt: new Date(),
+        },
+      });
+    }
+  }
+
   async importOverridesCsv(csv: string, dryRun: boolean) {
     const lines = csv
       .split(/\r?\n/)
@@ -259,48 +412,67 @@ export class AdminDeliveryRatesService {
     const validIds = new Set(locations.map((location) => location.id));
     const parsed: (OverrideRowInput & { line: number })[] = [];
     const errors: { line: number; error: string }[] = [];
+    const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const headerParts = lines[0]?.split(",").map((part) => normalize(part.trim())) ?? [];
+    const hasHeader =
+      headerParts.includes("from") &&
+      headerParts.includes("to") &&
+      headerParts.includes("weightstep") &&
+      headerParts.includes("charge");
+    const indexOf = (names: string[], fallback: number) => {
+      if (!hasHeader) return fallback;
+      const index = headerParts.findIndex((part) => names.includes(part));
+      return index >= 0 ? index : fallback;
+    };
+    const indexes = {
+      from: indexOf(["from", "fromsteadfastid"], 0),
+      to: indexOf(["to", "tosteadfastid"], 1),
+      weight: indexOf(["weightstep", "weight"], 2),
+      charge: indexOf(["charge"], 3),
+      available: indexOf(["available"], 4),
+      lane: indexOf(["lane"], 5),
+    };
 
-    for (const [index, line] of lines.entries()) {
-      if (index === 0 && /from/i.test(line) && /to/i.test(line)) {
-        continue;
-      }
+    for (const [lineIndex, line] of lines.entries()) {
+      if (hasHeader && lineIndex === 0) continue;
       const parts = line.split(",").map((part) => part.trim());
+      const cell = (key: keyof typeof indexes) => parts[indexes[key]] ?? "";
+      const from = Number(cell("from"));
+      const to = Number(cell("to"));
+      const weightStep = Number(cell("weight"));
+      const rawCharge = cell("charge");
+      const charge = Number(rawCharge);
       if (parts.length < 4) {
-        errors.push({ line: index + 1, error: "Expected from,to,weightStep,charge" });
+        errors.push({ line: lineIndex + 1, error: "Expected from,to,weightStep,charge" });
         continue;
       }
-      const from = Number(parts[0]);
-      const to = Number(parts[1]);
-      const weightStep = Number(parts[2]);
-      const charge = Number(parts[3]);
       if (!validIds.has(from)) {
-        errors.push({ line: index + 1, error: `Unknown from id ${parts[0]}` });
+        errors.push({ line: lineIndex + 1, error: `Unknown from id ${cell("from")}` });
         continue;
       }
       if (!validIds.has(to)) {
-        errors.push({ line: index + 1, error: `Unknown to id ${parts[1]}` });
+        errors.push({ line: lineIndex + 1, error: `Unknown to id ${cell("to")}` });
         continue;
       }
       if (!Number.isFinite(weightStep) || weightStep < 0.01 || weightStep > 600) {
-        errors.push({ line: index + 1, error: "Weight must be 0.01-600" });
+        errors.push({ line: lineIndex + 1, error: "Weight must be 0.01-600" });
         continue;
       }
-      if (!Number.isFinite(charge) || charge < 0) {
-        errors.push({ line: index + 1, error: "Charge must be 0 or more" });
+      if (rawCharge === "" || !Number.isFinite(charge) || charge < 0) {
+        errors.push({ line: lineIndex + 1, error: "Charge must be 0 or more" });
         continue;
       }
+      const rawAvailable = cell("available");
       const available =
-        parts[4] === undefined || parts[4] === ""
-          ? true
-          : parts[4].toLowerCase() === "true";
+        rawAvailable === "" ? true : rawAvailable.toLowerCase() === "true";
       parsed.push({
-        line: index + 1,
+        line: lineIndex + 1,
         fromSteadfastId: from,
         toSteadfastId: to,
         weightStep,
         charge,
         available,
-        lane: parts[5] || null,
+        lane: cell("lane") || null,
       });
     }
 
@@ -317,6 +489,3 @@ export class AdminDeliveryRatesService {
     return this.quotes.warmUpPickup(shopId);
   }
 }
-
-
-

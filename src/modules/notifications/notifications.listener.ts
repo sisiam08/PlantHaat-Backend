@@ -38,6 +38,7 @@ export interface OrderStatusChangedEvent {
   customerId: string;
   sellerUserId: string;
   status: string;
+  releaseAt?: string | null;
 }
 
 @Injectable()
@@ -105,12 +106,23 @@ export class NotificationsListener {
 
   @OnEvent("order.status_changed", { async: true })
   async handleOrderStatusChanged(payload: OrderStatusChangedEvent): Promise<void> {
+    const delivered = payload.status === "DELIVERED";
+    const cancelled =
+      payload.status === "CANCELLED" || payload.status === "FAILED_DELIVERY";
     await this.notifications.create({
       userId: payload.customerId,
-      type: payload.status === "CANCELLED" ? "ORDER_CANCELLED" : "ORDER_STATUS_CHANGED",
-      title: "Order update",
-      body: `Your order is now ${payload.status.replace(/_/g, " ").toLowerCase()}.`,
-      data: { shopOrderId: payload.shopOrderId, orderId: payload.orderId },
+      type: cancelled ? "ORDER_CANCELLED" : "ORDER_STATUS_CHANGED",
+      title: delivered ? "Order delivered" : "Order update",
+      body: delivered
+        ? payload.releaseAt
+          ? `You can report a problem until ${payload.releaseAt} (return window).`
+          : "Your order was delivered."
+        : `Your order is now ${payload.status.replace(/_/g, " ").toLowerCase()}.`,
+      data: {
+        shopOrderId: payload.shopOrderId,
+        orderId: payload.orderId,
+        releaseAt: payload.releaseAt ?? null,
+      },
     });
   }
 

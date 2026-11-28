@@ -45,8 +45,15 @@ import type {
 import type { CheckoutDto } from "./dto/checkout.dto";
 import type { QueryOrdersDto } from "./dto/query-orders.dto";
 import type { QueryStuckOrdersDto } from "./dto/query-stuck-orders.dto";
-import type { TransitionOrderDto } from "./dto/transition-order.dto";
+import type {
+  ManualCourierFieldsDto,
+  TransitionOrderDto,
+} from "./dto/transition-order.dto";
 import { canTransition, type OrderActor } from "./order-state-machine";
+import {
+  hasManualCourierInput,
+  normalizeManualCourierFields,
+} from "./manual-courier";
 
 export interface CourierTransitionOptions {
   deliveredAt?: Date;
@@ -873,11 +880,41 @@ export class OrdersService {
         orderBy: { placedAt: "desc" },
         skip,
         take: limit,
-        include: { shopOrders: { select: { status: true, shopId: true, kind: true, parentShopOrderId: true } }, payments: true },
+        include: {
+          shopOrders: {
+            select: {
+              status: true,
+              shopId: true,
+              kind: true,
+              parentShopOrderId: true,
+              shopOrderNumber: true,
+              courierTrackingEvents: {
+                orderBy: [{ courierCreatedAt: "desc" }, { createdAt: "desc" }],
+                take: 1,
+                select: { courierCreatedAt: true, createdAt: true },
+              },
+            },
+          },
+          payments: true,
+        },
       }),
       this.prisma.order.count({ where }),
     ]);
-    const data = orders.map((order) => this.withOverallStatus(order));
+    const data = orders.map((order) => {
+      const withStatus = this.withOverallStatus(order);
+      return {
+        ...withStatus,
+        shopOrders: withStatus.shopOrders.map((shopOrder) => {
+          const latest = shopOrder.courierTrackingEvents?.[0];
+          const { courierTrackingEvents: _courierTrackingEvents, ...rest } = shopOrder;
+          return {
+            ...rest,
+            latestCourierEventAt:
+              (latest?.courierCreatedAt ?? latest?.createdAt)?.toISOString() ?? null,
+          };
+        }),
+      };
+    });
     return paginate(data, total, page, limit);
   }
 
@@ -953,6 +990,101 @@ export class OrdersService {
 
   async transitionBySeller(sellerUserId: string, shopOrderId: string, dto: TransitionOrderDto) {
     return this.transition(sellerUserId, "SELLER", shopOrderId, dto);
+  }
+
+  async updateManualCourier(
+    sellerUserId: string,
+    shopOrderId: string,
+    dto: ManualCourierFieldsDto,
+  ) {
+    const shopOrder = await this.prisma.shopOrder.findFirst({
+      where: { id: shopOrderId, shop: { sellerProfile: { userId: sellerUserId } } },
+      select: {
+        id: true,
+        status: true,
+        courierBookingStatus: true,
+        courierName: true,
+        trackingCode: true,
+        trackingUrl: true,
+        estimatedDeliveryFrom: true,
+        estimatedDeliveryTo: true,
+      },
+    });
+    if (!shopOrder) {
+      throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
+    }
+    if (shopOrder.status !== "SHIPPED") {
+      throw AppException.badRequest(
+        ErrorCode.INVALID_STATUS_TRANSITION,
+        "Courier details can be edited only while the order is SHIPPED",
+      );
+    }
+    if (shopOrder.courierBookingStatus === "BOOKED") {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Courier details are managed by Steadfast for booked parcels",
+      );
+    }
+    if (!hasManualCourierInput(dto)) {
+      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "No courier fields to update");
+    }
+    const fields = normalizeManualCourierFields(dto);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.shopOrder.update({
+        where: { id: shopOrderId },
+        data: {
+          ...(fields.courierName !== undefined ? { courierName: fields.courierName } : {}),
+          ...(fields.trackingCode !== undefined ? { trackingCode: fields.trackingCode } : {}),
+          ...(fields.trackingUrl !== undefined ? { trackingUrl: fields.trackingUrl } : {}),
+          ...(fields.estimatedDeliveryFrom !== undefined
+            ? { estimatedDeliveryFrom: fields.estimatedDeliveryFrom }
+            : {}),
+          ...(fields.estimatedDeliveryTo !== undefined
+            ? { estimatedDeliveryTo: fields.estimatedDeliveryTo }
+            : {}),
+        },
+      });
+      await tx.orderStatusHistory.create({
+        data: {
+          shopOrderId,
+          fromStatus: "SHIPPED",
+          toStatus: "SHIPPED",
+          changedById: sellerUserId,
+          changedByRole: "SELLER",
+          note: "Courier details updated",
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: sellerUserId,
+          actorRole: "SELLER",
+          action: "order.manual_courier_updated",
+          entityType: "ShopOrder",
+          entityId: shopOrderId,
+          before: {
+            courierName: shopOrder.courierName,
+            trackingCode: shopOrder.trackingCode,
+            trackingUrl: shopOrder.trackingUrl,
+            estimatedDeliveryFrom: shopOrder.estimatedDeliveryFrom?.toISOString() ?? null,
+            estimatedDeliveryTo: shopOrder.estimatedDeliveryTo?.toISOString() ?? null,
+          },
+          after: {
+            courierName: fields.courierName !== undefined ? fields.courierName : shopOrder.courierName,
+            trackingCode: fields.trackingCode !== undefined ? fields.trackingCode : shopOrder.trackingCode,
+            trackingUrl: fields.trackingUrl !== undefined ? fields.trackingUrl : shopOrder.trackingUrl,
+            estimatedDeliveryFrom:
+              fields.estimatedDeliveryFrom !== undefined
+                ? fields.estimatedDeliveryFrom?.toISOString() ?? null
+                : shopOrder.estimatedDeliveryFrom?.toISOString() ?? null,
+            estimatedDeliveryTo:
+              fields.estimatedDeliveryTo !== undefined
+                ? fields.estimatedDeliveryTo?.toISOString() ?? null
+                : shopOrder.estimatedDeliveryTo?.toISOString() ?? null,
+          },
+        },
+      });
+    });
+    return this.getOwnedShopOrder(sellerUserId, shopOrderId);
   }
 
   async transitionByAdmin(shopOrderId: string, dto: TransitionOrderDto) {
@@ -1457,6 +1589,18 @@ export class OrdersService {
       to === "DELIVERED" && shopOrder.order.paymentMethod === "ADVANCE"
         ? await this.ledger.releaseAtFor(deliveredAt as Date)
         : null;
+    const manualFields =
+      to === "SHIPPED" ? normalizeManualCourierFields(dto) : null;
+    if (
+      to === "SHIPPED" &&
+      shopOrder.courierBookingStatus === "BOOKED" &&
+      hasManualCourierInput(dto)
+    ) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Courier details are managed by Steadfast for booked parcels",
+      );
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.shopOrder.update({
@@ -1512,16 +1656,28 @@ export class OrdersService {
           ...(to === "DELIVERED" && proofUrls.length > 0
             ? { deliveryProofUrl: proofUrls[0] }
             : {}),
-          ...(to === "SHIPPED"
+          ...(to === "SHIPPED" && manualFields
             ? {
-                courierName: dto.courierName ?? shopOrder.courierName,
-                trackingCode: dto.trackingCode ?? shopOrder.trackingCode,
-                estimatedDeliveryFrom: dto.estimatedDeliveryFrom
-                  ? new Date(dto.estimatedDeliveryFrom)
-                  : shopOrder.estimatedDeliveryFrom,
-                estimatedDeliveryTo: dto.estimatedDeliveryTo
-                  ? new Date(dto.estimatedDeliveryTo)
-                  : shopOrder.estimatedDeliveryTo,
+                courierName:
+                  manualFields.courierName !== undefined
+                    ? manualFields.courierName
+                    : shopOrder.courierName,
+                trackingCode:
+                  manualFields.trackingCode !== undefined
+                    ? manualFields.trackingCode
+                    : shopOrder.trackingCode,
+                trackingUrl:
+                  manualFields.trackingUrl !== undefined
+                    ? manualFields.trackingUrl
+                    : shopOrder.trackingUrl,
+                estimatedDeliveryFrom:
+                  manualFields.estimatedDeliveryFrom !== undefined
+                    ? manualFields.estimatedDeliveryFrom
+                    : shopOrder.estimatedDeliveryFrom,
+                estimatedDeliveryTo:
+                  manualFields.estimatedDeliveryTo !== undefined
+                    ? manualFields.estimatedDeliveryTo
+                    : shopOrder.estimatedDeliveryTo,
               }
             : {}),
           ...(cancelling
@@ -1660,17 +1816,6 @@ export class OrdersService {
     }
 
     if (to === "FAILED_DELIVERY" || to === "DELIVERED") {
-      if (to === "DELIVERED") {
-        await this.notifications.create({
-          userId: shopOrder.order.customerId,
-          type: "ORDER_STATUS_CHANGED",
-          title: "Order delivered",
-          body: releaseAt
-            ? `You can report a problem until ${releaseAt.toISOString()} (return window).`
-            : "Your order was delivered.",
-          data: { shopOrderId, releaseAt: releaseAt?.toISOString() ?? null },
-        });
-      }
       const fingerprint = this.codRisk.fingerprint({
         districtId: shopOrder.order.shippingDistrictId,
         area: shopOrder.order.shippingArea,
@@ -1696,6 +1841,7 @@ export class OrdersService {
       customerId: shopOrder.order.customerId,
       sellerUserId: shopOrder.shop.sellerProfile.userId,
       status: to,
+      releaseAt: releaseAt?.toISOString() ?? null,
     });
 
     return this.prisma.shopOrder.findUniqueOrThrow({
@@ -1766,7 +1912,14 @@ export class OrdersService {
   async getAdminOrder(shopOrderId: string) {
     const shopOrder = await this.prisma.shopOrder.findUnique({
       where: { id: shopOrderId },
-      include: SHOP_ORDER_INCLUDE,
+      include: {
+        ...SHOP_ORDER_INCLUDE,
+        courierTrackingEvents: {
+          orderBy: [{ courierCreatedAt: "desc" }, { createdAt: "desc" }],
+          take: 50,
+          select: { id: true, text: true, courierCreatedAt: true, createdAt: true },
+        },
+      },
     });
     if (!shopOrder) {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");

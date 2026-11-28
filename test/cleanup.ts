@@ -10,6 +10,7 @@ export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.courierTrackingEvent.deleteMany();
   await prisma.courierBookingAttempt.deleteMany();
   await prisma.deliveryVarianceAlert.deleteMany();
+  await prisma.deliveryQuoteRefreshJob.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.courierQuoteCache.deleteMany();
   await prisma.uploadedAsset.deleteMany();

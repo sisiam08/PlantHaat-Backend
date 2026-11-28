@@ -1649,6 +1649,141 @@
         ]
       }
     },
+    "/api/v1/admin/delivery-rates/cache/export": {
+      "get": {
+        "operationId": "AdminDeliveryRatesController_exportCache",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "LIVE",
+                "IMPORTED",
+                "ADMIN"
+              ]
+            }
+          },
+          {
+            "name": "stale",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Export live-fetched cache rows as CSV",
+        "tags": [
+          "Admin delivery rates"
+        ]
+      }
+    },
+    "/api/v1/admin/delivery-rates/cache/pin": {
+      "post": {
+        "operationId": "AdminDeliveryRatesController_pinCache",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinCacheDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Convert current cache rows into non-expiring overrides",
+        "tags": [
+          "Admin delivery rates"
+        ]
+      }
+    },
+    "/api/v1/admin/delivery-rates/cache/refresh": {
+      "post": {
+        "operationId": "AdminDeliveryRatesController_refreshCache",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Queue a durable refresh of stale cache rows",
+        "tags": [
+          "Admin delivery rates"
+        ]
+      }
+    },
+    "/api/v1/admin/delivery-rates/cache/refresh/{id}": {
+      "get": {
+        "operationId": "AdminDeliveryRatesController_refreshCacheJob",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read a stale-rate refresh job",
+        "tags": [
+          "Admin delivery rates"
+        ]
+      }
+    },
     "/api/v1/admin/delivery-rates/health": {
       "get": {
         "operationId": "AdminDeliveryRatesController_health",
@@ -5513,6 +5648,57 @@
         ]
       }
     },
+    "/api/v1/orders/{id}/shop-orders/{shopOrderId}/tracking": {
+      "get": {
+        "operationId": "OrdersController_tracking",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shopOrderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maximum": 50,
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Customer-safe live tracking for one shop order",
+        "tags": [
+          "Orders"
+        ]
+      }
+    },
     "/api/v1/orders/{id}": {
       "get": {
         "operationId": "OrdersController_get",
@@ -5890,6 +6076,60 @@
           }
         },
         "summary": "Advance a shop order's status",
+        "tags": [
+          "Seller: orders"
+        ]
+      }
+    },
+    "/api/v1/seller/orders/{id}/manual-courier": {
+      "patch": {
+        "operationId": "SellerOrdersController_updateManualCourier",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualCourierFieldsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerShopOrderDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Edit manual courier details while SHIPPED",
         "tags": [
           "Seller: orders"
         ]
@@ -6829,6 +7069,685 @@
         ]
       }
     },
+    "/api/v1/seller/courier": {
+      "get": {
+        "operationId": "SellerCourierController_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Courier connection status and pickup details",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
+    "/api/v1/seller/courier/connection": {
+      "put": {
+        "operationId": "SellerCourierController_save",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveCourierConnectionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Verify and save Steadfast API credentials",
+        "tags": [
+          "Seller courier"
+        ]
+      },
+      "delete": {
+        "operationId": "SellerCourierController_disconnect",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Disconnect Steadfast and wipe the saved secrets",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
+    "/api/v1/seller/courier/test": {
+      "post": {
+        "operationId": "SellerCourierController_test",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Re-verify the saved credentials once",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
+    "/api/v1/seller/courier/pickup": {
+      "put": {
+        "operationId": "SellerCourierController_pickup",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavePickupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Save Steadfast pickup address details",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
+    "/api/v1/seller/courier/webhook/rotate-token": {
+      "post": {
+        "operationId": "SellerCourierController_rotate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Rotate the webhook token; the old token stops working",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/connections": {
+      "get": {
+        "operationId": "AdminCourierController_connections",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Seller Steadfast connections",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/connections/{id}/disable": {
+      "post": {
+        "operationId": "AdminCourierController_disable",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Force a connection back to manual mode",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/connections/{id}/enable": {
+      "post": {
+        "operationId": "AdminCourierController_enable",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Re-enable a disabled connection",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/issues": {
+      "get": {
+        "operationId": "AdminCourierController_issues",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Courier issue queue",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/issues/{id}/resolve": {
+      "post": {
+        "operationId": "AdminCourierController_resolve",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveCourierIssueDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resolve or dismiss a courier issue",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/issues/{id}/resolve-partial": {
+      "post": {
+        "operationId": "AdminCourierController_resolvePartial",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolvePartialDeliveryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resolve a partial-delivery issue with a recorded outcome",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/payouts": {
+      "get": {
+        "operationId": "AdminCourierController_payouts",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "connectionId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "matched",
+                "unmatched"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List Steadfast payouts and matched lines",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/payouts/sync": {
+      "post": {
+        "operationId": "AdminCourierController_syncPayouts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Queue a payout sync for every active connection",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/variance": {
+      "get": {
+        "operationId": "AdminCourierController_variance",
+        "parameters": [
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shopId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lane",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "origin",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "quoteSource",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Delivery charge quote vs actual variance report",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/booking-failures": {
+      "get": {
+        "operationId": "AdminCourierController_bookingFailures",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Failed or unknown booking attempts",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/webhooks": {
+      "get": {
+        "operationId": "AdminCourierController_webhooks",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Raw webhook event viewer",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/webhooks/{id}/replay": {
+      "post": {
+        "operationId": "AdminCourierController_replay",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Replay a stored webhook through the mapping",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/shop-orders/{id}/retry-pickup": {
+      "post": {
+        "operationId": "AdminCourierController_retryPickup",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Admin-only pickup retry",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/webhooks/steadfast/{publicId}": {
+      "post": {
+        "operationId": "CourierWebhookController_receive",
+        "parameters": [
+          {
+            "name": "publicId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-signature",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Steadfast webhook receiver (HMAC verified, raw body)",
+        "tags": [
+          "Courier webhooks"
+        ]
+      }
+    },
     "/api/v1/admin/payouts": {
       "get": {
         "operationId": "AdminPayoutsController_list",
@@ -7675,6 +8594,18 @@
                 "FAILED"
               ]
             }
+          },
+          {
+            "name": "due",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "soonest",
+                "overdue"
+              ]
+            }
           }
         ],
         "responses": {
@@ -7746,6 +8677,18 @@
                 "PAID",
                 "REJECTED",
                 "FAILED"
+              ]
+            }
+          },
+          {
+            "name": "due",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "soonest",
+                "overdue"
               ]
             }
           }
@@ -11291,6 +12234,62 @@
         ]
       }
     },
+    "/api/v1/admin/shops/{id}/dues-grace": {
+      "post": {
+        "operationId": "AdminShopsController_setDuesGrace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuesGraceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Keep a shop visible above the COD dues limit",
+        "tags": [
+          "Admin: shops"
+        ]
+      },
+      "delete": {
+        "operationId": "AdminShopsController_clearDuesGrace",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "End a COD dues grace window",
+        "tags": [
+          "Admin: shops"
+        ]
+      }
+    },
     "/api/v1/admin/shops/{id}/reactivate": {
       "post": {
         "operationId": "AdminShopsController_reactivate",
@@ -12790,6 +13789,10 @@
               "SUBURBAN"
             ],
             "nullable": true
+          },
+          "selectableByCustomer": {
+            "type": "boolean",
+            "description": "Can be offered as an address-level thana"
           }
         },
         "required": [
@@ -12797,7 +13800,8 @@
           "name",
           "nameBn",
           "districtId",
-          "dhakaZone"
+          "dhakaZone",
+          "selectableByCustomer"
         ]
       },
       "CategoryNodeDto": {
@@ -14034,6 +15038,18 @@
           }
         }
       },
+      "PinCacheDto": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "description": "Cache row ids; omit to pin all",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "UpdateMappingDto": {
         "type": "object",
         "properties": {
@@ -14060,6 +15076,10 @@
           },
           "isActive": {
             "type": "boolean"
+          },
+          "selectableByCustomer": {
+            "type": "boolean",
+            "description": "Offer this thana to customers/sellers"
           }
         }
       },
@@ -16366,6 +17386,11 @@
           "available": {
             "type": "number",
             "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Optional reason, e.g. DUES_LIMIT"
           }
         },
         "required": [
@@ -16886,13 +17911,23 @@
           "parentShopOrderId": {
             "type": "string",
             "nullable": true
+          },
+          "shopOrderNumber": {
+            "type": "string"
+          },
+          "latestCourierEventAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
           }
         },
         "required": [
           "status",
           "shopId",
           "kind",
-          "parentShopOrderId"
+          "parentShopOrderId",
+          "shopOrderNumber",
+          "latestCourierEventAt"
         ]
       },
       "SellerOrderPaymentDto": {
@@ -17411,7 +18446,15 @@
             "type": "string",
             "nullable": true
           },
+          "courierBookingStatus": {
+            "type": "string",
+            "nullable": true
+          },
           "trackingCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "trackingUrl": {
             "type": "string",
             "nullable": true
           },
@@ -17564,7 +18607,9 @@
           "commissionAmount",
           "sellerNetAmount",
           "courierName",
+          "courierBookingStatus",
           "trackingCode",
+          "trackingUrl",
           "estimatedDeliveryFrom",
           "estimatedDeliveryTo",
           "sellerNote",
@@ -17705,6 +18750,20 @@
       "TransitionOrderDto": {
         "type": "object",
         "properties": {
+          "courierName": {
+            "type": "string"
+          },
+          "trackingCode": {
+            "type": "string"
+          },
+          "trackingUrl": {
+            "type": "string",
+            "description": "HTTPS tracking link only"
+          },
+          "expectedDeliveryDate": {
+            "type": "string",
+            "description": "Expected delivery date (not in the past)"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -17718,12 +18777,6 @@
             ]
           },
           "note": {
-            "type": "string"
-          },
-          "courierName": {
-            "type": "string"
-          },
-          "trackingCode": {
             "type": "string"
           },
           "deliveryNote": {
@@ -17752,6 +18805,25 @@
         "required": [
           "status"
         ]
+      },
+      "ManualCourierFieldsDto": {
+        "type": "object",
+        "properties": {
+          "courierName": {
+            "type": "string"
+          },
+          "trackingCode": {
+            "type": "string"
+          },
+          "trackingUrl": {
+            "type": "string",
+            "description": "HTTPS tracking link only"
+          },
+          "expectedDeliveryDate": {
+            "type": "string",
+            "description": "Expected delivery date (not in the past)"
+          }
+        }
       },
       "CancellationRespondResultDto": {
         "type": "object",
@@ -18056,6 +19128,86 @@
         },
         "required": [
           "refundTrxId"
+        ]
+      },
+      "SaveCourierConnectionDto": {
+        "type": "object",
+        "properties": {
+          "apiKey": {
+            "type": "string"
+          },
+          "secretKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiKey",
+          "secretKey"
+        ]
+      },
+      "SavePickupDto": {
+        "type": "object",
+        "properties": {
+          "pickupAddressId": {
+            "type": "string"
+          },
+          "pickupContactNumber": {
+            "type": "string",
+            "example": "01712345678"
+          },
+          "pickupAddressText": {
+            "type": "string"
+          },
+          "defaultNote": {
+            "type": "object",
+            "nullable": true
+          },
+          "pickupThanaId": {
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "required": [
+          "pickupAddressId",
+          "pickupContactNumber",
+          "pickupAddressText"
+        ]
+      },
+      "ResolveCourierIssueDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "RESOLVED",
+              "DISMISSED"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "ResolvePartialDeliveryDto": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "DELIVERED",
+              "FAILED"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "note"
         ]
       },
       "SellerPayoutDto": {
@@ -22971,6 +24123,24 @@
         },
         "required": [
           "suspended"
+        ]
+      },
+      "DuesGraceDto": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "number",
+            "example": 3,
+            "minimum": 1,
+            "maximum": 30
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "reason"
         ]
       },
       "AdminShopReactivateDto": {
