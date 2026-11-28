@@ -2,7 +2,6 @@ import { Injectable } from "@nestjs/common";
 
 import { AppException } from "../../common/errors/app.exception";
 import { AppConfigService } from "../../config/app-config.service";
-import { normalizeBdPhone } from "../../common/utils/phone";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -21,14 +20,9 @@ export interface SaveCourierConnectionDto {
 }
 
 export interface SavePickupDto {
-  pickupAddressId: string;
-  pickupContactNumber: string;
-  pickupAddressText: string;
   defaultNote?: string | null;
   pickupThanaId?: string | null;
 }
-
-const PICKUP_PHONE = /^01[3-9]\d{8}$/;
 
 @Injectable()
 export class CourierConnectionService {
@@ -196,27 +190,6 @@ export class CourierConnectionService {
         "Connect a Steadfast account first",
       );
     }
-    const contact = normalizePickupContact(dto.pickupContactNumber);
-    if (!contact) {
-      throw AppException.badRequest(
-        ErrorCode.COURIER_VALIDATION,
-        "Use an 11-digit pickup contact number starting 013-019",
-      );
-    }
-    const addressText = dto.pickupAddressText.trim();
-    if (!addressText || addressText.length > 255) {
-      throw AppException.badRequest(
-        ErrorCode.COURIER_VALIDATION,
-        "Pickup address must be 1-255 characters",
-      );
-    }
-    const addressId = dto.pickupAddressId.trim();
-    if (!addressId) {
-      throw AppException.badRequest(
-        ErrorCode.COURIER_VALIDATION,
-        "Pickup address id is required",
-      );
-    }
     if (dto.defaultNote && dto.defaultNote.length > 500) {
       throw AppException.badRequest(
         ErrorCode.COURIER_VALIDATION,
@@ -238,12 +211,7 @@ export class CourierConnectionService {
     await this.prisma.$transaction(async (tx) => {
       await tx.courierConnection.update({
         where: { id: connection.id },
-        data: {
-          pickupAddressId: addressId,
-          pickupContactNumber: contact,
-          pickupAddressText: addressText,
-          defaultNote: dto.defaultNote ?? null,
-        },
+        data: { defaultNote: dto.defaultNote ?? null },
       });
       if (dto.pickupThanaId !== undefined) {
         await tx.shop.update({
@@ -461,15 +429,6 @@ export class CourierConnectionService {
       inFlightCount: 0,
       issues: [],
     };
-  }
-}
-
-function normalizePickupContact(value: string): string | null {
-  try {
-    const local = normalizeBdPhone(value).replace(/^\+88/, "");
-    return PICKUP_PHONE.test(local) ? local : null;
-  } catch {
-    return null;
   }
 }
 

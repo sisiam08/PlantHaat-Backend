@@ -40,6 +40,7 @@ export interface FakeSteadfastState {
   balance: number;
   parcels: Map<string, FakeParcel>;
   pickups: Set<string>;
+  pickupCalls: number;
   returns: Set<string>;
   failBooking: { status?: number; timeout?: boolean; error?: string[] } | null;
   pickupConflict: boolean;
@@ -77,6 +78,7 @@ export async function startFakeSteadfast(
     balance: 500,
     parcels: new Map(),
     pickups: new Set(),
+    pickupCalls: 0,
     returns: new Set(),
     failBooking: null,
     pickupConflict: false,
@@ -212,6 +214,7 @@ export async function startFakeSteadfast(
       return;
     }
     if (url.pathname === "/create_pickup_request" && req.method === "POST") {
+      state.pickupCalls += 1;
       const body = await readBody(req);
       const addressId = asString(body.address_id);
       if (state.pickupConflict || state.pickups.has(addressId)) {

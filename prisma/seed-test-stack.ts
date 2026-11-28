@@ -63,7 +63,7 @@ async function upsertUser(prisma: PrismaClient, email: string, name: string, rol
   const passwordHash = await hashPassword(password);
   return prisma.user.upsert({
     where: { email },
-    update: { name, role, emailVerifiedAt: new Date() },
+    update: { name, role, passwordHash, emailVerifiedAt: new Date() },
     create: { email, name, passwordHash, role, emailVerifiedAt: new Date() },
   });
 }

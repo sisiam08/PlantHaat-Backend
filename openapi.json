@@ -7691,30 +7691,6 @@
         ]
       }
     },
-    "/api/v1/admin/courier/shop-orders/{id}/retry-pickup": {
-      "post": {
-        "operationId": "AdminCourierController_retryPickup",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "summary": "Admin-only pickup retry",
-        "tags": [
-          "Admin courier"
-        ]
-      }
-    },
     "/api/v1/webhooks/steadfast/{publicId}": {
       "post": {
         "operationId": "CourierWebhookController_receive",
@@ -19193,30 +19169,14 @@
       "SavePickupDto": {
         "type": "object",
         "properties": {
-          "pickupAddressId": {
-            "type": "string"
-          },
-          "pickupContactNumber": {
-            "type": "string",
-            "example": "01712345678"
-          },
-          "pickupAddressText": {
-            "type": "string"
-          },
           "defaultNote": {
             "type": "object",
             "nullable": true
           },
           "pickupThanaId": {
-            "type": "object",
-            "nullable": true
+            "type": "object"
           }
-        },
-        "required": [
-          "pickupAddressId",
-          "pickupContactNumber",
-          "pickupAddressText"
-        ]
+        }
       },
       "ResolveCourierIssueDto": {
         "type": "object",

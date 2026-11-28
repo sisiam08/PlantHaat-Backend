@@ -1849,7 +1849,7 @@ export class OrdersService {
     });
 
     if (courierBooking) {
-      await this.courierBooking.enqueuePickup(shopOrderId);
+      await this.courierBooking.schedulePickupDelay(shopOrderId);
     }
 
     if (sellerFallback) {

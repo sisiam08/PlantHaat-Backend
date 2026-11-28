@@ -184,7 +184,7 @@ function createService(prismaBag: ReturnType<typeof createPrismaMock>) {
     } as never,
     {
       prepare: jest.fn(async () => null),
-      enqueuePickup: jest.fn(async () => undefined),
+      schedulePickupDelay: jest.fn(async () => undefined),
       requestReturn: jest.fn(async () => undefined),
     } as never,
   );

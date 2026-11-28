@@ -874,3 +874,29 @@ Branch: `redesign/phase2` (frontend); backend `feature/payments`. API `:5000`, f
   browser-driven; Bengali labels for these new screens were not independently browser-driven.
 - **Correction:** pickup contact validation now accepts only `01[3-9]XXXXXXXX` after normalizing
   +88/88 and stores the 11-digit local form; docs updated to 013-019.
+
+## 2026-11-28 Prompt 2C pickup removal and verification gaps
+
+- **Automatic pickup:** Steadfast creates the pickup on booking. PlantHaat no longer calls
+  `/create_pickup_request`, enqueues a `PICKUP_REQUEST` job, creates `PICKUP_FAILED`, or exposes the
+  admin retry-pickup action. Old enum values and pickup columns remain for history and are marked
+  deprecated.
+- **Wizard:** `/seller/courier` now asks only for the optional pickup thana (Dhaka quote) and default
+  rider note; the address id, contact and address inputs and their validation are gone. Saving reads
+  the submitted form values so a just-typed note cannot be lost.
+- **Safety net:** additive migration `20261128160000_pickup_delay` adds `PICKUP_DELAYED` and
+  `CourierJobType.PICKUP_DELAY_CHECK`; now 32 migrations on dev and test. Booking schedules a durable
+  job after `courier.pickupDelayHours` (default 48, range 6-168). A still-PACKED BOOKED parcel with no
+  real tracking gets one `PICKUP_DELAYED` issue and one seller/admin notice; restarts do not repeat it.
+- **Webhook:** `pickup_request` is stored raw and shown as an informational timeline note with no
+  state change.
+- **Settings:** `courier.pickup.defaultEstimate` is unwired and hidden; `courier.pickupDelayHours` is
+  registered and documented.
+- **Docs:** `steadfast-api.md` marks the pickup endpoint unused and `live-test.md` asks the owner to
+  confirm the automatic pickup after the first real booking.
+- **Verification actually run:** typecheck/lint green (secret scan clean); unit **340/340**; full e2e
+  **26 suites / 201 passed / 3 skipped** on a freshly reset test DB; courier e2e **15/15**; OpenAPI
+  regenerated; no real Steadfast API call made.
+- **Known gap:** there is no dedicated tracking realtime event. Customer tracking refreshes on a
+  60-second poll (paused in the background); a `notification:new` invalidation refreshes orders, not
+  the tracking query, so only polling can be claimed for courier updates.

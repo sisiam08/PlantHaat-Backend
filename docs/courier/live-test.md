@@ -5,13 +5,13 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 
 ## 1. Connect
 1. Seller > Courier: paste the live API key and secret. Expect "Connected" and the balance.
-2. Save the pickup address id, contact, address and thana. Expect "Pickup details saved".
+2. Confirm the automatic-pickup explanation; optionally save the rider note and shop pickup thana. Do not expect pickup address/contact inputs.
 3. Copy the webhook URL and token into the Steadfast Webhook page. The token is shown only once.
 
 ## 2. Prepaid parcel (cod 0)
 1. Place a test order paid by advance and verify the payment.
 2. Seller confirms then packs. Expect PACKED + courier invoice/consignment/tracking code.
-3. Expect a pickup request in Steadfast. A 409 means a pickup is already pending (still success).
+3. Open Pickup requests in the Steadfast panel and confirm a pickup request was created automatically by the booking. If it was not, stop and tell the owner.
 4. Send a signed test webhook or wait for the real one. Expect SHIPPED, then DELIVERED.
 5. Check the admin order courier block: invoice, consignment, raw status, delivery charge.
 

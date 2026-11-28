@@ -63,12 +63,6 @@ describe("SteadfastCourierClient", () => {
     expect(duplicate.data?.[0]?.error).toContain("THIS_INVOICE_ALREADY_EXISTS");
   });
 
-  it("treats a 409 pickup as an HTTP error the caller can accept", async () => {
-    fake.state.pickupConflict = true;
-    await expect(
-      client.createPickupRequest(creds, { address_id: "addr-1" }),
-    ).rejects.toMatchObject({ status: 409 });
-  });
 
   it("creates a return request and surfaces 422", async () => {
     fake.state.returnAlreadyDelivered = true;

@@ -82,6 +82,7 @@ describe("Courier connection and booking (e2e)", () => {
     await mapDistrictToSteadfast(prisma, districtId, 1);
     fake.state.parcels.clear();
     fake.state.pickups.clear();
+    fake.state.pickupCalls = 0;
     fake.state.failBooking = null;
     fake.state.payments.clear();
   });
@@ -229,19 +230,14 @@ describe("Courier connection and booking (e2e)", () => {
     expect(await prisma.courierConnection.count()).toBe(0);
   });
 
-  it("books on PACKED, requests pickup, and keeps CONFIRMED on a courier validation error", async () => {
+  it("books on PACKED without pickup calls and keeps CONFIRMED on a courier validation error", async () => {
     const shop = await createShop();
     const connected = await connect(shop.agent);
     expect(connected.status).toBe(200);
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-1",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Test pickup address",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const { shopOrderId } = await createOrder(shop);
     await shop.agent
@@ -261,11 +257,11 @@ describe("Courier connection and booking (e2e)", () => {
     expect(fake.state.parcels.size).toBe(1);
 
     await app.get(CourierJobsService).processDue();
-    const pickup = await prisma.shopOrder.findUniqueOrThrow({
+    const bookedAfterPack = await prisma.shopOrder.findUniqueOrThrow({
       where: { id: shopOrderId },
     });
-    expect(pickup.courierPickupStatus).toBe("REQUESTED");
-    expect(fake.state.pickups.size).toBe(1);
+    expect(bookedAfterPack.courierPickupStatus).toBe("NONE");
+    expect(fake.state.pickupCalls).toBe(0);
 
     const second = await createOrder(shop);
     await shop.agent
@@ -293,12 +289,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-2",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Test pickup address",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const token = connected.body.data.webhookToken as string;
     const publicId = connected.body.data.webhookPublicId as string;
@@ -371,12 +362,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-2",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Test pickup address",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     void connected;
     const { shopOrderId } = await createOrder(shop);
@@ -440,12 +426,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-payout",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Payout test pickup",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const { shopOrderId } = await createOrder(shop);
     await shop.agent
@@ -527,12 +508,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-incomplete",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Incomplete payout pickup",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const { shopOrderId } = await createOrder(shop);
     for (const status of ["CONFIRMED", "PACKED"]) {
@@ -595,12 +571,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-unpaid",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Unpaid test pickup",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const { shopOrderId } = await createOrder(shop);
     for (const status of ["CONFIRMED", "PACKED"]) {
@@ -644,12 +615,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-track",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Tracking pickup",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const { orderId, shopOrderId, buyer } = await createOrder(shop);
     await shop.agent
@@ -783,42 +749,6 @@ describe("Courier connection and booking (e2e)", () => {
   });
 
 
-  it("normalizes pickup +88/88 prefixes and restricts 013-019", async () => {
-    const shop = await createShop();
-    await connect(shop.agent);
-    const body = {
-      pickupAddressId: "addr-phone",
-      pickupContactNumber: "+8801712345678",
-      pickupAddressText: "Phone normalization pickup",
-      pickupThanaId: thanaId,
-    };
-    await shop.agent
-      .put(`${API}/seller/courier/pickup`)
-      .set("Origin", ORIGIN)
-      .send(body)
-      .expect(200);
-    let connection = await prisma.courierConnection.findFirstOrThrow({
-      where: { shopId: shop.shop.id },
-    });
-    expect(connection.pickupContactNumber).toBe("01712345678");
-
-    await shop.agent
-      .put(`${API}/seller/courier/pickup`)
-      .set("Origin", ORIGIN)
-      .send({ ...body, pickupContactNumber: "8801812345678" })
-      .expect(200);
-    connection = await prisma.courierConnection.findFirstOrThrow({
-      where: { shopId: shop.shop.id },
-    });
-    expect(connection.pickupContactNumber).toBe("01812345678");
-
-    await shop.agent
-      .put(`${API}/seller/courier/pickup`)
-      .set("Origin", ORIGIN)
-      .send({ ...body, pickupContactNumber: "01212345678" })
-      .expect(400);
-  });
-
   it("keeps earnings report totals equal to its rows and exports CSV", async () => {
     const shop = await createShop();
     const { orderId, shopOrderId } = await createOrder(shop);
@@ -886,12 +816,7 @@ describe("Courier connection and booking (e2e)", () => {
     await shop.agent
       .put(`${API}/seller/courier/pickup`)
       .set("Origin", ORIGIN)
-      .send({
-        pickupAddressId: "addr-fallback",
-        pickupContactNumber: "01712345678",
-        pickupAddressText: "Fallback pickup",
-        pickupThanaId: thanaId,
-      })
+      .send({ pickupThanaId: thanaId })
       .expect(200);
     const fallbackOrder = await createOrder(shop);
     for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
@@ -967,4 +892,139 @@ describe("Courier connection and booking (e2e)", () => {
       }),
     ).toBe(1);
   });
+
+  it("activates with key and secret only and books without a pickup setup", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    const packed = await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+    expect(packed.body.data.courierBookingStatus).toBe("BOOKED");
+    expect(fake.state.pickupCalls).toBe(0);
+  });
+
+  it("opens PICKUP_DELAYED once after the configured hours and never with real tracking", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    await setSettings(app, prisma, { "courier.pickupDelayHours": 6 });
+    const delayed = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${delayed.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    await prisma.shopOrder.update({
+      where: { id: delayed.shopOrderId },
+      data: { courierBookedAt: new Date(Date.now() - 7 * 3_600_000) },
+    });
+    await prisma.courierJob.updateMany({
+      where: { type: "PICKUP_DELAY_CHECK" },
+      data: { runAt: new Date(Date.now() - 1_000) },
+    });
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: delayed.shopOrderId, type: "PICKUP_DELAYED" },
+      }),
+    ).toBe(1);
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: delayed.shopOrderId, type: "PICKUP_DELAYED" },
+      }),
+    ).toBe(1);
+
+    const tracked = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${tracked.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const row = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: tracked.shopOrderId },
+      select: { courierInvoice: true, courierBookedAt: true },
+    });
+    const parcel = fake.state.parcels.get(row.courierInvoice!);
+    expect(parcel).toBeTruthy();
+    parcel!.tracking.push({
+      consignment_id: parcel!.consignmentId,
+      tracking_type: "shipped",
+      text: "Parcel received at the hub.",
+      created_at: new Date((row.courierBookedAt?.getTime() ?? Date.now()) + 1_000).toISOString(),
+    });
+    await prisma.shopOrder.update({
+      where: { id: tracked.shopOrderId },
+      data: { courierBookedAt: new Date(Date.now() - 7 * 3_600_000) },
+    });
+    await prisma.courierTrackingEvent.create({
+      data: {
+        shopOrderId: tracked.shopOrderId,
+        text: "Parcel received at the hub.",
+        courierCreatedAt: new Date(Date.now() - 6 * 3_600_000),
+        source: "POLL",
+        dedupeHash: `delay-track-${tracked.shopOrderId}`,
+      },
+    });
+    await prisma.courierJob.updateMany({
+      where: { type: "PICKUP_DELAY_CHECK" },
+      data: { runAt: new Date(Date.now() - 1_000) },
+    });
+    await app.get(CourierJobsService).processDue();
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: tracked.shopOrderId, type: "PICKUP_DELAYED" },
+      }),
+    ).toBe(0);
+  });
+  it("shows a pickup_request webhook on the timeline without changing state", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const body = {
+      notification_type: "pickup_request",
+      invoice: order.courierInvoice,
+      status: "pickup_requested",
+      updated_at: new Date().toISOString(),
+    };
+    const raw = JSON.stringify(body);
+    const signature = createHmac("sha256", token).update(raw).digest("hex");
+    await request(server)
+      .post(`/api/v1/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", signature)
+      .set("Idempotency-Key", randomUUID())
+      .set("Content-Type", "application/json")
+      .send(raw)
+      .expect(200);
+    await app.get(CourierJobsService).processDue();
+    expect((await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } })).status).toBe("PACKED");
+    expect(
+      await prisma.orderStatusHistory.count({
+        where: { shopOrderId, note: "Steadfast pickup requested automatically." },
+      }),
+    ).toBe(1);
+  });
+
 });

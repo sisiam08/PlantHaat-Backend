@@ -175,7 +175,8 @@ longer used to price a quote; the courier rate plus the per-product seller extra
 | `courier.balance.warnBelow` | `-100` | yes | Seller courier card warning level; never blocks booking by itself. |
 | `courier.balance.criticalBelow` | `-200` | yes | Critical warning level; Steadfast remains the only booking gate. |
 | `courier.autoRestockOnReturnReceived` | `false` | no | When on, stock restores as soon as the courier confirms the return was received. Off = notify the seller to confirm. |
-| `courier.pickup.defaultEstimate` | `1` | no | Fallback `estm_qty` for a pickup request. |
+| `courier.pickup.defaultEstimate` | `1` | no | **Unwired and hidden.** Kept for history; Steadfast creates pickups automatically on booking. |
+| `courier.pickupDelayHours` | `48` | courier | Whole hours 6-168. A BOOKED parcel still PACKED with no real tracking activity after this delay notifies the seller once and opens one `PICKUP_DELAYED` admin issue. |
 
 
 ## Settlement, dues, payouts and variance (Prompt 3, 2026-11-27)
@@ -217,4 +218,11 @@ were already the intended ranges; verification added range tests rather than cha
 |---|---:|---|---|
 | `courier.lostFallbackHours` | 24 | courier | Whole hours 1-168. A connected BOOKED parcel can use the seller's normal manual DELIVERED/FAILED actions only after the connection has not been ACTIVE for this long. ACTIVE connections still block seller completion. Every fallback completion opens `COURIER_FALLBACK_USED`; a later contradicting terminal courier signal opens `COURIER_CONFLICT` without reversing anything. |
 
-`GET /stats` is read for the seller stats card and admin connection list; it is cached in memory for 10 minutes and refreshed in the background. It stores only counts/rates, never credentials or payloads. `/seller/earnings-report` is a read-only projection over delivered ShopOrder snapshots; it does not change ledger, commission, dues or withdrawal rows.
+`courier.pickup.defaultEstimate` is now unwired and hidden (pickup requests are
+automatic on booking; kept for history). `courier.pickupDelayHours` defaults 48, range 6-168, and drives the one-time
+PICKUP_DELAYED safety notice.
+
+`GET /stats` is read for the seller stats card and admin connection list; it is
+cached in memory for 10 minutes and refreshed in the background. It stores only counts/rates, never credentials or
+payloads. `/seller/earnings-report` is a read-only projection over delivered ShopOrder snapshots; it does not change
+ledger, commission, dues or withdrawal rows.

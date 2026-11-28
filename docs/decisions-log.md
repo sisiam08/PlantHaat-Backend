@@ -509,3 +509,19 @@
   disputes are unchanged.
 - **Late courier terminal signals never reverse.** They open `COURIER_CONFLICT` with both facts for
   an admin decision.
+
+## 2026-11-28 automatic pickup and delay safety net
+
+- **Booking owns the pickup.** Steadfast's phone confirmation (2026-11-28) is the contract: creating a
+  parcel creates its pickup. PlantHaat keeps the old pickup enums/columns only for historical rows and
+  never calls `/create_pickup_request`.
+- **The delay job is the only pickup follow-up.** It is durable, scheduled at booking and idempotent.
+  It evaluates the same real-tracking rule as the Shipped workflow and creates one issue/notice; it
+  does not retry pickup or change order state.
+- **The wizard describes the boundary.** Sellers manage the pickup address in their own Steadfast
+  account; PlantHaat keeps only the Dhaka quote thana and rider note.
+- **Pickup webhooks are informational.** `pickup_request` is raw history plus a timeline note; courier
+  status still advances only through the normal status rules.
+- **Tracking has no realtime event.** The customer timeline is polling-only (60 seconds, paused in the
+  background); the existing notification invalidation targets orders, not tracking. No realtime claim
+  is made for courier updates.

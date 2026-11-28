@@ -544,6 +544,8 @@ Each key sees its own profile (business key = business parcels, account key = ac
 ### `POST /create_pickup_request`
 **Ask a rider to collect from one of your addresses.** Returns **201**.
 
+> **PlantHaat note (2026-11-28):** Steadfast confirmed by phone that booking a parcel creates the pickup request automatically. PlantHaat does not call this endpoint and does not require a pickup address id; this endpoint is documented for reference only. If the automatic pickup does not appear for a real booking, stop and report it to the owner.
+
 #### Fields
 
 | Field | Type | Required | Description |

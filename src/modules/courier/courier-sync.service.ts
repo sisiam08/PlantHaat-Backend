@@ -14,7 +14,7 @@ import { OrdersService } from "../orders/orders.service";
 import { SettingsService } from "../settings/settings.service";
 import { CourierBookingService } from "./courier-booking.service";
 import { CourierConnectionService } from "./courier-connection.service";
-import { mapCourierStatus } from "./courier-status.mapper";
+import { isRealTrackingEntry, mapCourierStatus } from "./courier-status.mapper";
 import {
   SteadfastCourierClient,
   SteadfastError,
@@ -45,8 +45,8 @@ export class CourierSyncService {
   async processJob(job: CourierJob): Promise<void> {
     const payload = (job.payload ?? {}) as Record<string, unknown>;
     switch (job.type) {
-      case "PICKUP_REQUEST":
-        await this.processPickup(asString(payload.shopOrderId));
+      case "PICKUP_DELAY_CHECK":
+        await this.checkPickupDelay(asString(payload.shopOrderId));
         return;
       case "WEBHOOK_PROCESS":
         await this.processWebhookEvent(asString(payload.eventId));
@@ -119,79 +119,6 @@ export class CourierSyncService {
         where: { id: event.id },
         data: { processingError: message.slice(0, 500) },
       });
-      throw error;
-    }
-  }
-
-  async processPickup(shopOrderId: string): Promise<void> {
-    const shopOrder = await this.prisma.shopOrder.findUnique({
-      where: { id: shopOrderId },
-      select: {
-        id: true,
-        shopId: true,
-        status: true,
-        courierBookingStatus: true,
-        shop: {
-          select: {
-            pickupThana: { select: { steadfastPoliceStationId: true } },
-          },
-        },
-      },
-    });
-    if (!shopOrder) return;
-    const connection = await this.connections.activeForShop(shopOrder.shopId);
-    if (!connection) return;
-    if (
-      !connection.pickupAddressId ||
-      !connection.pickupContactNumber ||
-      !connection.pickupAddressText ||
-      !shopOrder.shop.pickupThana?.steadfastPoliceStationId
-    ) {
-      await this.pickupFailed(shopOrder.id, connection.id, shopOrder.shopId, "PICKUP_INCOMPLETE");
-      return;
-    }
-    const estimate = await this.prisma.shopOrder.count({
-      where: { shopId: shopOrder.shopId, status: "PACKED", courierPickupStatus: "NONE" },
-    });
-    const defaultEstimate = await this.settings.getNumber("courier.pickup.defaultEstimate");
-    try {
-      await this.client.createPickupRequest(connection.credentials, {
-        address_id: connection.pickupAddressId,
-        police_station_id: shopOrder.shop.pickupThana.steadfastPoliceStationId,
-        address: connection.pickupAddressText,
-        contact_number: connection.pickupContactNumber,
-        note: connection.defaultNote ?? "",
-        estm_qty: Math.max(1, estimate || defaultEstimate),
-      });
-      await this.prisma.shopOrder.update({
-        where: { id: shopOrder.id },
-        data: { courierPickupStatus: "REQUESTED" },
-      });
-    } catch (error) {
-      if (error instanceof SteadfastError && error.status === 409) {
-        await this.prisma.shopOrder.update({
-          where: { id: shopOrder.id },
-          data: { courierPickupStatus: "REQUESTED" },
-        });
-        return;
-      }
-      if (error instanceof SteadfastError && error.status === 401) {
-        await this.connections.markInvalid(connection.id, shopOrder.shopId, "COURIER_AUTH_FAILED");
-        await this.pickupFailed(shopOrder.id, connection.id, shopOrder.shopId, "COURIER_AUTH_FAILED");
-        return;
-      }
-      if (
-        error instanceof SteadfastError &&
-        (error.status === 403 || error.status === 422 || error.status === 400)
-      ) {
-        await this.pickupFailed(
-          shopOrder.id,
-          connection.id,
-          shopOrder.shopId,
-          `HTTP_${error.status}`,
-        );
-        return;
-      }
       throw error;
     }
   }
@@ -339,23 +266,8 @@ export class CourierSyncService {
     }
   }
 
-  async handleExhaustedJob(job: CourierJob, message: string): Promise<void> {
-    if (job.type === "PICKUP_REQUEST") {
-      const payload = job.payload as Record<string, unknown>;
-      const shopOrderId = asString(payload.shopOrderId);
-      const shopOrder = await this.prisma.shopOrder.findUnique({
-        where: { id: shopOrderId },
-        select: { shopId: true },
-      });
-      if (shopOrder) {
-        await this.pickupFailed(
-          shopOrderId,
-          (await this.connections.activeForShop(shopOrder.shopId))?.id ?? null,
-          shopOrder.shopId,
-          message,
-        );
-      }
-    }
+  async handleExhaustedJob(_job: CourierJob, _message: string): Promise<void> {
+    // Pickup retries were removed; booking already creates the Steadfast pickup.
   }
 
   private async handleWebhookBody(
@@ -364,6 +276,10 @@ export class CourierSyncService {
     shopOrderId: string,
     connectionId: string,
   ) {
+    if (type === "pickup_request") {
+      await this.timelineNote(shopOrderId, "Steadfast pickup requested automatically.");
+      return;
+    }
     if (type === "delivery_status") {
       await this.applyFromPayload(shopOrderId, "WEBHOOK", body, null, connectionId);
       return;
@@ -660,38 +576,6 @@ export class CourierSyncService {
     });
   }
 
-  private async pickupFailed(
-    shopOrderId: string,
-    connectionId: string | null,
-    shopId: string,
-    reason: string,
-  ) {
-    await this.prisma.shopOrder.update({
-      where: { id: shopOrderId },
-      data: { courierPickupStatus: "FAILED" },
-    });
-    await this.createIssue(shopOrderId, connectionId, "PICKUP_FAILED", { reason });
-    const shop = await this.prisma.shop.findUnique({
-      where: { id: shopId },
-      select: { name: true, sellerProfile: { select: { userId: true } } },
-    });
-    if (shop) {
-      await this.notifications.create({
-        userId: shop.sellerProfile.userId,
-        type: "ORDER_STATUS_CHANGED",
-        title: "Pickup request failed",
-        body: "Check the Steadfast pickup address id, contact number and thana.",
-        data: { shopOrderId, reason },
-      });
-      await this.notifications.createForAdmins({
-        type: "ORDER_STATUS_CHANGED",
-        title: "Courier pickup failed",
-        body: `${shop.name}: ${reason}`,
-        data: { shopOrderId, reason },
-      });
-    }
-  }
-
   private async storeTracking(
     shopOrderId: string,
     text: string,
@@ -716,6 +600,73 @@ export class CourierSyncService {
   private async timelineNote(shopOrderId: string, note: string): Promise<void> {
     await this.prisma.orderStatusHistory.create({
       data: { shopOrderId, toStatus: "PACKED", note },
+    });
+  }
+
+  private async checkPickupDelay(shopOrderId: string): Promise<void> {
+    const shopOrder = await this.prisma.shopOrder.findUnique({
+      where: { id: shopOrderId },
+      select: {
+        id: true,
+        shopOrderNumber: true,
+        status: true,
+        courierBookingStatus: true,
+        courierBookedAt: true,
+        shop: { select: { sellerProfile: { select: { userId: true } } } },
+        courierTrackingEvents: {
+          orderBy: [{ courierCreatedAt: "desc" }, { createdAt: "desc" }],
+          take: 20,
+          select: { text: true, courierCreatedAt: true },
+        },
+      },
+    });
+    if (
+      !shopOrder ||
+      shopOrder.courierBookingStatus !== "BOOKED" ||
+      shopOrder.status !== "PACKED"
+    ) {
+      return;
+    }
+    const realTracking = shopOrder.courierTrackingEvents.some((entry) =>
+      isRealTrackingEntry(entry.text, entry.courierCreatedAt, shopOrder.courierBookedAt),
+    );
+    if (realTracking) return;
+    const hours = await this.settings.getNumber("courier.pickupDelayHours");
+    const dueAt = shopOrder.courierBookedAt
+      ? new Date(shopOrder.courierBookedAt.getTime() + hours * 3_600_000)
+      : new Date(Date.now() + hours * 3_600_000);
+    if (dueAt.getTime() > Date.now()) {
+      await this.jobs.enqueue(
+        "PICKUP_DELAY_CHECK",
+        { shopOrderId },
+        { runAt: dueAt },
+      );
+      return;
+    }
+    const existing = await this.prisma.courierIssue.findFirst({
+      where: { shopOrderId, type: "PICKUP_DELAYED", status: "OPEN" },
+      select: { id: true },
+    });
+    if (existing) return;
+    await this.prisma.courierIssue.create({
+      data: {
+        shopOrderId,
+        type: "PICKUP_DELAYED",
+        details: { bookedAt: shopOrder.courierBookedAt?.toISOString() ?? null },
+      },
+    });
+    await this.notifications.create({
+      userId: shopOrder.shop.sellerProfile.userId,
+      type: "ORDER_STATUS_CHANGED",
+      title: "Steadfast pickup delayed",
+      body: `Steadfast has not picked up parcel ${shopOrder.shopOrderNumber} yet: contact Steadfast.`,
+      data: { shopOrderId },
+    });
+    await this.notifications.createForAdmins({
+      type: "ORDER_STATUS_CHANGED",
+      title: "Courier pickup delayed",
+      body: `${shopOrder.shopOrderNumber} is still PACKED without pickup.`,
+      data: { shopOrderId, issueType: "PICKUP_DELAYED" },
     });
   }
 

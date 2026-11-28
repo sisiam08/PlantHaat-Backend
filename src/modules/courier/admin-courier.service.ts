@@ -327,25 +327,4 @@ export class AdminCourierService {
     return { queued: true };
   }
 
-  async retryPickup(shopOrderId: string, actorId: string) {
-    const shopOrder = await this.prisma.shopOrder.findUnique({
-      where: { id: shopOrderId },
-      select: { id: true },
-    });
-    if (!shopOrder) {
-      throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
-    }
-    await this.prisma.shopOrder.update({
-      where: { id: shopOrderId },
-      data: { courierPickupStatus: "NONE" },
-    });
-    await this.jobs.enqueue("PICKUP_REQUEST", { shopOrderId });
-    await this.audit.record({
-      actorId,
-      action: "courier.pickup.retry",
-      entityType: "ShopOrder",
-      entityId: shopOrderId,
-    });
-    return { queued: true };
-  }
 }

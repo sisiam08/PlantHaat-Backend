@@ -86,17 +86,6 @@ export class CourierBookingService {
       }
       return null;
     }
-    if (
-      !connection.pickupAddressId ||
-      !connection.pickupContactNumber ||
-      !connection.pickupAddressText ||
-      !shopOrder.shop.pickupThana?.steadfastPoliceStationId
-    ) {
-      throw AppException.badRequest(
-        ErrorCode.COURIER_PICKUP_INCOMPLETE,
-        "Complete the Steadfast pickup details before packing orders",
-      );
-    }
     if (shopOrder.courierBookingStatus === "BOOKED") {
       return this.fromExisting(shopOrder);
     }
@@ -210,8 +199,13 @@ export class CourierBookingService {
     }
   }
 
-  enqueuePickup(shopOrderId: string): Promise<void> {
-    return this.jobs.enqueue("PICKUP_REQUEST", { shopOrderId });
+  async schedulePickupDelay(shopOrderId: string): Promise<void> {
+    const hours = await this.settings.getNumber("courier.pickupDelayHours");
+    await this.jobs.enqueue(
+      "PICKUP_DELAY_CHECK",
+      { shopOrderId },
+      { runAt: new Date(Date.now() + hours * 3_600_000) },
+    );
   }
 
   async requestReturn(shopOrderId: string, reason: string): Promise<void> {
@@ -502,6 +496,3 @@ function asString(value: unknown, fallback = ""): string {
     ? String(value)
     : fallback;
 }
-
-
-

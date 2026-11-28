@@ -26,30 +26,13 @@ export class SaveCourierConnectionDto {
 }
 
 export class SavePickupDto {
-  @ApiProperty()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(100)
-  pickupAddressId!: string;
-
-  @ApiProperty({ example: "01712345678" })
-  @IsString()
-  @MaxLength(20)
-  pickupContactNumber!: string;
-
-  @ApiProperty()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(255)
-  pickupAddressText!: string;
-
   @ApiPropertyOptional({ nullable: true })
   @IsOptional()
   @IsString()
   @MaxLength(500)
   defaultNote?: string | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   pickupThanaId?: string | null;
@@ -184,5 +167,3 @@ export class AdminCourierQueryDto {
   @IsString()
   type?: string;
 }
-
-

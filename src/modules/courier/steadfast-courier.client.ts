@@ -30,12 +30,6 @@ export interface SteadfastBookingEntry {
   error?: string[] | string | null;
 }
 
-export interface SteadfastPickupResponse {
-  status?: number;
-  message?: string;
-  [key: string]: unknown;
-}
-
 @Injectable()
 export class SteadfastCourierClient {
   private readonly baseUrl: string;
@@ -68,13 +62,6 @@ export class SteadfastCourierClient {
     return this.post(credentials, "/create_order/bulk-order/extended", {
       data: [payload],
     });
-  }
-
-  async createPickupRequest(
-    credentials: SteadfastCredentials,
-    payload: Record<string, unknown>,
-  ): Promise<SteadfastPickupResponse> {
-    return this.post(credentials, "/create_pickup_request", payload);
   }
 
   async createReturnRequest(

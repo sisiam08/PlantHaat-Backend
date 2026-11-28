@@ -105,13 +105,4 @@ export class AdminCourierController {
     return this.service.replayWebhook(id, actorId);
   }
 
-  @Post("shop-orders/:id/retry-pickup")
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Admin-only pickup retry" })
-  retryPickup(@CurrentUser("id") actorId: string, @Param("id") id: string) {
-    return this.service.retryPickup(id, actorId);
-  }
 }
-
-
-

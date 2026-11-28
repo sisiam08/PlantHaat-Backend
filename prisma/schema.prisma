@@ -212,7 +212,9 @@ enum CourierBookingStatus {
 
 enum CourierPickupStatus {
   NONE
+  /// Deprecated: pickup is automatic on booking; kept for historical rows.
   REQUESTED
+  /// Deprecated: pickup is automatic on booking; kept for historical rows.
   FAILED
 }
 
@@ -242,6 +244,7 @@ enum CourierIssueType {
   PARTIAL_DELIVERY
   CONSIGNMENT_CHANGED
   RETURN_REQUESTED_BY_HUB
+  /// Deprecated: pickup is automatic on booking; kept for historical rows.
   PICKUP_FAILED
   BOOKING_REPEATEDLY_FAILED
   CONNECTION_INVALID
@@ -252,6 +255,7 @@ enum CourierIssueType {
   PAYOUT_LINE_UNMATCHED
   COURIER_FALLBACK_USED
   COURIER_CONFLICT
+  PICKUP_DELAYED
 }
 
 enum CourierIssueStatus {
@@ -261,7 +265,9 @@ enum CourierIssueStatus {
 }
 
 enum CourierJobType {
+  /// Deprecated: pickup is automatic on booking; no new jobs use this value.
   PICKUP_REQUEST
+  PICKUP_DELAY_CHECK
   POLL_ORDER
   WEBHOOK_PROCESS
   RETURN_FOLLOW_UP
@@ -880,8 +886,11 @@ model CourierConnection {
   keyId               String?
   webhookPublicId     String                    @unique
   webhookTokenEnc     String?
+  // Deprecated: retained for historical rows. Steadfast creates pickups on booking.
   pickupAddressId     String?
+  // Deprecated: retained for historical rows.
   pickupContactNumber String?
+  // Deprecated: retained for historical rows.
   pickupAddressText   String?
   defaultNote         String?
   lastVerifiedAt      DateTime?
@@ -1222,6 +1231,7 @@ model ShopOrder {
   courierLastPolledAt   DateTime?
   courierBookedAt       DateTime?
   courierBookedCodAmount Decimal?   @db.Decimal(12, 2)
+  // Deprecated: kept for history; the automatic pickup flow no longer uses it.
   courierPickupStatus   CourierPickupStatus @default(NONE)
   courierReturnStatus   String?
   courierReturnReceivedAt DateTime?
