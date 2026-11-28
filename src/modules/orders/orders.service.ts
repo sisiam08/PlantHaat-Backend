@@ -1630,9 +1630,9 @@ export class OrdersService {
       );
     }
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.shopOrder.update({
-        where: { id: shopOrderId },
+    const transitioned = await this.prisma.$transaction(async (tx) => {
+      const applied = await tx.shopOrder.updateMany({
+        where: { id: shopOrderId, status: from },
         data: {
           status: to,
           ...timestampFor(to),
@@ -1718,6 +1718,19 @@ export class OrdersService {
             : {}),
         },
       });
+      if (applied.count === 0) return false;
+
+      if (
+        to === "FAILED_DELIVERY" &&
+        options.courier &&
+        shopOrder.order.paymentMethod === "ADVANCE"
+      ) {
+        await this.payments.createCourierCancellationRefund(
+          tx,
+          shopOrderId,
+          "Courier failed delivery; awaiting return",
+        );
+      }
 
       if (proofUrls.length > 0) {
         await tx.shopOrderDeliveryProof.createMany({
@@ -1731,6 +1744,7 @@ export class OrdersService {
           shopOrderId,
           fromStatus: from,
           toStatus: to,
+          transitionKey: `${shopOrderId}:${from}:${to}:${shopOrder.updatedAt?.toISOString() ?? "unknown"}`,
           changedById: actorId,
           changedByRole: actorRole === "SYSTEM" ? "ADMIN" : actorRole,
           note: dto.note ?? null,
@@ -1846,7 +1860,15 @@ export class OrdersService {
           await this.recomputeOrderPaymentStatus(tx, shopOrder.order.id);
         }
       }
+      return true;
     });
+
+    if (!transitioned) {
+      return this.prisma.shopOrder.findUniqueOrThrow({
+        where: { id: shopOrderId },
+        include: SHOP_ORDER_INCLUDE,
+      });
+    }
 
     if (courierBooking) {
       await this.courierBooking.schedulePickupDelay(shopOrderId);

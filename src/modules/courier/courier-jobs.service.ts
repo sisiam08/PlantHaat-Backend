@@ -23,19 +23,20 @@ export class CourierJobsService {
       const now = new Date();
       const stale = new Date(now.getTime() - 5 * 60_000);
       const ids = await this.prisma.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "CourierJob"
-        WHERE "runAt" <= ${now}
-          AND ("lockedAt" IS NULL OR "lockedAt" < ${stale})
-        ORDER BY "runAt" ASC
-        LIMIT 20
-        FOR UPDATE SKIP LOCKED
+        UPDATE "CourierJob"
+        SET "lockedAt" = ${now}
+        WHERE "id" IN (
+          SELECT "id" FROM "CourierJob"
+          WHERE "runAt" <= ${now}
+            AND ("lockedAt" IS NULL OR "lockedAt" < ${stale})
+          ORDER BY "runAt" ASC
+          LIMIT 20
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING "id"
       `;
       if (ids.length === 0) return;
       const idList = ids.map((row) => row.id);
-      await this.prisma.courierJob.updateMany({
-        where: { id: { in: idList } },
-        data: { lockedAt: now },
-      });
       const jobs = await this.prisma.courierJob.findMany({
         where: { id: { in: idList } },
       });

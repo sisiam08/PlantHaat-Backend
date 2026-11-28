@@ -645,8 +645,99 @@ export class PaymentsService {
         amount: allocation.amount,
         status: "REFUND_REQUIRED",
         reason,
+        idempotencyKey: `cancellation_refund:${shopOrderId}`,
       },
     });
+  }
+
+  async createCourierCancellationRefund(
+    tx: Prisma.TransactionClient,
+    shopOrderId: string,
+    reason: string,
+  ) {
+    const allocation = await tx.paymentIntentAllocation.findUnique({
+      where: { shopOrderId },
+      include: { intent: true },
+    });
+    if (
+      !allocation ||
+      (allocation.intent.status !== "PAID" &&
+        allocation.intent.status !== "PARTIALLY_REFUNDED")
+    ) {
+      return;
+    }
+    const existing = await tx.refundObligation.findFirst({
+      where: { intentId: allocation.intentId, shopOrderId },
+      select: { id: true },
+    });
+    if (existing) return;
+    await tx.refundObligation.create({
+      data: {
+        intentId: allocation.intentId,
+        shopOrderId,
+        amount: allocation.amount,
+        status: "REFUND_REQUIRED",
+        reason,
+        idempotencyKey: `courier_refund:${shopOrderId}`,
+        courierFailed: true,
+      },
+    });
+  }
+
+  async alertCourierRefundSla(): Promise<number> {
+    const days = await this.settings.getNumber("courier.refundSlaDays");
+    const cutoff = new Date(Date.now() - days * 86_400_000);
+    const rows = await this.prisma.refundObligation.findMany({
+      where: {
+        courierFailed: true,
+        status: { in: ["REFUND_REQUIRED", "REFUND_PAYABLE"] },
+        createdAt: { lte: cutoff },
+      },
+      select: {
+        id: true,
+        shopOrderId: true,
+        amount: true,
+        createdAt: true,
+      },
+      take: 100,
+    });
+    let alerted = 0;
+    for (const row of rows) {
+      if (!row.shopOrderId) continue;
+      const existing = await this.prisma.courierIssue.findFirst({
+        where: {
+          shopOrderId: row.shopOrderId,
+          type: "COURIER_REFUND_OVERDUE",
+          status: "OPEN",
+        },
+        select: { id: true },
+      });
+      if (existing) continue;
+      await this.prisma.courierIssue.create({
+        data: {
+          shopOrderId: row.shopOrderId,
+          type: "COURIER_REFUND_OVERDUE",
+          details: {
+            refundObligationId: row.id,
+            amount: row.amount.toFixed(2),
+            createdAt: row.createdAt.toISOString(),
+            slaDays: days,
+          },
+        },
+      });
+      await this.notifications.createForAdmins({
+        type: "SYSTEM",
+        title: "Courier refund is overdue",
+        body: `A courier-failed refund obligation has waited more than ${days} day(s).`,
+        data: {
+          shopOrderId: row.shopOrderId,
+          refundObligationId: row.id,
+          issueType: "COURIER_REFUND_OVERDUE",
+        },
+      });
+      alerted += 1;
+    }
+    return alerted;
   }
 
   async sellerStatus(sellerUserId: string, shopOrderId: string) {

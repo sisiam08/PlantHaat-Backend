@@ -8,6 +8,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { OrdersService } from "../orders/orders.service";
+import { CourierConnectionService } from "./courier-connection.service";
 import { CourierJobQueueService } from "./courier-job-queue.service";
 import { CourierPayoutService } from "./courier-payout.service";
 import { CourierStatsService } from "./courier-stats.service";
@@ -30,6 +31,7 @@ export class AdminCourierService {
     private readonly payoutService: CourierPayoutService,
     private readonly varianceService: DeliveryVarianceService,
     private readonly stats: CourierStatsService,
+    private readonly connectionService: CourierConnectionService,
   ) {}
 
   async connections(query: AdminCourierQueryDto) {
@@ -82,27 +84,36 @@ export class AdminCourierService {
   }
 
   async setStatus(id: string, actorId: string, status: "ACTIVE" | "DISABLED_BY_ADMIN") {
+    if (status === "ACTIVE") {
+      const result = await this.connectionService.enableByAdmin(id);
+      await this.audit.record({
+        actorId,
+        action: "courier.connection.status",
+        entityType: "CourierConnection",
+        entityId: id,
+        after: { status: result.status },
+      });
+      return result;
+    }
     const connection = await this.prisma.courierConnection.findUnique({
       where: { id },
-      select: { id: true, shopId: true, apiKeyEnc: true },
+      select: { id: true },
     });
     if (!connection) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Courier connection not found");
     }
-    const nextStatus =
-      status === "ACTIVE" && !connection.apiKeyEnc ? "PENDING" : status;
     await this.prisma.courierConnection.update({
       where: { id },
-      data: { status: nextStatus },
+      data: { status },
     });
     await this.audit.record({
       actorId,
       action: "courier.connection.status",
       entityType: "CourierConnection",
       entityId: id,
-      after: { status: nextStatus },
+      after: { status },
     });
-    return { id, status: nextStatus };
+    return { id, status };
   }
 
   async issues(query: AdminCourierQueryDto) {

@@ -23,6 +23,7 @@ import { CourierJobQueueService } from "./courier-job-queue.service";
 import { CourierPayoutService } from "./courier-payout.service";
 
 const POLL_FLOOR_MS = 60_000;
+const WEBHOOK_POLL_DELAY_MS = 65_000;
 const TERMINAL_STATUSES: OrderStatus[] = ["DELIVERED", "CANCELLED", "FAILED_DELIVERY"];
 
 @Injectable()
@@ -66,20 +67,31 @@ export class CourierSyncService {
   }
 
   async processWebhookEvent(eventId: string): Promise<void> {
+    const staleClaim = new Date(Date.now() - 5 * 60_000);
+    const claimed = await this.prisma.$queryRaw<{ id: string }[]>`
+      UPDATE "CourierWebhookEvent"
+      SET "processingClaimedAt" = NOW()
+      WHERE "id" = ${eventId}
+        AND "processedAt" IS NULL
+        AND ("processingClaimedAt" IS NULL OR "processingClaimedAt" < ${staleClaim})
+      RETURNING "id"
+    `;
+    if (claimed.length === 0) return;
     const event = await this.prisma.courierWebhookEvent.findUnique({
       where: { id: eventId },
-      include: { connection: { select: { id: true, shopId: true } } },
+      include: { connection: { select: { id: true, shopId: true, status: true } } },
     });
-    if (!event || event.processedAt) return;
+    if (!event) return;
     try {
+      if (event.connection.status !== "ACTIVE") {
+        await this.finishWebhookEvent(event.id, "CONNECTION_INACTIVE");
+        return;
+      }
       const body = (event.rawBody ?? {}) as Record<string, unknown>;
       const type = asString(body.notification_type, asString(event.notificationType));
       if (type === "payment_request") {
         await this.jobs.enqueue("PAYOUT_SYNC", { connectionId: event.connection.id });
-        await this.prisma.courierWebhookEvent.update({
-          where: { id: event.id },
-          data: { processedAt: new Date(), processingError: null },
-        });
+        await this.finishWebhookEvent(event.id, null);
         return;
       }
       const invoice = asString(body.invoice) || null;
@@ -102,25 +114,34 @@ export class CourierSyncService {
         select: { id: true },
       });
       if (!shopOrder) {
-        await this.prisma.courierWebhookEvent.update({
-          where: { id: event.id },
-          data: { processedAt: new Date(), processingError: "ORDER_NOT_FOUND" },
-        });
+        await this.finishWebhookEvent(event.id, "ORDER_NOT_FOUND");
         return;
       }
-      await this.handleWebhookBody(type, body, shopOrder.id, event.connection.id);
-      await this.prisma.courierWebhookEvent.update({
-        where: { id: event.id },
-        data: { processedAt: new Date(), processingError: null },
-      });
+      await this.jobs.enqueue(
+        "POLL_ORDER",
+        { shopOrderId: shopOrder.id },
+        { runAt: new Date(Date.now() + WEBHOOK_POLL_DELAY_MS) },
+      );
+      await this.finishWebhookEvent(event.id, null);
     } catch (error) {
       const message = error instanceof Error ? error.message : "unknown";
       await this.prisma.courierWebhookEvent.update({
         where: { id: event.id },
-        data: { processingError: message.slice(0, 500) },
+        data: { processingError: message.slice(0, 500), processingClaimedAt: null },
       });
       throw error;
     }
+  }
+
+  private async finishWebhookEvent(eventId: string, error: string | null) {
+    await this.prisma.courierWebhookEvent.update({
+      where: { id: eventId },
+      data: {
+        processedAt: new Date(),
+        processingError: error,
+        processingClaimedAt: null,
+      },
+    });
   }
 
   async pollOrder(shopOrderId: string): Promise<void> {
@@ -135,10 +156,14 @@ export class CourierSyncService {
         courierInvoice: true,
         courierLastPolledAt: true,
         courierBookedAt: true,
+        deliveredAtSource: true,
       },
     });
     if (!shopOrder || shopOrder.courierBookingStatus !== "BOOKED") return;
-    if (TERMINAL_STATUSES.includes(shopOrder.status)) return;
+    const terminalFallbackCheck =
+      TERMINAL_STATUSES.includes(shopOrder.status) &&
+      shopOrder.deliveredAtSource === "SELLER_FALLBACK";
+    if (TERMINAL_STATUSES.includes(shopOrder.status) && !terminalFallbackCheck) return;
     if (!shopOrder.courierConsignmentId) return;
     if (
       shopOrder.courierLastPolledAt &&
@@ -152,11 +177,20 @@ export class CourierSyncService {
       where: {
         id: shopOrder.id,
         courierBookingStatus: "BOOKED",
-        status: { notIn: TERMINAL_STATUSES },
         courierConsignmentId: { not: null },
-        OR: [
-          { courierLastPolledAt: null },
-          { courierLastPolledAt: { lt: new Date(Date.now() - POLL_FLOOR_MS) } },
+        AND: [
+          {
+            OR: [
+              { status: { notIn: TERMINAL_STATUSES } },
+              { deliveredAtSource: "SELLER_FALLBACK" },
+            ],
+          },
+          {
+            OR: [
+              { courierLastPolledAt: null },
+              { courierLastPolledAt: { lt: new Date(Date.now() - POLL_FLOOR_MS) } },
+            ],
+          },
         ],
       },
       data: { courierLastPolledAt: new Date() },
@@ -268,103 +302,6 @@ export class CourierSyncService {
 
   async handleExhaustedJob(_job: CourierJob, _message: string): Promise<void> {
     // Pickup retries were removed; booking already creates the Steadfast pickup.
-  }
-
-  private async handleWebhookBody(
-    type: string,
-    body: Record<string, unknown>,
-    shopOrderId: string,
-    connectionId: string,
-  ) {
-    if (type === "pickup_request") {
-      await this.timelineNote(shopOrderId, "Steadfast pickup requested automatically.");
-      return;
-    }
-    if (type === "delivery_status") {
-      await this.applyFromPayload(shopOrderId, "WEBHOOK", body, null, connectionId);
-      return;
-    }
-    if (type === "tracking_update") {
-      const tracking = Array.isArray(body.tracking)
-        ? body.tracking
-        : body.tracking_message || body.text
-          ? [{ text: body.tracking_message ?? body.text, created_at: body.updated_at }]
-          : [];
-      const rawStatus = asString(body.status, "pending");
-      await this.applySignal({
-        shopOrderId,
-        rawStatus,
-        returnStatus: asString(body.return_status) || null,
-        eventTime: parseDhakaTime(body.updated_at),
-        tracking: tracking.map((entry) => {
-          const row = entry as Record<string, unknown>;
-          return {
-            text: asString(row.text, asString(row.tracking_message)),
-            courierCreatedAt: parseDhakaTime(row.created_at ?? body.updated_at),
-          };
-        }),
-        source: "WEBHOOK",
-        connectionId,
-      });
-      return;
-    }
-    if (type === "consignment_update") {
-      const shopOrder = await this.prisma.shopOrder.findUnique({
-        where: { id: shopOrderId },
-        select: {
-          courierBookedCodAmount: true,
-          order: { select: { shippingAddressLine: true, shippingArea: true } },
-        },
-      });
-      if (!shopOrder) return;
-      const reported = body.cod_amount === undefined ? null : Number(body.cod_amount);
-      const booked = shopOrder.courierBookedCodAmount
-        ? Number(shopOrder.courierBookedCodAmount.toString())
-        : null;
-      const address = asString(body.recipient_address) || null;
-      const addressChanged =
-        address !== null &&
-        !address.includes(shopOrder.order.shippingAddressLine.slice(0, 12));
-      if ((reported !== null && booked !== null && reported !== booked) || addressChanged) {
-        await this.createIssue(shopOrderId, connectionId, "CONSIGNMENT_CHANGED", {
-          bookedCod: booked,
-          reportedCod: reported,
-          addressChanged,
-        });
-        await this.timelineNote(
-          shopOrderId,
-          `Steadfast changed the parcel (COD ${reported ?? "?"} / address ${
-            addressChanged ? "changed" : "same"
-          }).`,
-        );
-      }
-      return;
-    }
-    if (type === "return_request") {
-      await this.createIssue(shopOrderId, connectionId, "RETURN_REQUESTED_BY_HUB", body);
-      const shopOrder = await this.prisma.shopOrder.findUnique({
-        where: { id: shopOrderId },
-        select: { shop: { select: { sellerProfile: { select: { userId: true } } } } },
-      });
-      if (shopOrder) {
-        await this.notifications.create({
-          userId: shopOrder.shop.sellerProfile.userId,
-          type: "ORDER_STATUS_CHANGED",
-          title: "Steadfast asks to return a parcel",
-          body: "Respond in the Steadfast dashboard. The order is unchanged for now.",
-          data: { shopOrderId },
-        });
-      }
-      return;
-    }
-    if (type === "return_list_accepted") {
-      await this.jobs.enqueue("RETURN_FOLLOW_UP", {
-        shopOrderId,
-        reason: "Return accepted by Steadfast",
-      });
-      return;
-    }
-    // Other event shapes are stored raw by the receiver and need no action here.
   }
 
   private async applyFromPayload(
@@ -595,12 +532,6 @@ export class CourierSyncService {
       }
       throw error;
     }
-  }
-
-  private async timelineNote(shopOrderId: string, note: string): Promise<void> {
-    await this.prisma.orderStatusHistory.create({
-      data: { shopOrderId, toStatus: "PACKED", note },
-    });
   }
 
   private async checkPickupDelay(shopOrderId: string): Promise<void> {

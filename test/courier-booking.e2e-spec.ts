@@ -11,13 +11,20 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
+import { CourierCryptoService } from "../src/modules/courier/courier-crypto.service";
 import { CourierJobsService } from "../src/modules/courier/courier-jobs.service";
 import { CourierSyncService } from "../src/modules/courier/courier-sync.service";
+import { OrdersService } from "../src/modules/orders/orders.service";
+import { PaymentsService } from "../src/modules/payments/payments.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
 import { useTestDeliveryRates, mapDistrictToSteadfast } from "./delivery-fixtures";
 import { clearSettings, setSettings } from "./settings-test-helper";
-import { startFakeSteadfast, type FakeSteadfastServer } from "./steadfast-fake-server";
+import {
+  setParcelStatus,
+  startFakeSteadfast,
+  type FakeSteadfastServer,
+} from "./steadfast-fake-server";
 
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
@@ -83,6 +90,7 @@ describe("Courier connection and booking (e2e)", () => {
     fake.state.parcels.clear();
     fake.state.pickups.clear();
     fake.state.pickupCalls = 0;
+    fake.state.statusCalls = 0;
     fake.state.failBooking = null;
     fake.state.payments.clear();
   });
@@ -223,6 +231,43 @@ describe("Courier connection and booking (e2e)", () => {
     return agent;
   }
 
+  async function processScheduledPolls() {
+    await prisma.courierJob.updateMany({
+      where: { type: "POLL_ORDER" },
+      data: { runAt: new Date(Date.now() - 1_000) },
+    });
+    await app.get(CourierJobsService).processDue();
+  }
+
+  async function makeAdvancePaid(shopOrderId: string) {
+    const shopOrder = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+      select: { orderId: true, total: true },
+    });
+    await prisma.order.update({
+      where: { id: shopOrder.orderId },
+      data: { paymentMethod: "ADVANCE", paymentStatus: "PAID" },
+    });
+    const intent = await prisma.paymentIntent.create({
+      data: {
+        orderId: shopOrder.orderId,
+        amountDue: shopOrder.total,
+        status: "PAID",
+        providerSnapshot: {},
+        expiresAt: new Date(Date.now() + 86_400_000),
+        paidAt: new Date(),
+      },
+    });
+    await prisma.paymentIntentAllocation.create({
+      data: {
+        intentId: intent.id,
+        shopOrderId,
+        amount: shopOrder.total,
+      },
+    });
+    return { intentId: intent.id, amount: shopOrder.total };
+  }
+
   it("stores nothing for a bad key and does not retry", async () => {
     const shop = await createShop();
     const response = await connect(shop.agent, "bad");
@@ -283,7 +328,7 @@ describe("Courier connection and booking (e2e)", () => {
     expect(unchanged.courierBookingStatus).toBe("NOT_BOOKED");
   });
 
-  it("accepts a signed webhook and moves PACKED to DELIVERED through SHIPPED", async () => {
+  it("treats a signed webhook as a hint and only applies a verified delivered poll", async () => {
     const shop = await createShop();
     const connected = await connect(shop.agent);
     await shop.agent
@@ -312,10 +357,10 @@ describe("Courier connection and booking (e2e)", () => {
       notification_type: "delivery_status",
       consignment_id: Number(order.courierConsignmentId),
       invoice,
-      cod_amount: 560,
+      cod_amount: 999,
       status: "delivered",
-      delivery_charge: 65,
-      tracking_message: "Delivered",
+      delivery_charge: 999,
+      tracking_message: "Webhook claimed delivered",
       updated_at: new Date().toISOString(),
     };
     const raw = JSON.stringify(body);
@@ -329,6 +374,28 @@ describe("Courier connection and booking (e2e)", () => {
       .send(raw);
     expect(webhook.status).toBe(200);
     await app.get(CourierJobsService).processDue();
+    const hinted = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+    });
+    expect(hinted.status).toBe("PACKED");
+    expect(hinted.courierDeliveryCharge).toBeNull();
+    expect(
+      await prisma.courierTrackingEvent.count({ where: { shopOrderId } }),
+    ).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { shopOrderId } })).toBe(0);
+
+    await processScheduledPolls();
+    const afterUnverifiedPoll = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+    });
+    expect(afterUnverifiedPoll.status).toBe("PACKED");
+
+    setParcelStatus(fake.state, invoice, "delivered", { deliveryCharge: 65 });
+    await prisma.shopOrder.update({
+      where: { id: shopOrderId },
+      data: { courierLastPolledAt: new Date(0) },
+    });
+    await app.get(CourierSyncService).pollOrder(shopOrderId);
     const delivered = await prisma.shopOrder.findUniqueOrThrow({
       where: { id: shopOrderId },
     });
@@ -354,6 +421,371 @@ describe("Courier connection and booking (e2e)", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     expect(deliveredNotices).toBe(1);
+  });
+
+  it("never applies cancelled or tracking webhook hints without a verified poll", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    for (const [notification_type, status] of [
+      ["delivery_status", "cancelled"],
+      ["tracking_update", "cancelled"],
+      ["delivery_status", "delivered"],
+    ]) {
+      const body = {
+        notification_type,
+        consignment_id: Number(order.courierConsignmentId),
+        invoice: order.courierInvoice,
+        status,
+        tracking_message: "Seller-forged tracking",
+        updated_at: new Date().toISOString(),
+      };
+      const raw = JSON.stringify(body);
+      const signature = createHmac("sha256", token).update(raw).digest("hex");
+      await request(server)
+        .post(`${API}/webhooks/steadfast/${publicId}`)
+        .set("Authorization", `Bearer ${token}`)
+        .set("X-Signature", signature)
+        .set("Idempotency-Key", randomUUID())
+        .set("Content-Type", "application/json")
+        .send(raw)
+        .expect(200);
+    }
+    await app.get(CourierJobsService).processDue();
+    const hinted = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    expect(hinted.status).toBe("PACKED");
+    expect(await prisma.courierTrackingEvent.count({ where: { shopOrderId } })).toBe(0);
+    expect(
+      await prisma.orderStatusHistory.count({
+        where: { shopOrderId, toStatus: { in: ["SHIPPED", "DELIVERED", "FAILED_DELIVERY"] } },
+      }),
+    ).toBe(0);
+    expect(await prisma.ledgerEntry.count({ where: { shopOrderId } })).toBe(0);
+
+    await processScheduledPolls();
+    expect(
+      (await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } })).status,
+    ).toBe("PACKED");
+    expect(fake.state.statusCalls).toBe(1);
+  });
+
+  it("does not adopt a pre-created guessable invoice", async () => {
+    const shop = await createShop();
+    const { shopOrderId } = await createOrder(shop);
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const guessable = `PH-${order.shopOrderNumber}`;
+    const precreated = await request(fake.url)
+      .post("/create_order/bulk-order/extended")
+      .send({
+        data: [
+          {
+            invoice: guessable,
+            recipient_name: "Attacker",
+            recipient_phone: "01712345678",
+            recipient_address: "Attacker address",
+            cod_amount: 1,
+          },
+        ],
+      })
+      .expect(200);
+    expect(precreated.body.data[0].status).toBe("success");
+
+    await connect(shop.agent);
+    await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "CONFIRMED" })
+      .expect(200);
+    const packed = await shop.agent
+      .post(`${API}/seller/orders/${shopOrderId}/status`)
+      .set("Origin", ORIGIN)
+      .send({ status: "PACKED" })
+      .expect(200);
+    expect(packed.body.data.courierBookingStatus).toBe("BOOKED");
+    const booked = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    expect(booked.courierInvoice).not.toBe(guessable);
+    expect(booked.courierInvoice).toMatch(/^PH-.*-[A-Z0-9]{8}$/);
+    const attempt = await prisma.courierBookingAttempt.findFirstOrThrow({
+      where: { shopOrderId, invoice: { not: null } },
+      orderBy: { startedAt: "desc" },
+    });
+    expect(attempt.invoice).toBe(booked.courierInvoice);
+    expect(fake.state.parcels.get(guessable)?.trackingCode).toBeTruthy();
+  });
+
+  it("makes admin-disabled connections sticky and re-verifies on admin enable", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const connection = await prisma.courierConnection.findFirstOrThrow({
+      where: { shopId: shop.shop.id },
+    });
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const admin = await adminAgent();
+    await admin
+      .post(`${API}/admin/courier/connections/${connection.id}/disable`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+
+    const body = JSON.stringify({ notification_type: "delivery_status", status: "delivered" });
+    const signature = createHmac("sha256", token).update(body).digest("hex");
+    await request(server)
+      .post(`${API}/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", signature)
+      .set("Content-Type", "application/json")
+      .send(body)
+      .expect(404);
+    expect(
+      await prisma.courierWebhookEvent.count({ where: { connectionId: connection.id } }),
+    ).toBe(0);
+
+    for (const action of ["save", "test", "rotate", "disconnect"] as const) {
+      const response =
+        action === "save"
+          ? await connect(shop.agent)
+          : action === "test"
+            ? await shop.agent.post(`${API}/seller/courier/test`).set("Origin", ORIGIN)
+            : action === "rotate"
+              ? await shop.agent
+                  .post(`${API}/seller/courier/webhook/rotate-token`)
+                  .set("Origin", ORIGIN)
+              : await shop.agent.delete(`${API}/seller/courier/connection`).set("Origin", ORIGIN);
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("COURIER_DISABLED");
+    }
+
+    await admin
+      .post(`${API}/admin/courier/connections/${connection.id}/enable`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    expect(
+      (await prisma.courierConnection.findUniqueOrThrow({ where: { id: connection.id } })).status,
+    ).toBe("ACTIVE");
+
+    const crypto = app.get(CourierCryptoService);
+    await prisma.courierConnection.update({
+      where: { id: connection.id },
+      data: { apiKeyEnc: crypto.encrypt("bad") },
+    });
+    await admin
+      .post(`${API}/admin/courier/connections/${connection.id}/disable`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    const failed = await admin
+      .post(`${API}/admin/courier/connections/${connection.id}/enable`)
+      .set("Origin", ORIGIN);
+    expect(failed.status).toBe(401);
+    expect(
+      (await prisma.courierConnection.findUniqueOrThrow({ where: { id: connection.id } })).status,
+    ).not.toBe("ACTIVE");
+  });
+
+  it("claims a poll job once across two workers", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    await prisma.courierJob.create({
+      data: { type: "POLL_ORDER", payload: { shopOrderId }, runAt: new Date(Date.now() - 1000) },
+    });
+    fake.state.statusCalls = 0;
+    const sync = app.get(CourierSyncService);
+    const workerA = new CourierJobsService(prisma, sync);
+    const workerB = new CourierJobsService(prisma, sync);
+    await Promise.all([workerA.processDue(), workerB.processDue()]);
+    expect(fake.state.statusCalls).toBe(1);
+  });
+
+  it("serializes concurrent terminal courier transitions with one side-effect set", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const orders = app.get(OrdersService);
+    await Promise.allSettled([
+      orders.applyCourierTransition(shopOrderId, "DELIVERED", {
+        skipDeliveryProof: true,
+        courier: { rawStatus: "delivered", statusAt: new Date() },
+      }),
+      orders.applyCourierTransition(shopOrderId, "FAILED_DELIVERY", {
+        courier: { rawStatus: "cancelled", statusAt: new Date() },
+      }),
+    ]);
+    const final = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    expect(["DELIVERED", "FAILED_DELIVERY"]).toContain(final.status);
+    const terminalHistory = await prisma.orderStatusHistory.findMany({
+      where: { shopOrderId, toStatus: { in: ["DELIVERED", "FAILED_DELIVERY"] } },
+    });
+    expect(terminalHistory).toHaveLength(1);
+    expect(terminalHistory[0]?.transitionKey).toBeTruthy();
+  });
+
+  it("keeps one delivery ledger set for concurrent duplicate delivered signals", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const order = await createOrder(shop);
+    await makeAdvancePaid(order.shopOrderId);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const orders = app.get(OrdersService);
+    const delivered = () =>
+      orders.applyCourierTransition(order.shopOrderId, "DELIVERED", {
+        skipDeliveryProof: true,
+        courier: { rawStatus: "delivered", statusAt: new Date() },
+      });
+    await Promise.allSettled([delivered(), delivered()]);
+    expect(
+      await prisma.ledgerEntry.count({
+        where: { shopOrderId: order.shopOrderId, account: "PLATFORM_HOLDINGS" },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.orderStatusHistory.count({
+        where: { shopOrderId: order.shopOrderId, toStatus: "DELIVERED" },
+      }),
+    ).toBe(1);
+  });
+
+  it("serializes a seller delivery racing a courier failed transition", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const order = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    await setSettings(app, prisma, {
+      "order.deliveryProofRequired": false,
+      "courier.lostFallbackHours": 1,
+    });
+    await prisma.$executeRaw`
+      UPDATE "CourierConnection"
+      SET "status" = 'INVALID', "updatedAt" = NOW() - INTERVAL '2 hours'
+      WHERE "shopId" = ${shop.shop.id}
+    `;
+    const orders = app.get(OrdersService);
+    await Promise.allSettled([
+      orders.transitionBySeller(
+        (await prisma.shop.findUniqueOrThrow({
+          where: { id: shop.shop.id },
+          select: { sellerProfile: { select: { userId: true } } },
+        })).sellerProfile.userId,
+        order.shopOrderId,
+        { status: "DELIVERED", deliveryProofUrls: [] },
+      ),
+      orders.applyCourierTransition(order.shopOrderId, "FAILED_DELIVERY", {
+        courier: { rawStatus: "cancelled", statusAt: new Date() },
+      }),
+    ]);
+    const final = await prisma.shopOrder.findUniqueOrThrow({ where: { id: order.shopOrderId } });
+    expect(["DELIVERED", "FAILED_DELIVERY"]).toContain(final.status);
+    expect(
+      await prisma.orderStatusHistory.count({
+        where: {
+          shopOrderId: order.shopOrderId,
+          toStatus: { in: ["DELIVERED", "FAILED_DELIVERY"] },
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it("creates one courier-failed advance refund obligation and one SLA issue", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const advance = await createOrder(shop);
+    const paid = await makeAdvancePaid(advance.shopOrderId);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${advance.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: advance.shopOrderId },
+    });
+    setParcelStatus(fake.state, order.courierInvoice!, "cancelled");
+    await app.get(CourierSyncService).pollOrder(advance.shopOrderId);
+    expect(
+      (await prisma.shopOrder.findUniqueOrThrow({ where: { id: advance.shopOrderId } })).status,
+    ).toBe("FAILED_DELIVERY");
+    const obligations = await prisma.refundObligation.findMany({
+      where: { shopOrderId: advance.shopOrderId },
+    });
+    expect(obligations).toHaveLength(1);
+    expect(obligations[0]?.courierFailed).toBe(true);
+    expect(obligations[0]?.idempotencyKey).toBe(`courier_refund:${advance.shopOrderId}`);
+    expect(obligations[0]?.amount.toString()).toBe(paid.amount.toString());
+
+    await app.get(OrdersService).transitionByAdmin(advance.shopOrderId, {
+      status: "CANCELLED",
+      note: "Admin cancellation after courier failure",
+    });
+    expect(
+      await prisma.refundObligation.count({ where: { shopOrderId: advance.shopOrderId } }),
+    ).toBe(1);
+
+    await prisma.refundObligation.update({
+      where: { id: obligations[0]!.id },
+      data: { createdAt: new Date(Date.now() - 2 * 86_400_000) },
+    });
+    await setSettings(app, prisma, { "courier.refundSlaDays": 1 });
+    expect(await app.get(PaymentsService).alertCourierRefundSla()).toBe(1);
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: advance.shopOrderId, type: "COURIER_REFUND_OVERDUE" },
+      }),
+    ).toBe(1);
+
+    const codShop = await createShop();
+    await connect(codShop.agent);
+    const cod = await createOrder(codShop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await codShop.agent
+        .post(`${API}/seller/orders/${cod.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const codOrder = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: cod.shopOrderId },
+    });
+    setParcelStatus(fake.state, codOrder.courierInvoice!, "cancelled");
+    await app.get(CourierSyncService).pollOrder(cod.shopOrderId);
+    expect(
+      await prisma.refundObligation.count({ where: { shopOrderId: cod.shopOrderId } }),
+    ).toBe(0);
   });
 
   it("resolves a partial-delivery issue once and posts COD dues once", async () => {
@@ -868,6 +1300,7 @@ describe("Courier connection and booking (e2e)", () => {
       where: { id: fallbackOrder.shopOrderId },
       select: { courierInvoice: true, courierConsignmentId: true },
     });
+    setParcelStatus(fake.state, order.courierInvoice!, "cancelled");
     const body = {
       notification_type: "delivery_status",
       consignment_id: Number(order.courierConsignmentId),
@@ -886,6 +1319,7 @@ describe("Courier connection and booking (e2e)", () => {
       .send(raw)
       .expect(200);
     await app.get(CourierJobsService).processDue();
+    await processScheduledPolls();
     expect(
       await prisma.courierIssue.count({
         where: { shopOrderId: fallbackOrder.shopOrderId, type: "COURIER_CONFLICT" },
@@ -988,7 +1422,7 @@ describe("Courier connection and booking (e2e)", () => {
       }),
     ).toBe(0);
   });
-  it("shows a pickup_request webhook on the timeline without changing state", async () => {
+  it("stores a pickup_request webhook as an unverified hint with no timeline or state effect", async () => {
     const shop = await createShop();
     const connected = await connect(shop.agent);
     const { shopOrderId } = await createOrder(shop);
@@ -1023,6 +1457,11 @@ describe("Courier connection and booking (e2e)", () => {
     expect(
       await prisma.orderStatusHistory.count({
         where: { shopOrderId, note: "Steadfast pickup requested automatically." },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.courierWebhookEvent.count({
+        where: { notificationType: "pickup_request", processedAt: { not: null } },
       }),
     ).toBe(1);
   });

@@ -64,6 +64,7 @@ function createPrismaMock() {
       count: mockFn(),
       create: mockFn(),
       update: mockFn(),
+      updateMany: mockFn(),
     },
     orderItem: { create: mockFn() },
     orderStatusHistory: { create: mockFn() },
@@ -100,6 +101,7 @@ function createPrismaMock() {
   bag.shopOrder.create.mockResolvedValue({ id: "shop-order-1" });
   bag.productVariant.update.mockResolvedValue({ stockQty: 5 });
   bag.productVariant.updateMany.mockResolvedValue({ count: 1 });
+  bag.shopOrder.updateMany.mockResolvedValue({ count: 1 });
   return { prisma, bag };
 }
 
@@ -653,7 +655,7 @@ describe("OrdersService", () => {
         note: "bye",
       } as never);
 
-      const updateArg = bag.prisma.shopOrder.update.mock.calls[0][0] as {
+      const updateArg = bag.prisma.shopOrder.updateMany.mock.calls[0][0] as {
         data: Record<string, unknown>;
       };
       expect(updateArg.data.status).toBe("CANCELLED");
@@ -716,7 +718,7 @@ describe("OrdersService", () => {
         trackingCode: "TRK-1",
       } as never);
 
-      const updateArg = bag.prisma.shopOrder.update.mock.calls[0][0] as {
+      const updateArg = bag.prisma.shopOrder.updateMany.mock.calls[0][0] as {
         data: Record<string, unknown>;
       };
       expect(updateArg.data.status).toBe("SHIPPED");
@@ -1283,9 +1285,9 @@ describe("OrdersService", () => {
 
       await expect(service.autoCancelStaleOrders()).resolves.toBeUndefined();
       expect(bag.prisma.shopOrder.findUnique).toHaveBeenCalledTimes(2);
-      expect(bag.prisma.shopOrder.update).toHaveBeenCalledWith(
+      expect(bag.prisma.shopOrder.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: shopOrderId },
+          where: { id: shopOrderId, status: "PENDING" },
           data: expect.objectContaining({ status: "CANCELLED" }),
         }),
       );

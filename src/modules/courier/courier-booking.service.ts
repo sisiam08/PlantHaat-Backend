@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { randomChars } from "../../common/utils/crypto";
 import { normalizeBdPhone } from "../../common/utils/phone";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -100,7 +101,7 @@ export class CourierBookingService {
       );
     }
 
-    const invoice = sanitizeInvoice(`PH-${shopOrder.shopOrderNumber}`);
+    const invoice = await this.resolveInvoice(shopOrder.id, shopOrder.shopOrderNumber);
     const platformLine = await this.settings.get<string>(
       shopOrder.order.paymentMethod === "COD"
         ? "courier.note.platformLine"
@@ -170,6 +171,16 @@ export class CourierBookingService {
           : [entry.error]
         : [];
       if (errors.some((value) => /already.?exists/i.test(String(value)))) {
+        if (!attempt.invoice || attempt.invoice !== invoice) {
+          await this.finishAttempt(attempt.id, "FAILED", "INVOICE_NOT_GENERATED", {
+            error: errors,
+          });
+          await this.recordUnsafeDuplicateInvoice(shopOrder.id, connection.id, invoice);
+          throw AppException.badRequest(
+            ErrorCode.COURIER_BOOKING_REFUSED,
+            "Steadfast reported a duplicate invoice that PlantHaat did not generate",
+          );
+        }
         return this.adoptExisting(
           connection.credentials,
           invoice,
@@ -275,6 +286,45 @@ export class CourierBookingService {
     }
   }
 
+  private async resolveInvoice(shopOrderId: string, shopOrderNumber: string): Promise<string> {
+    const existing = await this.prisma.courierBookingAttempt.findFirst({
+      where: { shopOrderId, invoice: { not: null } },
+      orderBy: { startedAt: "desc" },
+      select: { invoice: true },
+    });
+    if (existing?.invoice) return existing.invoice;
+    const base = sanitizeInvoice(shopOrderNumber).slice(0, 80);
+    return `PH-${base}-${randomChars(8, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")}`;
+  }
+
+  private async recordUnsafeDuplicateInvoice(
+    shopOrderId: string,
+    connectionId: string,
+    invoice: string,
+  ): Promise<void> {
+    const existing = await this.prisma.courierIssue.findFirst({
+      where: {
+        shopOrderId,
+        connectionId,
+        type: "BOOKING_REPEATEDLY_FAILED",
+        status: "OPEN",
+      },
+      select: { id: true },
+    });
+    if (existing) return;
+    await this.prisma.courierIssue.create({
+      data: {
+        shopOrderId,
+        connectionId,
+        type: "BOOKING_REPEATEDLY_FAILED",
+        details: {
+          reason: "INVOICE_NOT_GENERATED_BY_PLANTHAAT",
+          invoice,
+        },
+      },
+    });
+  }
+
   private async startAttempt(
     shopOrderId: string,
     invoice: string,
@@ -301,6 +351,7 @@ export class CourierBookingService {
         data: {
           shopOrderId,
           state: "BOOKING",
+          invoice,
           requestHash,
           outcomeCode: invoice,
         },

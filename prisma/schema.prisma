@@ -256,6 +256,7 @@ enum CourierIssueType {
   COURIER_FALLBACK_USED
   COURIER_CONFLICT
   PICKUP_DELAYED
+  COURIER_REFUND_OVERDUE
 }
 
 enum CourierIssueStatus {
@@ -915,6 +916,7 @@ model CourierBookingAttempt {
   id               String                     @id @default(uuid())
   shopOrderId      String
   state            CourierBookingAttemptState  @default(BOOKING)
+  invoice          String?
   requestHash      String
   outcomeCode      String?
   responseRedacted Json?
@@ -924,6 +926,7 @@ model CourierBookingAttempt {
   shopOrder ShopOrder @relation(fields: [shopOrderId], references: [id], onDelete: Cascade)
 
   @@index([shopOrderId, state])
+  @@index([shopOrderId, invoice])
   @@index([startedAt])
 }
 
@@ -935,6 +938,7 @@ model CourierWebhookEvent {
   rawBody          Json
   signatureValid   Boolean  @default(false)
   receivedAt       DateTime @default(now())
+  processingClaimedAt DateTime?
   processedAt      DateTime?
   processingError  String?
 
@@ -1329,6 +1333,7 @@ model OrderStatusHistory {
   shopOrderId   String
   fromStatus    OrderStatus?
   toStatus      OrderStatus
+  transitionKey String?     @unique
   changedById   String?
   changedByRole Role?
   note          String?
@@ -1471,6 +1476,8 @@ model RefundObligation {
   amount         Decimal                @db.Decimal(12, 2)
   status         RefundObligationStatus @default(REFUND_REQUIRED)
   reason         String
+  idempotencyKey String?                @unique
+  courierFailed  Boolean                @default(false)
   refundTrxId    String?
   completedById  String?
   completedAt    DateTime?
@@ -1480,6 +1487,7 @@ model RefundObligation {
 
   @@index([status, createdAt])
   @@index([intentId])
+  @@index([courierFailed, status, createdAt])
 }
 
 // Dedup log for gateway callbacks/webhooks (prevents duplicate processing).

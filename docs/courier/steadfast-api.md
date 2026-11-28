@@ -817,6 +817,37 @@ Changes rarely — fetch occasionally and cache.
 
 See Webhooks documentation in the dashboard.
 
+### PlantHaat webhook contract (2026-11-28 security fix)
+
+The merchant configures the PlantHaat URL and token in the Steadfast dashboard, so **the webhook
+token and HMAC key are seller-known**. They prove that the sender knows the configured token; they
+do not prove that Steadfast, rather than the seller, sent the event.
+
+A signed webhook is therefore only a **hint**:
+
+1. PlantHaat verifies the bearer token and `X-Signature` over the raw body, stores the raw event and
+   updates `lastWebhookAt`.
+2. It schedules a verified server poll through the Steadfast API at roughly +65 seconds, plus the
+   normal poller. The existing 60-second per-parcel floor still applies.
+3. **No order status, delivery/cancel/failure, tracking row, ledger entry, release or settlement is
+   applied from webhook data.** Those only come from an authenticated Steadfast API response.
+4. Values that exist only in the webhook (`delivery_charge`, `cod_amount`, `tracking_message`,
+   `updated_at`) remain **unverified**, are shown to admins as unverified, and are never used for
+   money, reporting totals or customer display until an API fetch or matched payout confirms them.
+5. A signed webhook for a non-ACTIVE connection is treated exactly like an unknown webhook and
+   creates no event.
+
+Booking invoices are generated once as `PH-<orderNumber>-<8 random A-Z0-9 characters>`, stored on
+the booking attempt before the first API call and reused on retries. PlantHaat only adopts an
+existing parcel for an invoice it generated and after tracking confirms the parcel exists; a
+pre-created guessable invoice is not adopted.
+
+**Threat model:** this design prevents a seller from turning a webhook into a delivery or settlement
+fact. It does not prevent a seller colluding with a rider or Steadfast account staff, or a seller
+using their own Steadfast account to create a real parcel and have it marked delivered; independent
+courier/admin confirmation, the return window, delivery proof, disputes and reconciliation remain the
+controls for those cases.
+
 ---
 
 ## Quick Reference: All Endpoints

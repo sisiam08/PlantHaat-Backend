@@ -41,6 +41,7 @@ export interface FakeSteadfastState {
   parcels: Map<string, FakeParcel>;
   pickups: Set<string>;
   pickupCalls: number;
+  statusCalls: number;
   returns: Set<string>;
   failBooking: { status?: number; timeout?: boolean; error?: string[] } | null;
   pickupConflict: boolean;
@@ -79,6 +80,7 @@ export async function startFakeSteadfast(
     parcels: new Map(),
     pickups: new Set(),
     pickupCalls: 0,
+    statusCalls: 0,
     returns: new Set(),
     failBooking: null,
     pickupConflict: false,
@@ -101,6 +103,33 @@ export async function startFakeSteadfast(
     }
     if (url.pathname === "/__test/clear" && req.method === "POST") {
       state.payments.clear();
+      json(res, 200, { status: 200 });
+      return;
+    }
+    if (url.pathname === "/__test/parcel/status" && req.method === "POST") {
+      const body = await readBody(req);
+      const invoice = asString(body.invoice);
+      const parcel = state.parcels.get(invoice);
+      if (!parcel) {
+        json(res, 404, { status: 404, message: "Parcel not found" });
+        return;
+      }
+      parcel.status = asString(body.status) || parcel.status;
+      if (body.return_status !== undefined) {
+        parcel.returnStatus = body.return_status ? asString(body.return_status) : null;
+      }
+      if (body.delivery_charge !== undefined) {
+        parcel.deliveryCharge = Number(body.delivery_charge);
+      }
+      const trackingText = asString(body.tracking_text);
+      if (trackingText) {
+        parcel.tracking.push({
+          consignment_id: parcel.consignmentId,
+          tracking_type: parcel.status,
+          text: trackingText,
+          created_at: new Date(Date.now() + 1000).toISOString(),
+        });
+      }
       json(res, 200, { status: 200 });
       return;
     }
@@ -283,6 +312,7 @@ export async function startFakeSteadfast(
       return;
     }
     if (url.pathname.startsWith("/status_with_return_status_by_cid/")) {
+      state.statusCalls += 1;
       const cid = Number(url.pathname.split("/").pop());
       const parcel = [...state.parcels.values()].find((p) => p.consignmentId === cid);
       if (!parcel) {

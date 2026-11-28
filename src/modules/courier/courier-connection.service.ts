@@ -107,10 +107,11 @@ export class CourierConnectionService {
         "API key and secret are required",
       );
     }
-    const balance = await this.verifyCredentials({ apiKey, secretKey });
     const existing = await this.prisma.courierConnection.findUnique({
       where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
     });
+    this.assertNotAdminDisabled(existing?.status);
+    const balance = await this.verifyCredentials({ apiKey, secretKey });
     const publicId = existing?.webhookPublicId ?? this.crypto.newWebhookPublicId();
     const webhookToken = this.crypto.newWebhookToken();
     const row = await this.prisma.courierConnection.upsert({
@@ -154,6 +155,7 @@ export class CourierConnectionService {
     const connection = await this.prisma.courierConnection.findUnique({
       where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
     });
+    this.assertNotAdminDisabled(connection?.status);
     if (!connection?.apiKeyEnc || !connection.secretKeyEnc) {
       throw AppException.badRequest(
         ErrorCode.COURIER_NOT_CONNECTED,
@@ -234,6 +236,7 @@ export class CourierConnectionService {
         "Connect a Steadfast account first",
       );
     }
+    this.assertNotAdminDisabled(connection.status);
     const token = this.crypto.newWebhookToken();
     await this.prisma.courierConnection.update({
       where: { id: connection.id },
@@ -247,6 +250,11 @@ export class CourierConnectionService {
 
   async disconnect(userId: string) {
     const { shop } = await this.sellerContext.requireShop(userId);
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
+      select: { status: true },
+    });
+    this.assertNotAdminDisabled(connection?.status);
     await this.prisma.courierConnection.updateMany({
       where: { shopId: shop.id, provider: "STEADFAST" },
       data: {
@@ -271,9 +279,42 @@ export class CourierConnectionService {
   }
 
   async byPublicId(publicId: string) {
-    return this.prisma.courierConnection.findUnique({
-      where: { webhookPublicId: publicId },
+    return this.prisma.courierConnection.findFirst({
+      where: { webhookPublicId: publicId, status: "ACTIVE" },
     });
+  }
+
+  async enableByAdmin(connectionId: string) {
+    const connection = await this.prisma.courierConnection.findUnique({
+      where: { id: connectionId },
+      select: { id: true, shopId: true, apiKeyEnc: true, secretKeyEnc: true },
+    });
+    if (!connection) {
+      throw AppException.notFound(ErrorCode.NOT_FOUND, "Courier connection not found");
+    }
+    if (!connection.apiKeyEnc || !connection.secretKeyEnc) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_NOT_CONNECTED,
+        "Connect a Steadfast account first",
+      );
+    }
+    try {
+      const balance = await this.client.getBalance(this.credentials(connection));
+      await this.prisma.courierConnection.update({
+        where: { id: connection.id },
+        data: {
+          status: "ACTIVE",
+          lastVerifiedAt: new Date(),
+          lastBalance: balanceValue(balance),
+          lastBalanceAt: new Date(),
+          lastErrorCode: null,
+        },
+      });
+      return { id: connection.id, status: "ACTIVE" as const };
+    } catch (error) {
+      await this.handleConnectionError(connection.id, connection.shopId, error);
+      throw this.mapError(error);
+    }
   }
 
   decryptToken(encrypted: string | null | undefined): string | null {
@@ -320,6 +361,15 @@ export class CourierConnectionService {
           details: { code },
         },
       });
+    }
+  }
+
+  private assertNotAdminDisabled(status: string | null | undefined) {
+    if (status === "DISABLED_BY_ADMIN") {
+      throw AppException.forbidden(
+        ErrorCode.COURIER_DISABLED,
+        "Steadfast is disabled by an admin. Contact support to re-enable it.",
+      );
     }
   }
 

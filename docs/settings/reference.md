@@ -217,6 +217,7 @@ were already the intended ranges; verification added range tests rather than cha
 | Key | Default | Folder | Notes |
 |---|---:|---|---|
 | `courier.lostFallbackHours` | 24 | courier | Whole hours 1-168. A connected BOOKED parcel can use the seller's normal manual DELIVERED/FAILED actions only after the connection has not been ACTIVE for this long. ACTIVE connections still block seller completion. Every fallback completion opens `COURIER_FALLBACK_USED`; a later contradicting terminal courier signal opens `COURIER_CONFLICT` without reversing anything. |
+| `courier.refundSlaDays` | 3 | courier | Whole days 1-30. A courier-failed advance refund obligation still open after this many days opens one `COURIER_REFUND_OVERDUE` admin issue and notification. No money moves automatically. |
 
 `courier.pickup.defaultEstimate` is now unwired and hidden (pickup requests are
 automatic on booking; kept for history). `courier.pickupDelayHours` defaults 48, range 6-168, and drives the one-time

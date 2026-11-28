@@ -525,3 +525,19 @@
 - **Tracking has no realtime event.** The customer timeline is polling-only (60 seconds, paused in the
   background); the existing notification invalidation targets orders, not tracking. No realtime claim
   is made for courier updates.
+
+## 2026-11-29 webhook truth, atomic transitions and courier refunds
+
+- **A webhook is a hint, not courier truth.** The merchant owns the webhook token, so a signed event
+  cannot authorize a status, tracking display, ledger or settlement effect. Only an authenticated
+  Steadfast API poll may do that; webhook-only values stay admin-visible and unverified.
+- **Invoices are generated, stored and adopted deliberately.** A random suffix makes the invoice
+  unguessable, the attempt persists it before the first provider call, retries reuse it, and adoption
+  requires tracking to prove the parcel exists.
+- **Admin disable is a real kill switch.** Non-ACTIVE connections cannot receive webhooks or be
+  re-enabled by the seller; admin enable re-verifies stored credentials first.
+- **Atomic claims and CAS transitions are the idempotency boundary.** Two workers cannot own one job
+  or event, and a status change from a stale `from` state is a no-op. The status-history transition key
+  records the durable transition.
+- **Courier-cancelled advance orders keep the refund trail.** The obligation enters the existing
+  advance-refund queue without moving money; the SLA issue is a reminder, not an automatic refund.

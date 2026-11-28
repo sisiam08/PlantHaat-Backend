@@ -900,3 +900,35 @@ Branch: `redesign/phase2` (frontend); backend `feature/payments`. API `:5000`, f
 - **Known gap:** there is no dedicated tracking realtime event. Customer tracking refreshes on a
   60-second poll (paused in the background); a `notification:new` invalidation refreshes orders, not
   the tracking query, so only polling can be claimed for courier updates.
+
+## 2026-11-29 Courier security remediation (C1, H1-H3)
+
+Scope: sections 1-4 of `PLANTHAAT_COURIER_SECURITY_FIX_PROMPT.md` plus their docs; M1-M7/L1-L4 were
+not implemented in this pass.
+
+- **C1:** webhook events are hints only. Signature/idempotency/isolation checks remain; the raw event
+  and `lastWebhookAt` are stored, then a verified Steadfast poll is scheduled at +65s. No webhook
+  status/tracking/ledger/settlement effect is applied. Webhook-only values remain admin-visible as
+  unverified. Booking invoices are now stable random `PH-<orderNumber>-<8>` values persisted on the
+  attempt before the first call, reused on retry; adoption requires the stored invoice and a parcel
+  found by tracking. A pre-created guessable invoice cannot be adopted.
+- **H1:** webhook lookup requires ACTIVE; non-active/unknown both return 404 and create no event.
+  Seller save/test/rotate/disconnect and reconnect are blocked for `DISABLED_BY_ADMIN`; admin enable
+  re-verifies stored credentials and only then sets ACTIVE.
+- **H2:** webhook events are claimed with an atomic conditional `UPDATE ... RETURNING`; courier jobs
+  are claimed in one atomic `UPDATE` with a `FOR UPDATE SKIP LOCKED` subquery; status changes use a
+  compare-and-set on `status = from`. A durable per-transition key is stored on status history.
+- **H3:** verified courier cancelled/failed advance orders create one courier-failed
+  `REFUND_REQUIRED` obligation (`courier_refund:<shopOrderId>`, awaiting return). Later CANCELLED does
+  not duplicate it; COD creates none. `courier.refundSlaDays` (default 3) opens one
+  `COURIER_REFUND_OVERDUE` admin issue/notification after the SLA.
+- Migration `20261128220000_courier_security_fix`; now 33 migrations on dev/test.
+- **Docs:** webhook contract, threat model, live-test hint-then-verify, unverified values, invoice
+  rule, refund SLA and admin disable behavior updated.
+- **Verification actually run:** typecheck/lint green (secret scan clean); unit **340/340**; full e2e
+  **26 suites / 208 passed / 3 skipped** on a freshly reset test DB before browser seeding; courier
+  e2e **23/23**; Playwright tracking/manual **4/4** and Bengali verification **2/2** (desktop 1280 +
+  mobile 360); frontend typecheck/lint green; Vitest **33 files / 122 tests**; `.next-test` build and
+  bundle check green (18 routes, no missing manifests).
+- **Still open by scope:** M1 PII retention/redaction, M2 key rotation, M3 replay freshness, M4 dues
+  lag, M5 quote throttling, M6 alerting, M7 outbound allowlist and all L findings.

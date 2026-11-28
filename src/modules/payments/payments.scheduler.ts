@@ -25,8 +25,11 @@ export class PaymentsScheduler implements OnApplicationBootstrap {
     try {
       const expired = await this.payments.expireUnpaid();
       const alerted = await this.payments.alertSla();
-      if (expired > 0 || alerted > 0) {
-        this.logger.log(`Advance payments: expired=${expired} slaAlerts=${alerted}`);
+      const courierRefunds = await this.payments.alertCourierRefundSla();
+      if (expired > 0 || alerted > 0 || courierRefunds > 0) {
+        this.logger.log(
+          `Advance payments: expired=${expired} slaAlerts=${alerted} courierRefundAlerts=${courierRefunds}`,
+        );
       }
     } catch (error) {
       this.logger.error("Advance payment job failed", error as Error);

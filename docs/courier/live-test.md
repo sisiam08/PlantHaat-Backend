@@ -6,14 +6,15 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 ## 1. Connect
 1. Seller > Courier: paste the live API key and secret. Expect "Connected" and the balance.
 2. Confirm the automatic-pickup explanation; optionally save the rider note and shop pickup thana. Do not expect pickup address/contact inputs.
-3. Copy the webhook URL and token into the Steadfast Webhook page. The token is shown only once.
+3. Copy the webhook URL and token into the Steadfast Webhook page. The token is shown only once and is seller-known; it proves the sender, not that the event is true.
 
 ## 2. Prepaid parcel (cod 0)
 1. Place a test order paid by advance and verify the payment.
 2. Seller confirms then packs. Expect PACKED + courier invoice/consignment/tracking code.
 3. Open Pickup requests in the Steadfast panel and confirm a pickup request was created automatically by the booking. If it was not, stop and tell the owner.
-4. Send a signed test webhook or wait for the real one. Expect SHIPPED, then DELIVERED.
-5. Check the admin order courier block: invoice, consignment, raw status, delivery charge.
+4. Send a signed test webhook or wait for the real one. The webhook is only a hint: expect no status change immediately; a verified poll roughly a minute later should apply SHIPPED, then DELIVERED.
+5. Check the admin order courier block: invoice, consignment, raw status, delivery charge. The webhook event should show its values as unverified until the poll confirms them.
+6. Check the booking invoice includes a random suffix; do not use the old guessable `PH-<shopOrderNumber>` form.
 
 ## 3. COD parcel
 1. Place a COD order, confirm, pack. Expect `cod_amount` equal to the shop order total (products + delivery the customer saw).
@@ -28,8 +29,10 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 
 ## 5. Webhook through HTTPS tunnel
 1. Expose `PUBLIC_API_BASE_URL` with HTTPS.
-2. Send one event from the Steadfast dashboard and check Admin > Courier > Webhook events: signature valid, processed, and the order moved exactly once.
-3. Retry the same Idempotency-Key: expect 200 duplicate, no second history entry.
+2. Send one event from the Steadfast dashboard and check Admin > Courier > Webhook events: signature valid, stored as an unverified hint, and **no** order/settlement effect yet.
+3. Confirm the verified poll roughly a minute later applies the real Steadfast state exactly once.
+4. Retry the same Idempotency-Key: expect 200 duplicate, no second event or history entry.
+5. Send an event while the connection is admin-disabled: expect the same response as an unknown webhook and no event row. Confirm the seller cannot save/test/rotate/reconnect until an admin re-enables.
 
 ## What to record
 - Exact raw payloads seen (without secrets).
@@ -42,7 +45,7 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 
 1. **Prepaid parcel:** after DELIVERED, seller wallet should show one pending total (products + delivery - fee on products); after the return window it becomes available. No separate delivery bucket. Courier charge must not appear as a ledger reimbursement or deduction.
 2. **COD parcel:** after DELIVERED, seller wallet shows the COD due (fee on products only); Steadfast pays the COD to the seller's Steadfast account. The seller breakdown shows the courier charge and the estimated 1% Steadfast COD fee. Confirm the ledger has no courier-charge entry.
-3. **Failed/cancelled COD:** no platform fee and no due. Advance cancellation creates the same REFUND_REQUIRED obligation as a seller-marked failed delivery.
+3. **Failed/cancelled COD:** no platform fee and no due. Advance cancellation creates the same REFUND_REQUIRED obligation as a seller-marked failed delivery. A **verified courier cancelled/failed** advance order now creates one courier-failed REFUND_REQUIRED obligation (reason: awaiting return) without moving money; a later CANCELLED does not duplicate it. If it remains unprocessed after `courier.refundSlaDays` (default 3), Admin > Courier shows `COURIER_REFUND_OVERDUE`.
 4. **Dues limit:** on a test shop, set `wallet.codDuesLimit` just below the accrued dues. Confirm the shop/products disappear from the storefront, cart checkout blocks with the generic unavailable message, and existing orders still move. Clear dues by manual payment; confirm the shop returns. Test grace: admin keeps it visible with a reason, then clears it.
 5. **Payout reconciliation:** wait for a real Steadfast payout or use a non-production test account. Check Admin > Courier > Steadfast payouts for the lines, match state, actual charge and conflict flags. Confirm no seller ledger entry is created by reconciliation.
 6. **Variance:** open Admin > Courier > Delivery variance after a few delivered parcels; check quoted vs actual, free-delivery label, CSV, and the prefilled rate override. The report must not change a balance.
