@@ -404,6 +404,7 @@ describe("Courier connection and booking (e2e)", () => {
     });
     expect(delivered.status).toBe("DELIVERED");
     expect(delivered.deliveredAtSource).toBe("COURIER");
+    expect(delivered.pickedUpSource).toBe("COURIER_VERIFIED");
     expect(delivered.courierDeliveryCharge?.toString()).toBe("65");
     const history = await prisma.orderStatusHistory.findMany({
       where: { shopOrderId },
@@ -1154,6 +1155,13 @@ describe("Courier connection and booking (e2e)", () => {
         expectedDeliveryDate: future,
       })
       .expect(200);
+
+    const manual = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: shopOrderId },
+      select: { pickedUpAt: true, pickedUpSource: true },
+    });
+    expect(manual.pickedUpAt).toBeTruthy();
+    expect(manual.pickedUpSource).toBe("SELLER_DECLARED");
 
     const tracking = await buyer
       .get(`${API}/orders/${orderId}/shop-orders/${shopOrderId}/tracking`)

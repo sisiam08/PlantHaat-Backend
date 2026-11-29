@@ -1,4 +1,4 @@
-﻿import {
+import {
   Body,
   Controller,
   Get,
@@ -92,6 +92,10 @@ class PayCaseDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  reauthToken?: string;
 }
 
 class RejectCaseDto {

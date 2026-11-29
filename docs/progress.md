@@ -1022,3 +1022,39 @@ not implemented in this pass.
   `.next-test` build green (98 pages) and bundle check green for all listed routes.
 - **Not run:** real Steadfast calls; mobile rerun of the new conflict test; a production/real-key
   rotation. No secret values were printed or committed.
+
+## 2026-11-29 Refund policy Part 1B (money, double-pay guards, pickup source)
+
+- `Mark paid` now creates the real ledger effects in the same transaction as the source refund. The
+  case row is locked with `FOR UPDATE`, the batch key is `refund_case:<id>:paid`, and a repeat or
+  concurrent pay returns the paid case instead of posting again. The case CAS is still required.
+- Ledger effects cover every A5 row: advance/COD, not handed over, pickup/customer, pickup/seller or
+  courier, and delivered. Advance refunds debit `PLATFORM_HOLDINGS`; delivered refunds consume
+  `SELLER_ON_HOLD`, `SELLER_PENDING` and `SELLER_AVAILABLE` in that order, reverse the platform fee,
+  and leave a negative `SELLER_AVAILABLE` if the seller credit was already released. COD customer
+  refunds use the new `COD_REFUNDS_PAID` account and reduce `COD_DUES`; COD no-collection rows post
+  nothing.
+- `LedgerEntry.reasonCode`/`reasonText` were added. Seller-due confirmations require a note; the
+  reason is visible in the seller wallet transaction list.
+- Mark-paid re-auth is scoped to `refund.pay:<caseId>` for positive refunds and recorded in the
+  audit entry. Zero-value closure stays re-auth-free.
+- Adopted cases reject the old paths with `409 REFUND_CASE_MANAGED`: `RefundsService.approve`,
+  `reject` and `process`, and `PaymentsService.completeRefund`. The two old admin screens link to the
+  case and hide their direct actions for adopted rows.
+- `ShopOrder.pickedUpSource` is now `COURIER_VERIFIED` only when a verified courier option confirms
+  the booking; a seller-declared shipment is `SELLER_DECLARED`. Historical rows stay `null`; the
+  source is shown in the workbench policy explanation.
+- Migrations `20261130010000_refund_case_money_hardening` and
+  `20261130010500_cod_refunds_paid_account`; both databases report 37 migrations up to date.
+- **Verification actually run:** backend typecheck/lint+secret check green; unit **53 suites / 365
+  tests**; refund ledger **13/13**; refund cases **4/4**; advance **14/14**; full backend e2e in
+  slices **29 suites / 236 passed / 3 skipped**. Initial slice B had transient Neon `P1001` failures;
+  the affected suites passed on retry. Frontend typecheck/lint green (0 errors, 12 existing
+  warnings); Vitest **33 files / 122 tests** (`--maxWorkers=1`); `.next-test` build green and bundle
+  check green; Playwright `refund-workbench` **4/4** at 1280/360 in English and Bengali, including
+  axe and no-overflow checks.
+- **Known gaps:** historical `pickedUpSource` is unknown; legacy `PROCESSED` refunds are adopted as
+  `PAID`/`UNCLASSIFIED`; refund deadlines have no generic admin-issue row (notifications and queues
+  only); the old refund screens are guarded but not replaced; Part 2 (E-H) was not started.
+- **Not run:** real bKash refund; a production/production-like concurrency load test beyond the
+  two-request e2e race.

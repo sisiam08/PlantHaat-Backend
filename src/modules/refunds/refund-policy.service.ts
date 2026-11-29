@@ -16,6 +16,7 @@ export interface RefundPolicyInput {
   platformFee: Prisma.Decimal;
   sellerCreditRemaining?: Prisma.Decimal;
   sellerReleasedAmount?: Prisma.Decimal;
+  pickedUpSource?: string | null;
   actualCourierCharge?: Prisma.Decimal | null;
 }
 
@@ -135,6 +136,13 @@ export class RefundPolicyService {
       (input.paymentMethod === "COD" || input.cause !== "CUSTOMER")
         ? { amount: money(returnLossBase), estimate: input.actualCourierCharge == null }
         : null;
+    if (input.pickedUpSource) {
+      explanation.push(
+        input.pickedUpSource === "COURIER_VERIFIED"
+          ? "Pickup was verified by the courier."
+          : "Pickup was declared by the seller.",
+      );
+    }
 
     return {
       customerRefund,

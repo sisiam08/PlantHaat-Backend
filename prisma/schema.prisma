@@ -348,6 +348,11 @@ enum RefundCaseSource {
   ADMIN
 }
 
+enum PickedUpSource {
+  COURIER_VERIFIED
+  SELLER_DECLARED
+}
+
 enum RefundCallOutcome {
   CONFIRMED
   NO_ANSWER
@@ -443,6 +448,7 @@ enum LedgerAccount {
   SELLER_PAID_OUT
   REFUND_PAYABLE
   REFUNDS_PAID
+  COD_REFUNDS_PAID
   PLATFORM_COMMISSION
   COD_DUES
 }
@@ -1303,6 +1309,7 @@ model ShopOrder {
   packedAt                 DateTime?
   shippedAt                DateTime?
   pickedUpAt               DateTime?
+  pickedUpSource           PickedUpSource?
   deliveredAt              DateTime?
   /**
    * Part 4 settlement: release snapshot + completion, delivery proof actor.
@@ -1685,6 +1692,8 @@ model LedgerEntry {
   account         LedgerAccount?
   amount          Decimal         @db.Decimal(12, 2)
   description     String?
+  reasonCode      String?
+  reasonText      String?
   createdById     String?
   createdAt       DateTime        @default(now())
   // Part 4: deterministic release time snapshot and idempotency.

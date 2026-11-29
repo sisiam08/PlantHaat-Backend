@@ -31,6 +31,7 @@ export class RefundsService {
         take: limit,
         include: {
           shopOrder: { select: { id: true, shopOrderNumber: true, commissionAmount: true } },
+          refundCase: { select: { id: true } },
         },
       }),
       this.prisma.refund.count({ where }),
@@ -40,6 +41,12 @@ export class RefundsService {
 
   async approve(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const refund = await this.getOrThrow(id);
+    if (refund.refundCase) {
+      throw AppException.conflict(
+        ErrorCode.REFUND_CASE_MANAGED,
+        "This refund is managed by the refund workbench",
+      );
+    }
     if (refund.status !== "REQUESTED") {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund is not requestable");
     }
@@ -62,6 +69,12 @@ export class RefundsService {
 
   async reject(id: string, dto: RejectRefundDto, actor: AuthenticatedUser, meta: RequestMeta) {
     const refund = await this.getOrThrow(id);
+    if (refund.refundCase) {
+      throw AppException.conflict(
+        ErrorCode.REFUND_CASE_MANAGED,
+        "This refund is managed by the refund workbench",
+      );
+    }
     if (refund.status === "PROCESSED") {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund already processed");
     }
@@ -83,7 +96,13 @@ export class RefundsService {
   }
 
   async process(id: string, dto: ProcessRefundDto, actor: AuthenticatedUser, meta: RequestMeta) {
-    const refund = await this.getOrThrow(id, true);
+    const refund = await this.getOrThrow(id);
+    if (refund.refundCase) {
+      throw AppException.conflict(
+        ErrorCode.REFUND_CASE_MANAGED,
+        "This refund is managed by the refund workbench",
+      );
+    }
     if (refund.status === "PROCESSED" || refund.status === "REJECTED") {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund cannot be processed");
     }
@@ -188,16 +207,15 @@ export class RefundsService {
     return { processed: true };
   }
 
-  private async getOrThrow(id: string, withRelations = false) {
+  private async getOrThrow(id: string) {
     const refund = await this.prisma.refund.findUnique({
       where: { id },
-      include: withRelations
-        ? {
-            shopOrder: {
-              select: { commissionAmount: true, shop: { select: { sellerProfileId: true } } },
-            },
-          }
-        : undefined,
+      include: {
+        shopOrder: {
+          select: { commissionAmount: true, shop: { select: { sellerProfileId: true } } },
+        },
+        refundCase: { select: { id: true } },
+      },
     });
     if (!refund) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");

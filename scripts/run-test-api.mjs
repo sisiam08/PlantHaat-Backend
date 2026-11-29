@@ -11,6 +11,9 @@ register();
 
 process.env.PORT = "5001";
 process.env.API_URL = "http://localhost:5001";
+process.env.PUBLIC_API_BASE_URL = "http://127.0.0.1:5001";
+process.env.REALTIME_PUBLIC_URL = "http://localhost:5001";
+process.env.REALTIME_MAX_AGE_SECONDS = "900";
 process.env.APP_URL = "http://localhost:3002";
 process.env.CORS_ORIGINS = "http://localhost:3002,http://localhost:3000";
 process.env.STEADFAST_QUOTE_URL = "http://127.0.0.1:5003/pricing/quote";

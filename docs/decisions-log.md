@@ -595,3 +595,24 @@
 - **Queue stress observes the upstream count.** The preview queue cap is proven by 25 parallel
   requests producing exactly 20 fake-upstream calls and 5 fallbacks, not by timing alone. Checkout
   continues through the documented fallback when the live queue is saturated.
+
+## 2026-11-29 Refund policy Part 1B decisions
+
+- **A paid case and its source row are one transaction.** `Mark paid` locks the `RefundCase` row,
+  posts a deterministic `refund_case:<id>:paid` ledger batch, updates the source refund/obligation
+  and intent, and compare-and-sets the case to `PAID`. A second request that sees `PAID` returns the
+  detail; a concurrent loser gets the conflict and does not post a second batch.
+- **The ledger is the seller-credit authority.** Delivered refunds consume `SELLER_ON_HOLD`, then
+  `SELLER_PENDING`, then `SELLER_AVAILABLE`; a shortfall is a negative `SELLER_AVAILABLE`, not a
+  separate dues row. Confirmation only previews the split from the current balance; payment
+  recomputes it under the lock.
+- **COD customer refunds use `COD_REFUNDS_PAID`.** This keeps the A5 advance conservation rule
+  intact and distinguishes cash returned from advance money returned. The COD fee reversal is a
+  reduction of `COD_DUES`, not a `PLATFORM_COMMISSION` debit, for the same reason.
+- **Payment re-auth is a separate scope.** Positive refunds require `refund.pay:<caseId>`; the
+  override scope remains `refund.override:<caseId>`. Zero-value closure has no re-auth and no TrxID.
+- **Old paths fail closed for adopted cases.** `REFUND_CASE_MANAGED` prevents the legacy pages and
+  services from bypassing the case ledger. Unadopted rows keep the old behavior.
+- **Pickup source is a fact, not an inference at payment time.** Only a verified courier option
+  confirms `COURIER_VERIFIED`; manual seller shipment records `SELLER_DECLARED`. No historical
+  backfill invents a source.

@@ -347,7 +347,7 @@ describe("Advance payments (real DB)", () => {
         shop.items.map((item) => item.variantId),
       ),
     ).toEqual([shopB.variant.id]);
-  });
+  }, 120_000);
 
   it("reinstate a late-paid cancelled order when stock exists, else refund required", async () => {
     const shop = await createShop(100, 2);
@@ -388,6 +388,33 @@ describe("Advance payments (real DB)", () => {
     ).toBe(true);
     const completed = await admin.post(`${API}/admin/advance-refunds/${cancellationRefund.id}/complete`).set("Origin", ORIGIN).send({ refundTrxId: "REF12345" }).expect(200);
     expect(completed.body.data.status).toBe("PARTIALLY_REFUNDED");
+  });
+
+  it("blocks the old advance-refund endpoint once a case adopts the obligation", async () => {
+    const shop = await createShop();
+    const customer = await createCustomer();
+    const order = await placeAdvance(customer, [shop], [1]);
+    const intent = await prisma.paymentIntent.findUniqueOrThrow({ where: { orderId: order.id } });
+    await submit(customer, order.id).expect(201);
+    const admin = await adminAgent();
+    await verify(admin, intent.id, 160).expect(200);
+    await customer.agent
+      .post(`${API}/orders/shop-orders/${order.shopOrders[0].id}/cancel`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Adopted by case" })
+      .expect(200);
+    const queue = await admin.get(`${API}/admin/advance-refunds`).expect(200);
+    const obligation = queue.body.data.find(
+      (row: { reason: string }) => row.reason === "Adopted by case",
+    );
+    expect(obligation).toBeTruthy();
+    await admin.get(`${API}/admin/refund-cases?tab=call`).expect(200);
+    const blocked = await admin
+      .post(`${API}/admin/advance-refunds/${obligation.id}/complete`)
+      .set("Origin", ORIGIN)
+      .send({ refundTrxId: "OLD12345" });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe("REFUND_CASE_MANAGED");
   });
 
   it("accepts only payment proofs uploaded through our own storage", async () => {

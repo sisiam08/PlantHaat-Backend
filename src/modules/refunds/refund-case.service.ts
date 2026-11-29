@@ -16,9 +16,8 @@ import type {
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { WorkingDayService } from "../calendar/working-day.service";
+import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { PaymentsService } from "../payments/payments.service";
-import { RefundsService } from "./refunds.service";
 import {
   RefundPolicyService,
   type RefundPaymentMethod,
@@ -45,8 +44,7 @@ export class RefundCaseService {
     private readonly prisma: PrismaService,
     private readonly workingDays: WorkingDayService,
     private readonly policy: RefundPolicyService,
-    private readonly payments: PaymentsService,
-    private readonly refunds: RefundsService,
+    private readonly ledger: LedgerService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly reauth: SettingsReauthService,
@@ -152,7 +150,7 @@ export class RefundCaseService {
                 customerId: true,
               },
             },
-            shop: { select: { id: true, name: true } },
+            shop: { select: { id: true, name: true, sellerProfileId: true } },
             courierTrackingEvents: {
               orderBy: [{ courierCreatedAt: "desc" }, { createdAt: "desc" }],
               take: 50,
@@ -162,10 +160,14 @@ export class RefundCaseService {
       },
     });
     if (!row) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
+    const credit = await this.sellerCredit(
+      row.shopOrder.shop.sellerProfileId,
+      row.shopOrderId,
+    );
     const policyProposals = Object.fromEntries(
       POLICY_CAUSES.map((cause) => [
         cause,
-        serializePolicy(this.policy.compute(this.policyInput(row, cause))),
+        serializePolicy(this.policy.compute(this.policyInput(row, cause, credit))),
       ]),
     );
     return {
@@ -239,6 +241,7 @@ export class RefundCaseService {
         shopOrder: {
           include: {
             order: { select: { paymentMethod: true, customerId: true } },
+            shop: { select: { sellerProfileId: true } },
           },
         },
       },
@@ -253,8 +256,16 @@ export class RefundCaseService {
     if (row.calls.length === 0) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "At least one call attempt is required");
     }
-    const policy = this.policy.compute(this.policyInput(row, input.cause));
+    const sellerProfileId = row.shopOrder.shop.sellerProfileId;
+    const credit = await this.sellerCredit(sellerProfileId, row.shopOrderId);
+    const paymentMethod = row.shopOrder.order.paymentMethod as "ADVANCE" | "COD";
+    const policy = this.policy.compute(this.policyInput(row, input.cause, credit));
     let customerRefund = policy.customerRefund;
+    let productRefund = policy.productRefund;
+    let deliveryRefunded = policy.deliveryRefunded;
+    let feeReversal = policy.feeReversal;
+    let sellerDueAmount = policy.sellerDueAmount;
+    let sellerCreditAdjustment = policy.sellerCreditAdjustment;
     if (input.amountOverride !== undefined) {
       if (!input.note?.trim()) {
         throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "An amount override needs a note");
@@ -268,7 +279,54 @@ export class RefundCaseService {
       }
       this.reauth.assert(input.reauthToken, actor.id, [`refund.override:${id}`]);
       customerRefund = override;
+      productRefund = Prisma.Decimal.min(policy.productRefund, override);
+      deliveryRefunded = Prisma.Decimal.min(
+        policy.deliveryRefunded,
+        Prisma.Decimal.max(override.minus(productRefund), new Prisma.Decimal(0)),
+      );
+      feeReversal = policy.productRefund.gt(0)
+        ? Prisma.Decimal.min(
+            policy.feeReversal.mul(productRefund).div(policy.productRefund),
+            policy.feeReversal,
+          )
+        : new Prisma.Decimal(0);
+      const liability = Prisma.Decimal.max(
+        customerRefund.minus(feeReversal),
+        new Prisma.Decimal(0),
+      );
+      sellerCreditAdjustment = Prisma.Decimal.min(credit, liability).negated();
+      sellerDueAmount =
+        paymentMethod === "COD" && row.stage === "DELIVERED"
+          ? customerRefund
+          : Prisma.Decimal.max(liability.minus(credit), new Prisma.Decimal(0));
     }
+    if (sellerDueAmount.gt(0) && !input.note?.trim()) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "A seller due needs a stated reason",
+      );
+    }
+    const reasonCode =
+      sellerDueAmount.gt(0)
+        ? paymentMethod === "COD" && row.stage === "DELIVERED"
+          ? `COD_REFUND_${input.cause}`
+          : "ADVANCE_REFUND_AFTER_RELEASE"
+        : (row.reasonCode ?? "REFUND_CONFIRMED");
+    const reasonText =
+      sellerDueAmount.gt(0)
+        ? (input.note?.trim() as string)
+        : (row.reasonText ?? "Refund confirmed");
+    const applied = {
+      ...policy,
+      customerRefund,
+      productRefund,
+      deliveryRefunded,
+      deliveryKeptForSeller: policy.deliveryKeptForSeller,
+      sellerDueAmount,
+      sellerCreditAdjustment,
+      feeReversal,
+      explanation: policy.explanation,
+    };
     const payDueBy = await this.workingDays.payDueDate(new Date());
     const updated = await this.prisma.$transaction(async (tx) => {
       const confirmed = await tx.refundCase.updateMany({
@@ -279,14 +337,16 @@ export class RefundCaseService {
         confirmedAt: new Date(),
         confirmedBy: actor.id,
         confirmationNote: input.note?.trim() || null,
+        reasonCode,
+        reasonText,
         payDueBy,
         customerRefund,
-        productRefund: policy.productRefund,
-        deliveryRefunded: policy.deliveryRefunded,
+        productRefund,
+        deliveryRefunded,
         deliveryKeptForSeller: policy.deliveryKeptForSeller,
-        sellerDueAmount: policy.sellerDueAmount,
-        sellerCreditAdjustment: policy.sellerCreditAdjustment,
-        feeReversal: policy.feeReversal,
+        sellerDueAmount,
+        sellerCreditAdjustment,
+        feeReversal,
         returnLossInfo: policy.sellerReturnLossInfo
           ? {
               amount: policy.sellerReturnLossInfo.amount.toFixed(2),
@@ -296,11 +356,12 @@ export class RefundCaseService {
         riskMark: policy.riskMark,
         claimEligible: policy.claimEligible,
         policySnapshot: {
-          ...serializePolicy(policy),
+          ...serializePolicy(applied),
           policyRow: policy.policyRow,
-          explanation: policy.explanation,
+          explanation: applied.explanation,
           stage: row.stage,
           paymentMethod: row.shopOrder.order.paymentMethod,
+          pickedUpSource: row.shopOrder.pickedUpSource,
           cause: input.cause,
           override: input.amountOverride ?? null,
         },
@@ -344,65 +405,144 @@ export class RefundCaseService {
 
   async pay(
     id: string,
-    input: { trxId?: string; note?: string },
+    input: { trxId?: string; note?: string; reauthToken?: string },
     actor: AuthenticatedUser,
     meta: RequestMeta,
   ) {
-    const row = await this.prisma.refundCase.findUnique({ where: { id } });
-    if (!row) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
-    if (row.status === "PAID") return this.detail(id);
-    if (row.status !== "PAYABLE" && row.status !== "CONFIRMED") {
-      throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case is not payable");
+    const pre = await this.prisma.refundCase.findUnique({
+      where: { id },
+      select: { status: true, customerRefund: true },
+    });
+    if (!pre) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
+    if (pre.status === "PAID") return this.detail(id);
+    if (pre.customerRefund.gt(0)) {
+      this.reauth.assert(input.reauthToken, actor.id, [`refund.pay:${id}`]);
     }
     const trxId = input.trxId?.trim() || null;
-    const zeroRefund = row.customerRefund.lte(0);
+    const zeroRefund = pre.customerRefund.lte(0);
     if (!zeroRefund && !trxId) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Transaction ID is required");
     }
-    if (!zeroRefund) {
-      if (row.refundObligationId) {
-        await this.payments.completeRefund(
-          row.refundObligationId,
-          trxId as string,
-          actor,
-          meta,
-          row.customerRefund,
-        );
-      } else if (row.refundId) {
-        await this.prisma.refund.updateMany({
-          where: { id: row.refundId, status: { not: "PROCESSED" } },
-          data: { amount: row.customerRefund },
-        });
-        await this.refunds.process(
-          row.refundId,
-          {
-            method: "BKASH",
-            reference: trxId ?? undefined,
-            note: input.note ?? undefined,
+
+    const paid = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "RefundCase" WHERE "id" = ${id} FOR UPDATE`;
+      const row = await tx.refundCase.findUnique({
+        where: { id },
+        include: {
+          shopOrder: {
+            include: {
+              shop: { select: { sellerProfileId: true } },
+              order: { select: { id: true, paymentMethod: true } },
+            },
           },
-          actor,
-          meta,
-        );
-      } else {
-        throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Refund case has no payable source");
+        },
+      });
+      if (!row) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
+      if (row.status === "PAID") return false;
+      if (row.status !== "PAYABLE" && row.status !== "CONFIRMED") {
+        throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case is not payable");
       }
-    }
-    await this.prisma.refundCase.updateMany({
-      where: { id, status: { in: ["PAYABLE", "CONFIRMED"] } },
-      data: { status: "PAID", paidAt: new Date(), paidBy: actor.id },
+      const sellerProfileId = row.shopOrder.shop.sellerProfileId;
+      const reasonCode = row.reasonCode ?? `REFUND_${row.cause}`;
+      const reasonText = row.reasonText ?? row.confirmationNote ?? "Refund confirmed";
+      if (row.customerRefund.gt(0)) {
+        if (!reasonCode.trim() || !reasonText.trim()) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "Refund ledger effects require reasonCode and reasonText",
+          );
+        }
+        await this.ledger.postRefundCasePaid(tx, {
+          caseId: id,
+          shopOrderId: row.shopOrderId,
+          orderId: row.shopOrder.order.id,
+          sellerProfileId,
+          paymentMethod: row.shopOrder.order.paymentMethod as "ADVANCE" | "COD",
+          stage: row.stage,
+          cause: row.cause as "CUSTOMER" | "SELLER" | "COURIER",
+          customerRefund: row.customerRefund,
+          productRefund: row.productRefund,
+          deliveryRefunded: row.deliveryRefunded,
+          deliveryKeptForSeller: row.deliveryKeptForSeller,
+          feeReversal: row.feeReversal,
+          reasonCode,
+          reasonText,
+          createdById: actor.id,
+        });
+      }
+
+      if (row.refundObligationId) {
+        const obligation = await tx.refundObligation.findUnique({
+          where: { id: row.refundObligationId },
+          select: { intentId: true },
+        });
+        if (obligation) {
+          await tx.refundObligation.update({
+            where: { id: row.refundObligationId },
+            data: {
+              status: "COMPLETED",
+              amount: row.customerRefund,
+              refundTrxId: trxId,
+              completedById: actor.id,
+              completedAt: new Date(),
+            },
+          });
+          if (row.customerRefund.gt(0)) {
+            const intent = await tx.paymentIntent.update({
+              where: { id: obligation.intentId },
+              data: { refundedAmount: { increment: row.customerRefund } },
+            });
+            await tx.paymentIntent.update({
+              where: { id: intent.id },
+              data: {
+                status: intent.refundedAmount.gte(intent.amountDue)
+                  ? "REFUNDED"
+                  : "PARTIALLY_REFUNDED",
+              },
+            });
+          }
+        }
+      } else if (row.refundId) {
+        await tx.refund.update({
+          where: { id: row.refundId },
+          data: {
+            status: "PROCESSED",
+            amount: row.customerRefund,
+            method: "BKASH",
+            reference: trxId ?? "NO_PAYMENT",
+            note: input.note?.trim() || null,
+            processedById: actor.id,
+            processedAt: new Date(),
+          },
+        });
+      }
+
+      const updated = await tx.refundCase.updateMany({
+        where: { id, status: { in: ["PAYABLE", "CONFIRMED"] } },
+        data: { status: "PAID", paidAt: new Date(), paidBy: actor.id },
+      });
+      if (updated.count === 0) {
+        throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case changed; reload it");
+      }
+      return true;
     });
+    if (!paid) return this.detail(id);
     await this.audit.record({
       actorId: actor.id,
       actorRole: actor.role,
       action: "refund.case.paid",
       entityType: "RefundCase",
       entityId: id,
-      after: { amount: row.customerRefund.toFixed(2), trxId: trxId ?? "NONE" },
+      after: {
+        amount: pre.customerRefund.toFixed(2),
+        trxId: trxId ?? "NONE",
+        reauth: pre.customerRefund.gt(0),
+        zeroRefund: pre.customerRefund.lte(0),
+      },
       ...meta,
     });
     return this.detail(id);
   }
-
   async reject(
     id: string,
     input: { reason: string },
@@ -525,10 +665,12 @@ export class RefundCaseService {
         deliveryCharge: Prisma.Decimal;
         commissionAmount: Prisma.Decimal;
         freeDeliveryApplied: boolean;
+        pickedUpSource: string | null;
         order: { paymentMethod: string };
       };
     },
     cause: RefundCause,
+    sellerCreditRemaining = new Prisma.Decimal(0),
   ): RefundPolicyInput {
     return {
       paymentMethod: row.shopOrder.order.paymentMethod as RefundPaymentMethod,
@@ -538,8 +680,22 @@ export class RefundCaseService {
       deliveryChargePaid: row.shopOrder.deliveryCharge,
       freeDelivery: row.shopOrder.freeDeliveryApplied,
       platformFee: row.shopOrder.commissionAmount,
+      sellerCreditRemaining,
+      pickedUpSource: row.shopOrder.pickedUpSource ?? null,
       actualCourierCharge: null,
     };
+  }
+
+  private async sellerCredit(sellerProfileId: string, shopOrderId: string) {
+    const [onHold, pending, available] = await Promise.all([
+      this.ledger.accountSum(this.prisma, sellerProfileId, "SELLER_ON_HOLD", shopOrderId),
+      this.ledger.accountSum(this.prisma, sellerProfileId, "SELLER_PENDING", shopOrderId),
+      this.ledger.accountSum(this.prisma, sellerProfileId, "SELLER_AVAILABLE", shopOrderId),
+    ]);
+    return [onHold, pending, available].reduce(
+      (sum, amount) => sum.plus(Prisma.Decimal.max(amount, new Prisma.Decimal(0))),
+      new Prisma.Decimal(0),
+    );
   }
 
   private async adoptExisting(): Promise<void> {

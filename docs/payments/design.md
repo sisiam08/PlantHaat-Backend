@@ -276,6 +276,8 @@ picked up by the release job because they have no `releaseAt`; their history sta
 - **Stages use facts, not guesses.** `PRE_BOOKING` and `BOOKED_NOT_PICKED` are not handed over;
   `PICKED_NOT_DELIVERED` requires `ShopOrder.pickedUpAt`; `DELIVERED` is the terminal order state.
   Historical booked shipments are backfilled once from `shippedAt` by the additive migration.
+  `pickedUpSource` is `COURIER_VERIFIED` only for a verified courier option and `SELLER_DECLARED`
+  for a manual seller shipment; historical rows keep `null` because the source is unknown.
 - **Policy rows:** advance not handed over refunds product + delivery and void seller credit; advance
   pickup/customer refunds product and leaves delivery with the seller; advance pickup seller/courier
   refunds product + delivery; delivered refunds follow the same product/delivery split with fee
@@ -292,3 +294,27 @@ picked up by the release job because they have no `releaseAt`; their history sta
   call; confirmation records the snapshot and moves through `CONFIRMED` to `PAYABLE`; `Mark paid`
   records the TrxID and moves to `PAID` once. Rejection requires a customer-visible reason. The admin
   workbench shows the live policy proposal for each selected cause before confirmation.
+
+## Refund money hardening (Part 1B, 2026-11-29)
+
+- **Payment is the ledger boundary.** `Mark paid` locks the case, writes a deterministic
+  `refund_case:<id>:paid` batch, updates the source `Refund`/`RefundObligation` and
+  `PaymentIntent`, and CASes the case to `PAID` in one transaction. A repeat pay returns the case;
+  a concurrent loser posts nothing.
+- **Advance:** not handed over posts `REFUNDS_PAID` against `PLATFORM_HOLDINGS`. Picked/customer
+  refunds product from holdings and leaves the delivery amount credited to `SELLER_AVAILABLE`.
+  Picked/seller or courier refunds product + delivery from holdings.
+- **Delivered advance:** the refund consumes `SELLER_ON_HOLD`, then `SELLER_PENDING`, then
+  `SELLER_AVAILABLE`; a shortfall becomes negative `SELLER_AVAILABLE`. The platform fee is reversed
+  pro rata. The delivery charge treatment follows the policy row.
+- **COD delivered:** customer money uses `COD_REFUNDS_PAID` (not `REFUNDS_PAID`) and reduces
+  `COD_DUES`; the fee reversal also reduces `COD_DUES`. COD no-collection rows post nothing because
+  no cash was collected. The seller due is payable from `COD_DUES` and needs a reason note.
+- **Ledger reasons:** `LedgerEntry.reasonCode` and `reasonText` are required for positive refund
+  batches and are shown in the seller wallet.
+- **Auth and legacy paths:** positive payments need scoped `refund.pay:<caseId>` re-auth; zero-value
+  closure does not. Adopted cases reject the legacy approve/reject/process/complete-refund paths
+  with `409 REFUND_CASE_MANAGED`.
+- **Migrations:** `20261130010000_refund_case_money_hardening` adds the pickup source and ledger
+  reason fields; `20261130010500_cod_refunds_paid_account` adds the COD account value. Both are
+  additive and applied on dev and test.

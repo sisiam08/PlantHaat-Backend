@@ -1646,7 +1646,13 @@ export class OrdersService {
           status: to,
           ...timestampFor(to),
           ...(to === "SHIPPED"
-            ? { pickedUpAt: shopOrder.pickedUpAt ?? new Date() }
+            ? {
+                pickedUpAt: shopOrder.pickedUpAt ?? new Date(),
+                pickedUpSource:
+                  shopOrder.courierBookingStatus === "BOOKED" && options.courier
+                    ? ("COURIER_VERIFIED" as const)
+                    : ("SELLER_DECLARED" as const),
+              }
             : {}),
           ...(to === "DELIVERED"
             ? {

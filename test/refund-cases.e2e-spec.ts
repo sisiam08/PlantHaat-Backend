@@ -1,4 +1,4 @@
-﻿import { type INestApplication } from "@nestjs/common";
+import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Server } from "node:http";
 import request from "supertest";
@@ -59,6 +59,18 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     const agent = request.agent(server);
     await agent.post(`${API}/auth/login`).send({ email, password: "AdminStr0ng1!" }).expect(200);
     return agent;
+  }
+
+  async function payReauth(
+    admin: ReturnType<typeof request.agent>,
+    id: string,
+  ): Promise<string> {
+    const response = await admin
+      .post(`${API}/admin/settings/reauth`)
+      .set("Origin", ORIGIN)
+      .send({ keys: [`refund.pay:${id}`], password: "AdminStr0ng1!" })
+      .expect(200);
+    return response.body.data.token as string;
   }
 
   async function seedRefund() {
@@ -175,15 +187,84 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     expect(Number(confirmed.body.data.deliveryKeptForSeller)).toBe(60);
     expect(Number(confirmed.body.data.feeReversal)).toBe(50);
 
+    const token = await payReauth(admin, id);
+    const legacy = await admin
+      .post(`${API}/admin/refunds/${refund.id}/process`)
+      .set("Origin", ORIGIN)
+      .send({ method: "BKASH", reference: "LEGACY" })
+      .expect(409);
+    expect(legacy.body.error.code).toBe("REFUND_CASE_MANAGED");
+
     const paid = await admin
       .post(`${API}/admin/refund-cases/${id}/pay`)
       .set("Origin", ORIGIN)
-      .send({ trxId: "TRX123456" })
+      .send({ trxId: "TRX123456", reauthToken: token })
       .expect(200);
     expect(paid.body.data.status).toBe("PAID");
     const stored = await prisma.refund.findUniqueOrThrow({ where: { id: refund.id } });
     expect(stored.status).toBe("PROCESSED");
     expect(stored.amount.toFixed(2)).toBe("1000.00");
+    const ledger = await prisma.ledgerEntry.findMany({
+      where: { batchId: `refund_case:${id}:paid` },
+      orderBy: { amount: "asc" },
+    });
+    expect(
+      ledger.map((row) => ({
+        account: row.account,
+        amount: row.amount.toFixed(2),
+        type: row.type,
+        reasonCode: row.reasonCode,
+      })),
+    ).toEqual([
+      { account: "COD_DUES", amount: "-1000.00", type: "ADJUSTMENT_DEBIT", reasonCode: "COD_REFUND_CUSTOMER" },
+      { account: "COD_DUES", amount: "50.00", type: "REFUND_REVERSAL", reasonCode: "REFUND_FEE_REVERSAL" },
+      { account: "COD_REFUNDS_PAID", amount: "1000.00", type: "REFUND_PAID", reasonCode: "COD_REFUND_CUSTOMER" },
+    ]);
+    expect(ledger.find((row) => row.account === "COD_DUES")?.reasonText).toBe("Wrong plant");
+    const duplicate = await admin
+      .post(`${API}/admin/refund-cases/${id}/pay`)
+      .set("Origin", ORIGIN)
+      .send({ trxId: "TRX123456" })
+      .expect(200);
+    expect(duplicate.body.data.status).toBe("PAID");
+    expect(
+      await prisma.ledgerEntry.count({ where: { batchId: `refund_case:${id}:paid` } }),
+    ).toBe(3);
+  });
+
+  it("pays once under concurrent double Mark paid", async () => {
+    const admin = await adminAgent();
+    await seedRefund();
+    const list = await admin.get(`${API}/admin/refund-cases?tab=call`).expect(200);
+    const id = list.body.data[0].id as string;
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Customer confirmed return" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "CUSTOMER", note: "Wrong plant" })
+      .expect(200);
+    const [tokenA, tokenB] = await Promise.all([
+      payReauth(admin, id),
+      payReauth(admin, id),
+    ]);
+    const [first, second] = await Promise.all([
+      admin
+        .post(`${API}/admin/refund-cases/${id}/pay`)
+        .set("Origin", ORIGIN)
+        .send({ trxId: "CONCURRENTA", reauthToken: tokenA }),
+      admin
+        .post(`${API}/admin/refund-cases/${id}/pay`)
+        .set("Origin", ORIGIN)
+        .send({ trxId: "CONCURRENTB", reauthToken: tokenB }),
+    ]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(
+      await prisma.ledgerEntry.count({ where: { batchId: `refund_case:${id}:paid` } }),
+    ).toBe(3);
   });
 
   it("lets a zero-refund COD refusal close without a transaction ID", async () => {

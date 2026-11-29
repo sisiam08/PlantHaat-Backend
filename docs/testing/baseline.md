@@ -258,3 +258,19 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   (`--maxWorkers=1`), `.next-test` build 98 pages, bundle check green. Isolated Playwright
   `courier-security-fixes.spec.ts` **3/3** desktop, including the stable `COURIER_CONFLICT` UI row.
 - **Not run:** real Steadfast calls; production key rotation; mobile rerun of the new conflict test.
+
+## 2026-11-29 refund Part 1B verification
+
+- Isolated stack: API `:5001`, production test frontend `:3002`, fake Steadfast `:5003`. The test API
+  runner now sets `PUBLIC_API_BASE_URL`/`REALTIME_PUBLIC_URL` to the isolated ports and
+  `REALTIME_MAX_AGE_SECONDS=900`; without the override `.env.test` caused a false “session expired”
+  after 3 seconds.
+- Backend: typecheck/lint+secret check green; unit **53 suites / 365 tests**; refund ledger **13/13**;
+  refund cases **4/4**; advance **14/14**. Full e2e in slices: D **53 passed / 1 skipped**, A **56**,
+  B1 **36 passed / 2 skipped**, B2 **45**, C **46**; total **29 suites / 236 passed / 3 skipped**.
+  Slice B initially hit transient Neon `P1001`; the same suites passed on retry.
+- Frontend: typecheck/lint green (0 errors, 12 existing warnings); Vitest **33 files / 122 tests**
+  (`--maxWorkers=1`); `.next-test` build green; bundle check green. `refund-workbench.spec.ts`
+  **4/4** at 1280/360 in English/Bengali, with axe and overflow checks.
+- The workbench run exposed two contrast bugs: Sonner rich colors were unreadable, and the sidebar
+  destructive count badge was 2.48:1 on the dark rail. Both were corrected and the full 4/4 reran.

@@ -558,6 +558,7 @@ export class PaymentsService {
     return this.prisma.refundObligation.findMany({
       where: { status: { in: ["REFUND_REQUIRED", "REFUND_PAYABLE"] } },
       include: {
+        refundCase: { select: { id: true } },
         intent: {
           select: {
             orderId: true,
@@ -584,8 +585,17 @@ export class PaymentsService {
     amountOverride?: Prisma.Decimal,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      const obligation = await tx.refundObligation.findUnique({ where: { id } });
+      const obligation = await tx.refundObligation.findUnique({
+        where: { id },
+        include: { refundCase: { select: { id: true } } },
+      });
       if (!obligation) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund obligation not found");
+      if (obligation.refundCase) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_CASE_MANAGED,
+          "This refund is managed by the refund workbench",
+        );
+      }
       if (obligation.status === "COMPLETED") return obligation;
       const amount = amountOverride ?? obligation.amount;
       if (amount.lte(0) || amount.gt(obligation.amount)) {

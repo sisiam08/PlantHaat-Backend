@@ -569,7 +569,8 @@ the seller's terminal status opens `COURIER_CONFLICT`; it never reverses the ord
 ## Refund cases and working-day calendar (Part 1, 2026-11-29)
 
 Admin only. All responses are wrapped by the standard API envelope. Existing `/admin/refunds` and
-`/admin/payments/refunds` endpoints are unchanged.
+`/admin/payments/refunds` endpoints remain for unadopted rows; for an adopted case their
+approve/reject/process/complete actions return `409 REFUND_CASE_MANAGED`.
 
 ### `GET /admin/refund-cases?tab=call|overdue|awaiting_payment|paid|rejected&q=&page=&limit=`
 
@@ -581,7 +582,8 @@ customer phone is masked in the list. Each row includes source/status/cause/stag
 
 Returns the case, call log, order/payment summary, courier tracking events, padded customer phone and
 `policyProposals` for `CUSTOMER`, `SELLER` and `COURIER` so the workbench can show the engine result
-live before confirmation.
+live before confirmation. The case includes `pickedUpAt`, `pickedUpSource` (`COURIER_VERIFIED`,
+`SELLER_DECLARED` or `null` on historical rows) and the policy explanation text.
 
 ### `POST /admin/refund-cases/:id/calls`
 
@@ -593,14 +595,17 @@ attempt, increments `callAttempts` and keeps the case pending. `REJECTED` needs 
 Body `{ cause: "CUSTOMER"|"SELLER"|"COURIER", note?, amountOverride?, reauthToken? }`. Requires at
 least one logged call. Computes the policy snapshot, sets `confirmedAt`/`payDueBy`, and moves the case
 through `CONFIRMED` to `PAYABLE`. An override must be positive, no greater than the proposal, carry a
-note and a scoped `refund.override:<caseId>` re-auth token.
+note and a scoped `refund.override:<caseId>` re-auth token. A confirmation that creates a seller due
+requires a note; it becomes the seller-visible ledger reason at payment.
 
 ### `POST /admin/refund-cases/:id/pay`
 
-Body `{ trxId?, note? }`. Records the manual payment through the existing refund/obligation path and
-moves the case `PAYABLE -> PAID` once. A zero-value case may close without a TrxID. The existing
-`RefundObligation` payment path is used for advance refunds; legacy `Refund` uses the existing
-`process` path.
+Body `{ trxId?, note?, reauthToken? }`. A positive refund requires a TrxID and a scoped
+`refund.pay:<caseId>` re-auth token; a zero-value case may close without either. The transaction
+locks the case, posts the deterministic `refund_case:<id>:paid` ledger batch, completes the source
+`Refund`/`RefundObligation` and `PaymentIntent`, and moves the case `PAYABLE -> PAID` once. Repeating
+a paid request returns the case; a concurrent loser gets `409 REFUND_INVALID_STATUS` and posts
+nothing. COD customer refunds use `COD_REFUNDS_PAID`; advance refunds debit `PLATFORM_HOLDINGS`.
 
 ### `POST /admin/refund-cases/:id/reject`
 

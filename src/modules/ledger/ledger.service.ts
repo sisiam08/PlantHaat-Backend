@@ -19,6 +19,8 @@ export interface LedgerRecordInput {
   type: LedgerEntryType;
   amount: Prisma.Decimal;
   description?: string | null;
+  reasonCode?: string | null;
+  reasonText?: string | null;
   createdById?: string | null;
 }
 
@@ -36,6 +38,8 @@ export interface PostingEntry {
   withdrawalId?: string | null;
   releaseAt?: Date | null;
   description?: string | null;
+  reasonCode?: string | null;
+  reasonText?: string | null;
   createdById?: string | null;
 }
 
@@ -107,6 +111,8 @@ export class LedgerService {
         type: input.type,
         amount: input.amount,
         description: input.description ?? null,
+        reasonCode: input.reasonCode ?? null,
+        reasonText: input.reasonText ?? null,
         createdById: input.createdById ?? null,
         availableAt,
       },
@@ -138,6 +144,8 @@ export class LedgerService {
       account: entry.account,
       amount: entry.amount,
       description: entry.description ?? null,
+      reasonCode: entry.reasonCode ?? null,
+      reasonText: entry.reasonText ?? null,
       createdById: entry.createdById ?? null,
       releaseAt: entry.releaseAt ?? null,
       batchId,
@@ -501,6 +509,213 @@ export class LedgerService {
         createdById: input.createdById ?? null,
       },
     ]);
+  }
+
+  /**
+   * One policy refund case, paid once. All amounts are the frozen case
+   * snapshot; deterministic event key makes a retry a no-op. Seller funds are
+   * read by order from the same transaction, never guessed from the snapshot.
+   */
+  async postRefundCasePaid(
+    client: Prisma.TransactionClient | PrismaClient,
+    input: {
+      caseId: string;
+      shopOrderId: string;
+      orderId: string;
+      sellerProfileId: string;
+      paymentMethod: "ADVANCE" | "COD";
+      stage: "PRE_BOOKING" | "BOOKED_NOT_PICKED" | "PICKED_NOT_DELIVERED" | "DELIVERED";
+      cause: "CUSTOMER" | "SELLER" | "COURIER";
+      customerRefund: Prisma.Decimal;
+      productRefund: Prisma.Decimal;
+      deliveryRefunded: Prisma.Decimal;
+      deliveryKeptForSeller: Prisma.Decimal;
+      feeReversal: Prisma.Decimal;
+      reasonCode: string;
+      reasonText: string;
+      createdById?: string | null;
+    },
+  ): Promise<{ sellerDuePosted: boolean }> {
+    const refund = money(input.customerRefund);
+    if (refund.lte(0)) return { sellerDuePosted: false };
+    if (!input.reasonCode.trim() || !input.reasonText.trim()) {
+      throw new Error("Refund case ledger effects require reasonCode and reasonText");
+    }
+    const entries: PostingEntry[] = [
+      {
+        account: input.paymentMethod === "COD" ? "COD_REFUNDS_PAID" : "REFUNDS_PAID",
+        amount: refund,
+        type: "REFUND_PAID",
+        sellerProfileId: input.sellerProfileId,
+        shopOrderId: input.shopOrderId,
+        orderId: input.orderId,
+        description: "Refund paid to buyer",
+        reasonCode: input.reasonCode,
+        reasonText: input.reasonText,
+        createdById: input.createdById ?? null,
+      },
+    ];
+    let sellerDuePosted = false;
+
+    if (input.paymentMethod === "ADVANCE") {
+      if (input.stage !== "DELIVERED") {
+        const pickedCustomer =
+          input.stage === "PICKED_NOT_DELIVERED" && input.cause === "CUSTOMER";
+        entries.push({
+          account: "PLATFORM_HOLDINGS",
+          amount: (pickedCustomer ? money(input.productRefund) : refund).negated(),
+          type: "REFUND_PAID",
+          sellerProfileId: input.sellerProfileId,
+          shopOrderId: input.shopOrderId,
+          orderId: input.orderId,
+          description: "Refund paid from platform holdings",
+          reasonCode: input.reasonCode,
+          reasonText: input.reasonText,
+          createdById: input.createdById ?? null,
+        });
+        if (pickedCustomer) {
+          const kept = money(input.deliveryKeptForSeller);
+          if (kept.gt(0)) {
+            entries.push(
+              {
+                account: "PLATFORM_HOLDINGS",
+                amount: kept.negated(),
+                type: "REFUND_REVERSAL",
+                sellerProfileId: input.sellerProfileId,
+                shopOrderId: input.shopOrderId,
+                orderId: input.orderId,
+                description: "Delivery charge retained for the seller",
+                reasonCode: "REFUND_DELIVERY_KEPT",
+                reasonText: "Delivery charge kept by the seller after customer pickup cancellation",
+                createdById: input.createdById ?? null,
+              },
+              {
+                account: "SELLER_AVAILABLE",
+                amount: kept,
+                type: "REFUND_REVERSAL",
+                sellerProfileId: input.sellerProfileId,
+                shopOrderId: input.shopOrderId,
+                orderId: input.orderId,
+                description: "Delivery charge credited to seller",
+                reasonCode: "REFUND_DELIVERY_KEPT",
+                reasonText: "Delivery charge kept by the seller after customer pickup cancellation",
+                createdById: input.createdById ?? null,
+              },
+            );
+          }
+        }
+      } else {
+        const commissionRemaining = Prisma.Decimal.max(
+          await this.accountSum(client, input.sellerProfileId, "PLATFORM_COMMISSION", input.shopOrderId),
+          new Prisma.Decimal(0),
+        );
+        const feeReversal = Prisma.Decimal.min(money(input.feeReversal), commissionRemaining);
+        const sellerLiability = Prisma.Decimal.max(refund.minus(feeReversal), new Prisma.Decimal(0));
+        const sources = [
+          {
+            account: "SELLER_ON_HOLD" as const,
+            available: Prisma.Decimal.max(
+              await this.accountSum(client, input.sellerProfileId, "SELLER_ON_HOLD", input.shopOrderId),
+              new Prisma.Decimal(0),
+            ),
+          },
+          {
+            account: "SELLER_PENDING" as const,
+            available: Prisma.Decimal.max(
+              await this.accountSum(client, input.sellerProfileId, "SELLER_PENDING", input.shopOrderId),
+              new Prisma.Decimal(0),
+            ),
+          },
+          {
+            account: "SELLER_AVAILABLE" as const,
+            available: Prisma.Decimal.max(
+              await this.accountSum(client, input.sellerProfileId, "SELLER_AVAILABLE", input.shopOrderId),
+              new Prisma.Decimal(0),
+            ),
+          },
+        ];
+        let remaining = sellerLiability;
+        for (const source of sources) {
+          if (remaining.lte(0)) break;
+          const take = Prisma.Decimal.min(source.available, remaining);
+          if (take.lte(0)) continue;
+          entries.push({
+            account: source.account,
+            amount: take.negated(),
+            type: "REFUND_REVERSAL",
+            sellerProfileId: input.sellerProfileId,
+            shopOrderId: input.shopOrderId,
+            orderId: input.orderId,
+            description: "Seller credit reduced for refund",
+            reasonCode: input.reasonCode,
+            reasonText: input.reasonText,
+            createdById: input.createdById ?? null,
+          });
+          remaining = remaining.minus(take);
+        }
+        if (remaining.gt(0)) {
+          entries.push({
+            account: "SELLER_AVAILABLE",
+            amount: remaining.negated(),
+            type: "ADJUSTMENT_DEBIT",
+            sellerProfileId: input.sellerProfileId,
+            shopOrderId: input.shopOrderId,
+            orderId: input.orderId,
+            description: "Seller due created after released refund",
+            reasonCode: "ADVANCE_REFUND_AFTER_RELEASE",
+            reasonText: input.reasonText,
+            createdById: input.createdById ?? null,
+          });
+          sellerDuePosted = true;
+        }
+        if (feeReversal.gt(0)) {
+          entries.push({
+            account: "PLATFORM_COMMISSION",
+            amount: feeReversal.negated(),
+            type: "REFUND_REVERSAL",
+            sellerProfileId: input.sellerProfileId,
+            shopOrderId: input.shopOrderId,
+            orderId: input.orderId,
+            description: "Platform commission reversed pro rata",
+            reasonCode: "REFUND_FEE_REVERSAL",
+            reasonText: "Platform fee reversed on the refunded product amount",
+            createdById: input.createdById ?? null,
+          });
+        }
+      }
+    } else if (input.stage === "DELIVERED") {
+      const feeReversal = money(input.feeReversal);
+      entries.push({
+        account: "COD_DUES",
+        amount: refund.negated(),
+        type: "ADJUSTMENT_DEBIT",
+        sellerProfileId: input.sellerProfileId,
+        shopOrderId: input.shopOrderId,
+        orderId: input.orderId,
+        description: "COD refund seller due",
+        reasonCode: input.reasonCode,
+        reasonText: input.reasonText,
+        createdById: input.createdById ?? null,
+      });
+      if (feeReversal.gt(0)) {
+        entries.push({
+          account: "COD_DUES",
+          amount: feeReversal,
+          type: "REFUND_REVERSAL",
+          sellerProfileId: input.sellerProfileId,
+          shopOrderId: input.shopOrderId,
+          orderId: input.orderId,
+          description: "COD commission reversed pro rata",
+          reasonCode: "REFUND_FEE_REVERSAL",
+          reasonText: "Platform fee reversed on the refunded product amount",
+          createdById: input.createdById ?? null,
+        });
+      }
+      sellerDuePosted = true;
+    }
+
+    await this.postBatch(client, `refund_case:${input.caseId}:paid`, entries);
+    return { sellerDuePosted };
   }
 
   /**
