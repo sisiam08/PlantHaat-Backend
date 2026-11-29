@@ -50,10 +50,19 @@ empties both numbers and keeps COD ON. Run it before traffic; never copy the dev
 ## 3. Database backup/restore (rehearse on `planthaat_test`)
 
 1. `pg_dump --format=custom --no-owner "$DATABASE_URL" > planthaat-$(date).dump`
-2. Restore into a scratch test DB: `pg_restore --clean --no-owner -d "$TEST_URL" planthaat-*.dump`
-3. Run `npm run db:status:all` and the backend e2e preflight against the restored DB.
-4. Keep `*.dump` and `backups/` out of git; store encrypted off-machine. The owner currently manages
+2. Restore into a scratch test DB: `pg_restore --clean --if-exists --no-owner -d "$TEST_URL" planthaat-*.dump`
+3. Ensure `TEST_URL` includes `?schema=public` (or set `search_path=public` on the role/session).
+   Without it, Prisma Migrate cannot see the restored `_prisma_migrations` table even though the
+   application tables are present.
+4. Run `npm run db:status:all` and the backend e2e preflight against the restored DB.
+5. Keep `*.dump` and `backups/` out of git; store encrypted off-machine. The owner currently manages
    his data; no backup verification is automated.
+
+Rehearsed 2026-11-29 on `planthaat_test`: a pre-rotation custom dump restored under `pg_restore`
+exit 0, both test courier connections read under the old key and their seller test endpoint returned
+200. The rehearsal exposed the missing `schema=public` query in the local `.env.test`; after adding
+it, `db:status:all` reported both databases up to date. The unencrypted temporary dump was deleted
+after the restore.
 
 ### Courier backup/restore (required before launch)
 

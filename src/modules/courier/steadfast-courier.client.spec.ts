@@ -1,9 +1,41 @@
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import type { AppConfigService } from "../../config/app-config.service";
 import { startFakeSteadfast, type FakeSteadfastServer } from "../../../test/steadfast-fake-server";
 import {
   SteadfastCourierClient,
   SteadfastError,
 } from "./steadfast-courier.client";
+
+async function redirectPair() {
+  const stolen: { path: string; headers: IncomingHttpHeaders }[] = [];
+  const target = createServer((request, response) => {
+    stolen.push({ path: request.url ?? "/", headers: request.headers });
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end("{}");
+  });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const targetPort = (target.address() as AddressInfo).port;
+  const upstream = createServer((_request, response) => {
+    response.writeHead(302, {
+      Location: `http://localhost:${targetPort}/steal`,
+    });
+    response.end();
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const upstreamPort = (upstream.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${upstreamPort}`,
+    stolen,
+    close: async () => {
+      await Promise.all([
+        new Promise<void>((resolve) => upstream.close(() => resolve())),
+        new Promise<void>((resolve) => target.close(() => resolve())),
+      ]);
+    },
+  };
+}
 
 const creds = { apiKey: "good-key", secretKey: "good-secret" };
 
@@ -87,5 +119,24 @@ describe("SteadfastCourierClient", () => {
     await expect(
       client.createBulkOrderExtended(creds, { invoice: "PH-5" }),
     ).rejects.toBeInstanceOf(SteadfastError);
+  });
+
+  it("refuses a cross-host redirect without forwarding courier credentials", async () => {
+    const pair = await redirectPair();
+    try {
+      const redirected = new SteadfastCourierClient({
+        isTest: true,
+        isDevelopment: false,
+        values: {
+          STEADFAST_BASE_URL: pair.url,
+          STEADFAST_HTTP_TIMEOUT_MS: 10_000,
+          STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
+        },
+      } as unknown as AppConfigService);
+      await expect(redirected.getBalance(creds)).rejects.toBeInstanceOf(SteadfastError);
+      expect(pair.stolen).toHaveLength(0);
+    } finally {
+      await pair.close();
+    }
   });
 });

@@ -993,3 +993,32 @@ not implemented in this pass.
 - **Not run:** full backend e2e suite (it exceeded the 40-minute execution window on the remote Neon
   test database; the affected suites above were run individually); Playwright/axe for the new admin
   screens; real Steadfast calls. Part 2 (E-H) was not started.
+
+## 2026-11-29 Courier security hardening pass
+
+- **M2 key rotation rehearsal:** two connections under key A (`v1`); rotation env used key B (`v2`)
+  with A retained as previous. Dry-run `total=2 planned=2 changed=0 skipped=0`; apply
+  `total=2 planned=2 changed=2 skipped=0`; both rows `keyId=v2`. B+A API returned 200 ACTIVE and
+  `/seller/courier/test` 200 for both sellers. A pre-rotation custom dump restored with
+  `pg_restore --clean --if-exists --no-owner`; both rows returned to `v1`, both test endpoints
+  returned 200, and `db:status:all` was up to date. The rehearsal exposed a missing `schema=public`
+  in the local `.env.test`; adding it fixed Prisma Migrate visibility after restore.
+- **M7 redirect tests:** dynamic fake upstreams returned 302 to a second host for both the courier
+  client and the live quote client. Both rejected the redirect and the second host received **zero**
+  requests, so no `api-key`/`Secret-Key` or quote headers were forwarded.
+- **L2 approved guard:** pending and rejected sellers receive `403 SELLER_NOT_APPROVED` on
+  `/seller/courier` and `/seller/earnings-report`; an approved seller with an active shop gets 200 on
+  both.
+- **M5 queue stress:** 25 parallel preview requests with live quotes against the delayed fake
+  endpoint produced 20 LIVE and 5 FALLBACK, exactly 20 upstream calls (queue cap), while a checkout
+  quote stayed responsive (200 in under 10 s) using fallback.
+- **COURIER_CONFLICT browser assertion:** restored with deterministic fake status plus
+  `scripts/force-courier-poll-test.ts` (test-DB guard, resets poll floor and enqueues `POLL_ORDER`).
+  Admin UI asserts the exact order's `COURIER CONFLICT` row; axe/overflow clean.
+- **Verification actually run:** backend typecheck/lint+secret check green; unit **53 suites /
+  365 tests**; full backend e2e on the reset test DB **28 suites / 221 passed / 3 skipped**; targeted
+  seller-approval + delivery-quote **8/8**; Playwright courier security **3/3** desktop on the
+  isolated stack; frontend typecheck/lint green; Vitest **33 files / 122 tests** (`--maxWorkers=1`);
+  `.next-test` build green (98 pages) and bundle check green for all listed routes.
+- **Not run:** real Steadfast calls; mobile rerun of the new conflict test; a production/real-key
+  rotation. No secret values were printed or committed.

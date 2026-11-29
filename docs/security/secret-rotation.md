@@ -85,10 +85,23 @@ This key encrypts seller Steadfast API keys, secrets and webhook tokens. Stored 
 1. Keep the old key available as `COURIER_SECRET_ENC_PREVIOUS_KEYS` JSON, e.g. `{"v1":"<base64>"}`.
 2. Set the new `COURIER_SECRET_ENC_KEY`/`COURIER_SECRET_ENC_KEY_ID`, restart, and confirm old
    connections still load (dual-read).
-3. Run `node --import tsx scripts/reencrypt-courier-credentials.ts` (dry-run), inspect counts, then
-   rerun with `--apply`.
-4. Verify one seller can load the masked key/token and run a connection test.
+3. Run `node --import tsx scripts/reencrypt-courier-credentials.ts --env-file=<env-file>` (dry-run),
+   inspect counts, then rerun with `--apply`. Use `--test-db` for the isolated test stack; the
+   script refuses a non-test URL.
+4. Verify every connection decrypts and one seller can load the masked key/token and run a
+   connection test.
 5. Remove the previous key only after a verified encrypted backup and a successful read test.
+
+### Rehearsal 2026-11-29 (`planthaat_test`)
+
+Two test connections were created under key A (`keyId=v1`). The rotation environment used key B
+(`keyId=v2`) with A in `COURIER_SECRET_ENC_PREVIOUS_KEYS`. The script reported dry-run
+`total=2 planned=2 changed=0 skipped=0`, then apply `total=2 planned=2 changed=2 skipped=0`; both
+rows read `keyId=v2`. The API restarted with B + previous A and both sellers' masked status and
+`POST /seller/courier/test` returned 200 ACTIVE. The pre-rotation custom dump was restored with
+`pg_restore --clean --if-exists --no-owner`; both rows returned to `keyId=v1`, both test endpoints
+returned 200, and `db:status:all` was up to date. No production key or real Steadfast credential was
+used.
 
 If the key is lost, all courier credentials must be treated as unrecoverable: keep the shops in
 manual mode, have sellers reconnect, and rotate the key. If the key is compromised, treat the

@@ -239,3 +239,22 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
 - Migration applied to dev and test; dev rows: Chattogram 100/2000/1–4, Sylhet 90/1800/2–5, Rahim 80/1500/1–3, both conditions, COD+Advance, active.
 - Backend e2e `backfills both delivery conditions idempotently...` **1/1**: first run creates two rows, second run keeps two and preserves a custom COD_ONLY charge 99.
 - Browser seller3 (Sylhet) delivery page shows both Configured cards; customer cart with district 18 shows 90, INSIDE_DHAKA, COD+Advance.
+
+## 2026-11-29 courier hardening verification
+
+- **M2 rehearsal commands:** created two `planthaat_test` connections under key A; made a temp
+  rotation env with key B + A in `COURIER_SECRET_ENC_PREVIOUS_KEYS`; ran
+  `node --import tsx scripts/reencrypt-courier-credentials.ts --env-file=<temp> --test-db`
+  (dry-run `2/2 planned, 0 changed`) then the same with `--apply` (`2 changed`). Both rows became
+  `keyId=v2`; restarting the test API with B+A returned 200 ACTIVE and `/seller/courier/test` 200
+  for both sellers. `pg_restore --clean --if-exists --no-owner` restored the pre-rotation dump;
+  both rows became `v1`, both endpoints returned 200, and `db:status:all` was up to date after adding
+  `?schema=public` to the local test URL.
+- **Backend:** `npm run typecheck`, `npm run lint` (secret check), unit **53 suites / 365 tests**,
+  full e2e **28 suites / 221 passed / 3 skipped**. Targeted `seller-approval` + `delivery-quote`
+  **8/8** (M5 stress: 25 parallel previews -> 20 LIVE, 5 FALLBACK, 20 upstream calls, checkout 200).
+  M7 client redirect specs **15/15** including both dynamic no-forwarding cases.
+- **Frontend:** typecheck/lint (0 errors, 12 existing warnings), Vitest **33 files / 122 tests**
+  (`--maxWorkers=1`), `.next-test` build 98 pages, bundle check green. Isolated Playwright
+  `courier-security-fixes.spec.ts` **3/3** desktop, including the stable `COURIER_CONFLICT` UI row.
+- **Not run:** real Steadfast calls; production key rotation; mobile rerun of the new conflict test.

@@ -15,6 +15,7 @@ import {
   mapDistrictToSteadfast,
   useTestDeliveryRates,
 } from "./delivery-fixtures";
+import { startFakeSteadfast, type FakeSteadfastServer } from "./steadfast-fake-server";
 import { clearSettings, setSettings } from "./settings-test-helper";
 
 const API = "/api/v1";
@@ -25,8 +26,11 @@ describe("Courier delivery quotes (e2e)", () => {
   let server: Server;
   let prisma: PrismaService;
   let categoryId: string;
+  let fake: FakeSteadfastServer;
 
   beforeAll(async () => {
+    fake = await startFakeSteadfast();
+    process.env.STEADFAST_QUOTE_URL = `${fake.url}/pricing/quote`;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleRef.createNestApplication();
     configureApp(app, app.get(AppConfigService), {
@@ -41,6 +45,7 @@ describe("Courier delivery quotes (e2e)", () => {
 
   afterAll(async () => {
     await app.close();
+    await fake.close();
   });
 
   beforeEach(async () => {
@@ -57,7 +62,10 @@ describe("Courier delivery quotes (e2e)", () => {
     await clearSettings(app, prisma);
   });
 
-  async function createShop(districtId: number, options?: { pickupThanaId?: string }) {
+  async function createShop(
+    districtId: number,
+    options?: { pickupThanaId?: string; deliveryDistrictId?: number },
+  ) {
     const id = randomUUID();
     const user = await prisma.user.create({
       data: {
@@ -94,7 +102,7 @@ describe("Courier delivery quotes (e2e)", () => {
         name: "Zone",
         charge: 999,
         freeDeliveryAbove: null,
-        districts: { create: [{ districtId }] },
+        districts: { create: [{ districtId: options?.deliveryDistrictId ?? districtId }] },
       },
     });
     const product = await prisma.product.create({
@@ -263,4 +271,106 @@ describe("Courier delivery quotes (e2e)", () => {
     expect(response.body.error.code).toBe("DELIVERY_CHARGE_CHANGED");
     expect(Number(response.body.error.details.deliveryTotal)).toBe(150);
   });
+
+  it(
+    "caps the live preview queue, falls back and keeps checkout quotes responsive",
+    async () => {
+      const destination = await prisma.district.create({
+        data: {
+          name: `Queue destination ${randomUUID()}`,
+          nameBn: "x",
+          division: "Chattogram",
+        },
+      });
+      await mapDistrictToSteadfast(prisma, destination.id, 9900);
+      const shops = [];
+      for (let index = 0; index < 26; index += 1) {
+        const pickup = await prisma.district.create({
+          data: {
+            name: `Queue pickup ${index} ${randomUUID()}`,
+            nameBn: "x",
+            division: "Chattogram",
+          },
+        });
+        await mapDistrictToSteadfast(prisma, pickup.id, 9100 + index);
+        shops.push(
+          await createShop(pickup.id, { deliveryDistrictId: destination.id }),
+        );
+      }
+
+      await setSettings(app, prisma, {
+        "delivery.quote.live.enabled": true,
+        "delivery.fallback.outsideDhaka": 150,
+        "delivery.quote.cacheFreshHours": 24,
+      });
+      fake.state.quoteCalls = 0;
+      fake.state.quoteDelayMs = 1200;
+
+      const checkoutShop = shops[25];
+      const httpServer = app.getHttpServer() as Server;
+      const customer = request.agent(httpServer);
+      const email = `queue_${randomUUID()}@example.com`;
+      const registered = await customer
+        .post(`${API}/auth/register`)
+        .send({ email, password: "Str0ngPass1!", name: "Queue Customer" })
+        .expect(201);
+      const userId = registered.body.data.user.id as string;
+      await prisma.user.update({
+        where: { id: userId },
+        data: { emailVerifiedAt: new Date() },
+      });
+      const address = await prisma.address.create({
+        data: {
+          userId,
+          recipientName: "Queue Customer",
+          phone: "01712345678",
+          districtId: destination.id,
+          area: "Queue Area",
+          addressLine: "House 1",
+          isDefault: true,
+        },
+      });
+      await customer
+        .put(`${API}/cart/items`)
+        .set("Origin", ORIGIN)
+        .send({ variantId: checkoutShop.variant.id, quantity: 1 })
+        .expect(200);
+
+      const previews = shops.slice(0, 25).map((shop) =>
+        request(httpServer)
+          .post(`${API}/delivery-quote/preview`)
+          .send({
+            districtId: destination.id,
+            shops: [
+              {
+                shopId: shop.shop.id,
+                items: [{ variantId: shop.variant.id, quantity: 1 }],
+              },
+            ],
+          })
+          .expect(200),
+      );
+      const previewPromise = Promise.all(previews);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const checkoutStarted = Date.now();
+      const checkout = await customer
+        .post(`${API}/checkout`)
+        .set("Origin", ORIGIN)
+        .set("Idempotency-Key", randomUUID())
+        .send({ addressId: address.id, paymentMethod: "COD" })
+        .expect(200);
+      expect(Date.now() - checkoutStarted).toBeLessThan(10_000);
+      expect(Number(checkout.body.data.deliveryTotal)).toBeGreaterThan(0);
+
+      const previewResults = await previewPromise;
+      const sources = previewResults.map(
+        (result) => result.body.data.shops[0].source as string,
+      );
+      expect(sources.filter((source) => source === "FALLBACK")).toHaveLength(5);
+      expect(sources.filter((source) => source === "LIVE")).toHaveLength(20);
+      expect(fake.state.quoteCalls).toBe(20);
+      fake.state.quoteDelayMs = 0;
+    },
+    90_000,
+  );
 });

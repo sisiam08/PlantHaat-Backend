@@ -47,6 +47,8 @@ export interface FakeSteadfastState {
   pickupConflict: boolean;
   returnAlreadyDelivered: boolean;
   payments: Map<number, FakePayout>;
+  quoteCalls: number;
+  quoteDelayMs: number;
 }
 
 export interface FakeSteadfastServer {
@@ -86,6 +88,8 @@ export async function startFakeSteadfast(
     pickupConflict: false,
     returnAlreadyDelivered: false,
     payments: new Map(),
+    quoteCalls: 0,
+    quoteDelayMs: 0,
   };
   let nextConsignment = 100000;
   const server = createServer(async (req, res) => {
@@ -298,6 +302,10 @@ export async function startFakeSteadfast(
       return;
     }
     if (url.pathname === "/pricing/quote" && req.method === "GET") {
+      state.quoteCalls += 1;
+      if (state.quoteDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, state.quoteDelayMs));
+      }
       const from = Number(url.searchParams.get("from") ?? "0");
       const to = Number(url.searchParams.get("to") ?? "0");
       const weight = Number(url.searchParams.get("weight") ?? "0.5");

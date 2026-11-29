@@ -1,4 +1,6 @@
 import { jest } from "@jest/globals";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 
 import type { AppConfigService } from "../../config/app-config.service";
 import { Prisma } from "../../generated/prisma/client";
@@ -21,6 +23,33 @@ function client(): SteadfastQuoteClient {
       STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
     },
   } as unknown as AppConfigService);
+}
+
+async function redirectPair() {
+  const stolen: { path: string; headers: IncomingHttpHeaders }[] = [];
+  const target = createServer((request, res) => {
+    stolen.push({ path: request.url ?? "/", headers: request.headers });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ available: false }));
+  });
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const targetPort = (target.address() as AddressInfo).port;
+  const upstream = createServer((_request, res) => {
+    res.writeHead(302, { Location: `http://localhost:${targetPort}/steal` });
+    res.end();
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const upstreamPort = (upstream.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${upstreamPort}/pricing/quote`,
+    stolen,
+    close: async () => {
+      await Promise.all([
+        new Promise<void>((resolve) => upstream.close(() => resolve())),
+        new Promise<void>((resolve) => target.close(() => resolve())),
+      ]);
+    },
+  };
 }
 
 function response(options: {
@@ -112,6 +141,27 @@ describe("SteadfastQuoteClient", () => {
       SteadfastRequestError,
     );
     expect(service.health(true).lastError).toBe("timeout");
+  });
+
+  it("refuses a cross-host redirect without sending quote headers", async () => {
+    const pair = await redirectPair();
+    try {
+      const service = new SteadfastQuoteClient({
+        isTest: true,
+        isDevelopment: false,
+        values: {
+          MAIL_FROM: "PlantHaat <support@example.test>",
+          STEADFAST_QUOTE_URL: pair.url,
+          STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
+        },
+      } as unknown as AppConfigService);
+      await expect(service.fetch(1, 1, dec(0.5))).rejects.toBeInstanceOf(
+        SteadfastRequestError,
+      );
+      expect(pair.stolen).toHaveLength(0);
+    } finally {
+      await pair.close();
+    }
   });
 
   it("opens the circuit after five consecutive failures", async () => {

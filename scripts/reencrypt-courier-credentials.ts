@@ -4,7 +4,14 @@ import { resolve } from "node:path";
 import { decryptAesGcm, encryptAesGcm } from "../src/common/utils/crypto";
 import { createPrismaClient } from "../src/prisma/prisma-client";
 
-config({ path: resolve(".env") });
+const envFileArg = process.argv.find((arg) => arg.startsWith("--env-file="));
+const envFile = envFileArg ? envFileArg.slice("--env-file=".length) : ".env";
+const testDbRequired =
+  process.argv.includes("--test-db") || envFile.endsWith(".env.test");
+config({ path: resolve(envFile), override: true });
+if (testDbRequired && !/test/i.test(process.env.DATABASE_URL ?? "")) {
+  throw new Error("Refusing to re-encrypt outside a test database");
+}
 
 const apply = process.argv.includes("--apply");
 const currentKey = process.env.COURIER_SECRET_ENC_KEY ?? "";

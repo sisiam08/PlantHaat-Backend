@@ -574,3 +574,24 @@
 - **The 24-hour/overdue alerts are notifications and queue flags for now.** There is no generic
   admin-issue table for refunds; the workbench overdue queue and notifications are the durable visible
   signal. Part 2 can add the issue type without changing the case state.
+
+## 2026-11-29 Courier hardening decisions
+
+- **Rotation rehearsal uses an explicit env file and test-DB guard.** The re-encryption script now
+  accepts `--env-file` and refuses `--test-db` when the URL does not contain `test`. A rotation must
+  keep the old key in `COURIER_SECRET_ENC_PREVIOUS_KEYS` until every row is re-encrypted and a test
+  connection succeeds.
+- **Restore needs `schema=public`.** A custom dump restored the tables and migration rows, but the
+  test URL without `?schema=public` left Prisma's session search path empty, so `db:status` reported
+  every migration as unapplied. The local `.env.test` was corrected; the runbook now requires the
+  schema query (or an explicit `search_path`).
+- **Poll seeding is a test-only operation.** The browser conflict check does not wait for a random
+  scheduler interval. `scripts/force-courier-poll-test.ts` refuses non-test databases, clears the
+  poll floor for one invoice and enqueues `POLL_ORDER`; this makes the assertion deterministic while
+  production polling remains scheduler-owned.
+- **Redirects fail closed in both clients.** `redirect: "error"` plus preflight host validation is the
+  contract; dynamic tests cover courier and quote clients. Any future client must use the same
+  pattern before carrying credentials.
+- **Queue stress observes the upstream count.** The preview queue cap is proven by 25 parallel
+  requests producing exactly 20 fake-upstream calls and 5 fallbacks, not by timing alone. Checkout
+  continues through the documented fallback when the live queue is saturated.

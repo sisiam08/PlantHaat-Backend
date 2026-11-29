@@ -6,7 +6,7 @@ import { config } from "dotenv";
 import { resolve } from "node:path";
 import { register } from "tsx/esm/api";
 
-config({ path: resolve(".env.test"), override: true });
+config({ path: resolve(process.env.TEST_ENV_FILE ?? ".env.test"), override: true });
 register();
 
 process.env.PORT = "5001";
