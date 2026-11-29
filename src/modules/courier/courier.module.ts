@@ -3,9 +3,11 @@ import { forwardRef, Module } from "@nestjs/common";
 import { NotificationsModule } from "../notifications/notifications.module";
 import { OrdersModule } from "../orders/orders.module";
 import { SellersModule } from "../sellers/sellers.module";
+import { AdminCourierClaimController } from "./admin-courier-claim.controller";
 import { AdminCourierController } from "./admin-courier.controller";
 import { AdminCourierService } from "./admin-courier.service";
 import { CourierBookingService } from "./courier-booking.service";
+import { CourierClaimService } from "./courier-claim.service";
 import { CourierConnectionService } from "./courier-connection.service";
 import { CourierCryptoService } from "./courier-crypto.service";
 import { CourierJobQueueService } from "./courier-job-queue.service";
@@ -28,6 +30,7 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
   controllers: [
     SellerCourierController,
     AdminCourierController,
+    AdminCourierClaimController,
     CourierWebhookController,
   ],
   providers: [
@@ -44,6 +47,7 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
     CourierRetentionService,
     DeliveryVarianceService,
     AdminCourierService,
+    CourierClaimService,
   ],
   exports: [
     CourierCryptoService,
@@ -55,6 +59,7 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
     CourierJobsService,
     CourierJobQueueService,
     AdminCourierService,
+    CourierClaimService,
   ],
 })
 export class CourierModule {}

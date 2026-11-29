@@ -274,3 +274,16 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   **4/4** at 1280/360 in English/Bengali, with axe and overflow checks.
 - The workbench run exposed two contrast bugs: Sonner rich colors were unreadable, and the sidebar
   destructive count badge was 2.48:1 on the dark rail. Both were corrected and the full 4/4 reran.
+
+## 2026-11-30 refund Part 2 verification
+
+- Backend typecheck/lint+secret check green; unit **53 suites / 365 tests**.
+- E2E slices: A **56**, B **83 passed / 2 skipped**, C **46**, D **54 passed / 1 skipped**; total
+  **29 suites / 239 passed / 3 skipped**. The single full-suite command hit the 40-minute tool
+  timeout with no final summary; the same suites were then run in slices.
+- Targeted customer/claim test **5/5**; cancellation approval and return loss **2/2**.
+- Frontend typecheck/lint (0 errors, 12 warnings), Vitest **33 files / 122 tests**, `.next-test`
+  build and bundle check green. `refund-part2.spec.ts` **4/4** and `refund-workbench.spec.ts`
+  **4/4** (1280/360, en/bn, axe/overflow/console).
+- Browser-only fixes: claim packet heading order and keyboard-focusable scrollable email `<pre>`.
+- Not browser-driven: seller claim card and return-loss UI; backend data/endpoints are tested.

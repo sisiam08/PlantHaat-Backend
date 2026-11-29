@@ -73,6 +73,19 @@ export class CourierJobsService {
     }
   }
 
+  @Cron(CronExpression.EVERY_HOUR)
+  async alertCancelApprovalPending(): Promise<void> {
+    try {
+      await this.sync.alertCancelApprovalPending();
+    } catch (error) {
+      this.logger.warn(
+        `Cancellation-approval alert failed: ${
+          error instanceof Error ? error.message : "unknown"
+        }`,
+      );
+    }
+  }
+
   @Cron("*/2 * * * *")
   async enqueuePolling(): Promise<void> {
     try {

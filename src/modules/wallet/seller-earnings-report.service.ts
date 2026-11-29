@@ -51,13 +51,39 @@ export class SellerEarningsReportService {
         order: { select: { orderNumber: true, paymentMethod: true } },
       },
     });
+    const returnLossOrders = await this.prisma.shopOrder.findMany({
+      where: {
+        shop: { sellerProfileId: profile.id },
+        status: { in: ["FAILED_DELIVERY", "CANCELLED"] },
+        pickedUpAt: { gte: from, lte: to },
+      },
+      orderBy: { pickedUpAt: "desc" },
+      select: {
+        id: true,
+        shopOrderNumber: true,
+        status: true,
+        pickedUpAt: true,
+        cancelledAt: true,
+        deliveryCharge: true,
+        courierCharge: true,
+        courierDeliveryCharge: true,
+        courierPayoutCharge: true,
+        courierPayoutMatchedAt: true,
+        order: { select: { orderNumber: true, paymentMethod: true } },
+      },
+    });
     const feeRate = new Prisma.Decimal(feePercent).div(100);
     const reportRows = rows.map((row) => {
       const reportedCourier = row.courierPayoutCharge ?? row.courierDeliveryCharge;
       const courierCharge = reportedCourier ?? new Prisma.Decimal(0);
       const codFee =
         row.order.paymentMethod === "COD"
-          ? row.total.mul(feeRate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+          ? Prisma.Decimal.max(
+              row.total.minus(row.deliveryCharge),
+              new Prisma.Decimal(0),
+            )
+              .mul(feeRate)
+              .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
           : new Prisma.Decimal(0);
       const netAfterCourier = row.subtotal
         .add(row.deliveryCharge)
@@ -89,6 +115,33 @@ export class SellerEarningsReportService {
             : ("ESTIMATE" as const),
       };
     });
+
+    const returnLosses = returnLossOrders.map((row) => {
+      const reported = row.courierPayoutCharge ?? row.courierDeliveryCharge;
+      const amount = reported ?? row.courierCharge ?? row.deliveryCharge;
+      const matched =
+        row.courierPayoutMatchedAt !== null && row.courierPayoutCharge !== null;
+      return {
+        shopOrderId: row.id,
+        shopOrderNumber: row.shopOrderNumber,
+        orderNumber: row.order.orderNumber,
+        paymentMethod: row.order.paymentMethod,
+        status: row.status,
+        pickedUpAt: row.pickedUpAt?.toISOString() ?? null,
+        cancelledAt: row.cancelledAt?.toISOString() ?? null,
+        courierCharge: amount.toFixed(2),
+        matched,
+        source: matched
+          ? ("MATCHED" as const)
+          : reported !== null
+            ? ("REPORTED" as const)
+            : ("ESTIMATE" as const),
+      };
+    });
+    const returnLossTotal = returnLosses.reduce(
+      (sum, row) => sum.add(row.courierCharge),
+      new Prisma.Decimal(0),
+    );
 
     const summary = reportRows.reduce(
       (sum, row) => ({
@@ -125,7 +178,10 @@ export class SellerEarningsReportService {
       from: query.from ?? dhakaDay(from.toISOString()),
       to: query.to ?? dhakaDay(to.toISOString()),
       rows: reportRows,
+      returnLosses,
       summary: {
+        returnLossTotal: returnLossTotal.toFixed(2),
+        returnLossCount: returnLosses.length,
         grossProductSales: summary.grossProductSales.toFixed(2),
         deliveryCollected: summary.deliveryCollected.toFixed(2),
         platformFee: summary.platformFee.toFixed(2),

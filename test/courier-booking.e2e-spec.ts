@@ -804,6 +804,56 @@ describe("Courier connection and booking (e2e)", () => {
     ).toBe(0);
   });
 
+  it("notifies once for a cancellation approval request and opens one delayed issue", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const order = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const before = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: order.shopOrderId },
+    });
+    setParcelStatus(fake.state, before.courierInvoice!, "cancelled_approval_pending");
+    await app.get(CourierSyncService).pollOrder(order.shopOrderId);
+    const pending = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: order.shopOrderId },
+    });
+    expect(pending.status).toBe("PACKED");
+    expect(pending.courierCancelApprovalPendingAt).not.toBeNull();
+    const profile = await prisma.sellerProfile.findUniqueOrThrow({
+      where: { id: shop.shop.sellerProfileId },
+    });
+    expect(
+      await prisma.notification.count({
+        where: {
+          userId: profile.userId,
+          title: "Steadfast cancellation needs approval",
+        },
+      }),
+    ).toBe(1);
+
+    await prisma.shopOrder.update({
+      where: { id: order.shopOrderId },
+      data: { courierCancelApprovalPendingAt: new Date(Date.now() - 7 * 3_600_000) },
+    });
+    await setSettings(app, prisma, { "courier.cancelApprovalPendingHours": 6 });
+    await app.get(CourierSyncService).alertCancelApprovalPending();
+    await app.get(CourierSyncService).alertCancelApprovalPending();
+    expect(
+      await prisma.courierIssue.count({
+        where: {
+          shopOrderId: order.shopOrderId,
+          type: "COURIER_CANCEL_APPROVAL_PENDING",
+        },
+      }),
+    ).toBe(1);
+  });
+
   it("resolves a partial-delivery issue once and posts COD dues once", async () => {
     const shop = await createShop();
     const connected = await connect(shop.agent);
@@ -1230,11 +1280,61 @@ describe("Courier connection and booking (e2e)", () => {
     expect(report.body.data.summary.walletNet).toBe(row.walletNet);
     expect(report.body.data.summary.netAfterCourier).toBe(row.netAfterCourier);
     expect(report.body.data.series).toHaveLength(1);
+    if (row.paymentMethod === "COD") {
+      expect(row.codFee).toBe((Number(row.grossProductSales) * 0.01).toFixed(2));
+    }
     const csv = await shop.agent
       .get(`${API}/seller/earnings-report/export?from=${today}&to=${today}`)
       .expect(200);
     expect(csv.text).toContain("grossProductSales");
     expect(csv.text).toContain(row.shopOrderNumber);
+  });
+
+  it("shows return loss for a picked-up failed parcel without a ledger entry", async () => {
+    const shop = await createShop();
+    await connect(shop.agent);
+    const order = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const shipped = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: order.shopOrderId },
+    });
+    setParcelStatus(fake.state, shipped.courierInvoice!, "cancelled");
+    await app.get(CourierSyncService).pollOrder(order.shopOrderId);
+    const failed = await prisma.shopOrder.findUniqueOrThrow({
+      where: { id: order.shopOrderId },
+    });
+    expect(failed.status).toBe("FAILED_DELIVERY");
+    expect(failed.pickedUpAt).not.toBeNull();
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const report = await shop.agent
+      .get(`${API}/seller/earnings-report?from=${today}&to=${today}`)
+      .expect(200);
+    expect(report.body.data.rows).toHaveLength(0);
+    expect(report.body.data.returnLosses).toHaveLength(1);
+    expect(report.body.data.returnLosses[0].shopOrderId).toBe(order.shopOrderId);
+    expect(report.body.data.returnLosses[0].courierCharge).toBeDefined();
+    expect(report.body.data.summary.returnLossTotal).toBe(
+      report.body.data.returnLosses[0].courierCharge,
+    );
+    expect(
+      await prisma.ledgerEntry.count({
+        where: {
+          shopOrderId: order.shopOrderId,
+          type: { in: ["ADJUSTMENT_DEBIT", "ADJUSTMENT_CREDIT"] },
+        },
+      }),
+    ).toBe(0);
   });
 
   it("caches Steadfast stats without blocking the page", async () => {

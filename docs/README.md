@@ -23,6 +23,7 @@ Canonical docs for the backend repo (`feature/payments`). Documentation lives on
 | `payments/PAYMENTS_MASTER_PROMPT.md` | Canonical payments/settings/settlement master spec | backend | 2026-11-18 |
 | `payments/design.md` | Payments design note + amendments A1–A9 + owner decisions | backend | 2026-11-18 |
 | `payments/api.md` | Manual Advance API contract, states, proof upload, jobs | backend | 2026-11-18 |
+| `payments/refund-policy.md` | Canonical refund/return policy table, process, customer/seller/admin flows, claims and open decisions | backend | 2026-11-30 |
 | `payments/manual-test.md` | Owner manual test script (COD + Advance + admin verify + seller gate) | backend | 2026-11-18 |
 | `payments/live-report.md` | Advance live verification report (12/12 scenarios) | backend | 2026-11-18 |
 | `settings/reference.md` | Every settings key, old hard-coded value, wiring location and guards | backend | 2026-11-18 |

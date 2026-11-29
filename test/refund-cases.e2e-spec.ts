@@ -296,6 +296,138 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     expect(paid.body.data.status).toBe("PAID");
   });
 
+  it("lets a customer request a refund, hides the amount until confirmation, and creates one courier claim", async () => {
+    const admin = await adminAgent();
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+      include: { customer: { select: { email: true } } },
+    });
+    const second = await prisma.shopOrder.create({
+      data: {
+        shopOrderNumber: `${shopOrder.shopOrderNumber}-2`,
+        orderId: order.id,
+        shopId: shopOrder.shopId,
+        status: "FAILED_DELIVERY",
+        subtotal: "1000.00",
+        deliveryCharge: "60.00",
+        total: "1060.00",
+        commissionAmount: "50.00",
+        sellerNetAmount: "950.00",
+        pickedUpAt: new Date(),
+        pickedUpSource: "COURIER_VERIFIED",
+      },
+    });
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/login`)
+      .send({ email: order.customer.email, password: "Customer1!" })
+      .expect(200);
+
+    const requested = await customer
+      .post(`${API}/refunds/cases`)
+      .set("Origin", ORIGIN)
+      .send({
+        shopOrderId: shopOrder.id,
+        reasonCode: "DAMAGED",
+        reasonText: "The plant arrived broken.",
+      })
+      .expect(201);
+    expect(requested.body.data.status).toBe("CALL_PENDING");
+    expect(requested.body.data.amountConfirmed).toBe(false);
+    expect(requested.body.data.customerRefund).toBeNull();
+    const caseId = requested.body.data.id as string;
+
+    const list = await customer
+      .get(`${API}/refunds/cases?orderId=${order.id}`)
+      .expect(200);
+    expect(list.body.data).toHaveLength(1);
+    const duplicate = await customer
+      .post(`${API}/refunds/cases`)
+      .set("Origin", ORIGIN)
+      .send({
+        shopOrderId: shopOrder.id,
+        reasonCode: "DAMAGED",
+        reasonText: "Again",
+      })
+      .expect(201);
+    expect(duplicate.body.data.id).toBe(caseId);
+
+    await admin
+      .post(`${API}/admin/refund-cases/${caseId}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Courier damaged the parcel" })
+      .expect(200);
+    const confirmed = await admin
+      .post(`${API}/admin/refund-cases/${caseId}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "COURIER", note: "Courier damaged the parcel" })
+      .expect(200);
+    expect(confirmed.body.data.claimEligible).toBe(true);
+    const visible = await customer.get(`${API}/refunds/cases/${caseId}`).expect(200);
+    expect(visible.body.data.amountConfirmed).toBe(true);
+    expect(Number(visible.body.data.customerRefund)).toBe(1060);
+    expect(visible.body.data.sellerDueAmount).toBeUndefined();
+
+    const claims = await prisma.courierClaim.findMany({
+      where: { refundCaseId: caseId },
+    });
+    expect(claims).toHaveLength(1);
+    const packet = await admin
+      .get(`${API}/admin/courier/claims/${claims[0].id}/packet`)
+      .expect(200);
+    expect(packet.body.data.emailText).toContain(order.orderNumber);
+    expect(JSON.stringify(packet.body.data)).not.toContain("secret");
+    const shop = await prisma.shop.findUniqueOrThrow({
+      where: { id: shopOrder.shopId },
+      include: {
+        sellerProfile: { include: { user: { select: { email: true } } } },
+      },
+    });
+    const sellerAgent = request.agent(server);
+    await sellerAgent
+      .post(`${API}/auth/login`)
+      .send({ email: shop.sellerProfile.user.email, password: "SellerPass1!" })
+      .expect(200);
+    const sellerClaims = await sellerAgent
+      .get(`${API}/seller/courier/claims`)
+      .expect(200);
+    expect(sellerClaims.body.data).toHaveLength(1);
+    expect(sellerClaims.body.data[0].adminNote).toBeUndefined();
+
+    const secondCase = await prisma.refundCase.create({
+      data: {
+        shopOrderId: second.id,
+        source: "ADMIN",
+        status: "CALL_PENDING",
+        cause: "UNCLASSIFIED",
+        stage: "PICKED_NOT_DELIVERED",
+        reasonCode: "CUSTOMER_RETURN",
+        reasonText: "Customer refused the COD parcel.",
+        callDueBy: new Date(),
+      },
+    });
+    await admin
+      .post(`${API}/admin/refund-cases/${secondCase.id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/refund-cases/${secondCase.id}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "CUSTOMER", note: "Customer confirmed" })
+      .expect(200);
+    const risk = await prisma.phoneRiskProfile.findFirst({
+      where: { note: { contains: "COD_REFUND_CUSTOMER" } },
+    });
+    expect(risk?.note).toContain("COD_REFUND_CUSTOMER");
+    expect(risk?.status).toBe("OK");
+    expect(
+      await prisma.courierClaim.count({ where: { shopOrderId: second.id } }),
+    ).toBe(0);
+  });
+
   it("manages holidays and previews CSV imports", async () => {
     const admin = await adminAgent();
     const created = await admin

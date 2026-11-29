@@ -27,6 +27,7 @@ export interface CourierMappingOutput {
   codCancelled: boolean;
   returnReceived: boolean;
   shippedByRealTracking: boolean;
+  cancelApprovalPending: boolean;
 }
 
 const BOOKING_CREATION_PATTERN = /consignment created/i;
@@ -45,6 +46,7 @@ export function mapCourierStatus(input: CourierMappingInput): CourierMappingOutp
     codCancelled: false,
     returnReceived: false,
     shippedByRealTracking: false,
+    cancelApprovalPending: false,
   };
   const returnReceived =
     raw === "cancelled_return_received" ||
@@ -66,7 +68,12 @@ export function mapCourierStatus(input: CourierMappingInput): CourierMappingOutp
     result.transitions = maybeShippedFromTracking(input, result);
     return result;
   }
-  if (raw === "delivered_approval_pending" || raw === "partial_delivered_approval_pending" || raw === "cancelled_approval_pending") {
+  if (
+    raw === "delivered_approval_pending" ||
+    raw === "partial_delivered_approval_pending" ||
+    raw === "cancelled_approval_pending"
+  ) {
+    result.cancelApprovalPending = raw === "cancelled_approval_pending";
     return result;
   }
   if (raw === "hold") {

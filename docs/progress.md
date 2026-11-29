@@ -1058,3 +1058,42 @@ not implemented in this pass.
   only); the old refund screens are guarded but not replaced; Part 2 (E-H) was not started.
 - **Not run:** real bKash refund; a production/production-like concurrency load test beyond the
   two-request e2e race.
+
+## 2026-11-30 Refund and return policy, Part 2 (E-H)
+
+- Added customer refund requests (`GET/POST /refunds/cases`, `GET /refunds/cases/:id`). The API
+  checks ownership, allows advance cancelled/failed and delivered-in-window orders, creates one
+  `CALL_PENDING`/`UNCLASSIFIED` case, and hides amounts until confirmation. The order page now shows
+  the request form and a plain-language timeline; the tracking block shows the prepaid OTP notice or
+  the COD full-payment note.
+- Added the additive `CourierClaim` model/enums and admin/seller APIs. COURIER-caused claim-eligible
+  refund cases create one claim automatically; admins can also create one. The packet includes order,
+  invoice, consignment/tracking, booking/pickup times, verified tracking, COD/declared amount, items,
+  photos, and ready-to-copy English email text. Recovered compensation is informational only.
+- Seller due creation now notifies the seller at Mark paid (not at confirmation). COD risk marks are
+  applied only from a classified COD `CUSTOMER` case; the automatic courier-cancelled soft note was
+  removed.
+- Added the return-loss section to the seller earnings report and changed the COD fee estimate to
+  `courier.cod.feePercent × (COD amount - delivery charge)`.
+- Added `courier.cancelApprovalPendingHours` (48, 6-168), immediate seller notification for verified
+  `cancelled_approval_pending`/`cancel_request`, and one delayed
+  `COURIER_CANCEL_APPROVAL_PENDING` admin issue. The order state never changes. `courier.refundSlaDays`
+  is now unwired in Settings and documented as legacy.
+- Migration `20261130030000_refund_part2_claims_cancel_approval`; both databases report 38
+  migrations up to date.
+- **Verification actually run:** backend typecheck/lint+secret check green; unit **53 suites / 365
+  tests**; full e2e in four slices **29 suites / 239 passed / 3 skipped** (the single 40-minute
+  full-suite command timed out without a final summary, so the same suites were rerun in slices);
+  refund cases **5/5** including customer request, claim, packet and seller claim list; courier
+  cancellation/return-loss tests **2/2**. Frontend typecheck/lint green (0 errors, 12 warnings);
+  Vitest **33 files / 122 tests**; `.next-test` build and bundle check green; Playwright
+  `refund-part2` **4/4** and `refund-workbench` **4/4** at 1280/360 in English/Bengali with axe,
+  overflow and console checks.
+- **Not run:** real Steadfast OTP/cancellation-approval/loss checks and a real bKash refund; seller
+  claim card and return-loss UI were not browser-driven (backend e2e covers their data/endpoints).
+- **Unintended data mutation:** a temporary stock-replenishment helper was first run without the
+  test env file and used the dev `.env`; it set all dev product variants to stock 50, all products
+  active/in stock, and cleared dev shop dues-visibility fields. This was not intentional and cannot
+  be reconstructed from the repo. The owner must restore the dev database from a Neon backup or
+  reseed the affected catalog/shop fields. Test DB was subsequently reset and seeded; no production
+  data was touched.

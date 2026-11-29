@@ -16,6 +16,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { SellerApprovedGuard } from "../../common/guards/seller-approved.guard";
 import { Role } from "../../generated/prisma/enums";
+import { CourierClaimService } from "./courier-claim.service";
 import { CourierConnectionService } from "./courier-connection.service";
 import { CourierStatsService } from "./courier-stats.service";
 import { SaveCourierConnectionDto, SavePickupDto } from "./dto/courier.dto";
@@ -29,6 +30,7 @@ export class SellerCourierController {
   constructor(
     private readonly connections: CourierConnectionService,
     private readonly stats: CourierStatsService,
+    private readonly claims: CourierClaimService,
   ) {}
 
   @Get()
@@ -41,6 +43,12 @@ export class SellerCourierController {
   @ApiOperation({ summary: "Cached Steadfast outcome stats (10 minutes, never blocking)" })
   statsForSeller(@CurrentUser("id") userId: string) {
     return this.statsForUser(userId);
+  }
+
+  @Get("claims")
+  @ApiOperation({ summary: "Read-only courier claim status for this seller" })
+  claimsForSeller(@CurrentUser("id") userId: string) {
+    return this.claims.listForSeller(userId);
   }
 
   @Put("connection")

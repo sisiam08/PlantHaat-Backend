@@ -16,8 +16,11 @@ import type {
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { WorkingDayService } from "../calendar/working-day.service";
+import { CodRiskService } from "../cod-risk/cod-risk.service";
+import { CourierClaimService } from "../courier/courier-claim.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { SettingsService } from "../settings/settings.service";
 import {
   RefundPolicyService,
   type RefundPaymentMethod,
@@ -28,6 +31,21 @@ import { SettingsReauthService } from "../settings/settings-reauth.service";
 
 const ACTIVE_STATUSES: RefundCaseStatus[] = ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"];
 const POLICY_CAUSES = ["CUSTOMER", "SELLER", "COURIER"] as const;
+
+const CUSTOMER_CASE_INCLUDE = {
+  shopOrder: {
+    select: {
+      id: true,
+      shopOrderNumber: true,
+      status: true,
+      total: true,
+      deliveryCharge: true,
+      order: { select: { id: true, orderNumber: true, paymentMethod: true } },
+    },
+  },
+} satisfies Prisma.RefundCaseInclude;
+
+type CustomerCaseRow = Prisma.RefundCaseGetPayload<{ include: typeof CUSTOMER_CASE_INCLUDE }>;
 
 function maskPhone(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -48,6 +66,9 @@ export class RefundCaseService {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly reauth: SettingsReauthService,
+    private readonly settings: SettingsService,
+    private readonly codRisk: CodRiskService,
+    private readonly claims: CourierClaimService,
   ) {}
 
   async list(query: {
@@ -129,6 +150,175 @@ export class RefundCaseService {
       page,
       limit,
     );
+  }
+
+  async customerList(
+    customerId: string,
+    query: { orderId?: string; shopOrderId?: string; page?: number; limit?: number },
+  ) {
+    await this.adoptExisting();
+    const { page, limit, skip } = resolvePagination(query);
+    const where: Prisma.RefundCaseWhereInput = {
+      shopOrder: {
+        order: { customerId },
+        ...(query.shopOrderId ? { id: query.shopOrderId } : {}),
+        ...(query.orderId ? { orderId: query.orderId } : {}),
+      },
+    };
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.refundCase.findMany({
+        where,
+        include: CUSTOMER_CASE_INCLUDE,
+        orderBy: { requestedAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      this.prisma.refundCase.count({ where }),
+    ]);
+    return paginate(
+      rows.map((row) => this.customerView(row)),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  async customerDetail(id: string, customerId: string) {
+    const row = await this.prisma.refundCase.findFirst({
+      where: { id, shopOrder: { order: { customerId } } },
+      include: CUSTOMER_CASE_INCLUDE,
+    });
+    if (!row) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
+    return this.customerView(row);
+  }
+
+  async createCustomerRequest(
+    customerId: string,
+    input: { shopOrderId: string; reasonCode: string; reasonText: string },
+    actor: AuthenticatedUser,
+    meta: RequestMeta,
+  ) {
+    await this.adoptExisting();
+    const shopOrder = await this.prisma.shopOrder.findFirst({
+      where: { id: input.shopOrderId, order: { customerId } },
+      include: {
+        order: { select: { customerId: true, paymentMethod: true } },
+        refundCases: { orderBy: { createdAt: "desc" }, take: 1 },
+      },
+    });
+    if (!shopOrder) throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
+    const existing = shopOrder.refundCases[0];
+    if (existing) return this.customerDetail(existing.id, customerId);
+
+    const paymentMethod = shopOrder.order.paymentMethod;
+    const refundable =
+      (paymentMethod === "ADVANCE" &&
+        (shopOrder.status === "CANCELLED" || shopOrder.status === "FAILED_DELIVERY")) ||
+      shopOrder.status === "DELIVERED";
+    if (!refundable) {
+      throw AppException.badRequest(
+        ErrorCode.REFUND_REQUEST_NOT_ALLOWED,
+        "This order is not eligible for a refund request",
+      );
+    }
+    if (shopOrder.status === "DELIVERED") {
+      const windowHours = await this.settings.getNumber("return.windowHours");
+      if (
+        !shopOrder.deliveredAt ||
+        Date.now() > shopOrder.deliveredAt.getTime() + windowHours * 3_600_000
+      ) {
+        throw AppException.badRequest(
+          ErrorCode.REFUND_WINDOW_CLOSED,
+          "The refund request window has closed",
+        );
+      }
+    }
+    const reasonText = input.reasonText.trim();
+    if (reasonText.length < 3) {
+      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "A reason is required");
+    }
+
+    const requestedAt = new Date();
+    const deadlines = await this.workingDays.requestDeadlines(requestedAt);
+    const obligation = await this.prisma.refundObligation.findFirst({
+      where: {
+        shopOrderId: shopOrder.id,
+        status: { in: ["REFUND_REQUIRED", "REFUND_PAYABLE"] },
+        refundCase: null,
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    const legacyRefund = await this.prisma.refund.findFirst({
+      where: {
+        shopOrderId: shopOrder.id,
+        status: { in: ["REQUESTED", "APPROVED"] },
+        refundCase: null,
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    const created = await this.prisma.refundCase.create({
+      data: {
+        shopOrderId: shopOrder.id,
+        refundObligationId: obligation?.id ?? null,
+        refundId: legacyRefund?.id ?? null,
+        source: "CUSTOMER_REQUEST",
+        status: "CALL_PENDING",
+        cause: "UNCLASSIFIED",
+        reasonCode: input.reasonCode,
+        reasonText,
+        stage: this.stageFor(shopOrder),
+        requestedAt,
+        callDueBy: deadlines.callDueBy,
+      },
+      include: CUSTOMER_CASE_INCLUDE,
+    });
+    await this.audit.record({
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: "refund.case.requested",
+      entityType: "RefundCase",
+      entityId: created.id,
+      after: {
+        source: "CUSTOMER_REQUEST",
+        reasonCode: input.reasonCode,
+        shopOrderId: shopOrder.id,
+      },
+      ...meta,
+    });
+    return this.customerView(created);
+  }
+
+  private customerView(row: CustomerCaseRow) {
+    const amountConfirmed = ["CONFIRMED", "PAYABLE", "PAID"].includes(row.status);
+    return {
+      id: row.id,
+      status: row.status,
+      requestedAt: row.requestedAt,
+      callDueBy: row.callDueBy,
+      confirmedAt: row.confirmedAt,
+      payDueBy: row.payDueBy,
+      paidAt: row.paidAt,
+      reasonCode: row.reasonCode,
+      reasonText: row.reasonText,
+      rejectionReason: row.status === "REJECTED" ? row.confirmationNote : null,
+      amountConfirmed,
+      customerRefund: amountConfirmed ? row.customerRefund.toFixed(2) : null,
+      productRefund: amountConfirmed ? row.productRefund.toFixed(2) : null,
+      deliveryRefunded: amountConfirmed ? row.deliveryRefunded.toFixed(2) : null,
+      deliveryKeptForSeller: amountConfirmed ? row.deliveryKeptForSeller.toFixed(2) : null,
+      shopOrder: {
+        id: row.shopOrder.id,
+        shopOrderNumber: row.shopOrder.shopOrderNumber,
+        status: row.shopOrder.status,
+        total: row.shopOrder.total.toFixed(2),
+        deliveryCharge: row.shopOrder.deliveryCharge.toFixed(2),
+        paymentMethod: row.shopOrder.order.paymentMethod,
+        orderId: row.shopOrder.order.id,
+        orderNumber: row.shopOrder.order.orderNumber,
+      },
+    };
   }
 
   async detail(id: string) {
@@ -240,8 +430,18 @@ export class RefundCaseService {
         calls: { take: 1 },
         shopOrder: {
           include: {
-            order: { select: { paymentMethod: true, customerId: true } },
-            shop: { select: { sellerProfileId: true } },
+            order: {
+              select: {
+                id: true,
+                paymentMethod: true,
+                customerId: true,
+                contactPhone: true,
+                shippingDistrictId: true,
+                shippingArea: true,
+                shippingAddressLine: true,
+              },
+            },
+            shop: { select: { sellerProfileId: true, sellerProfile: { select: { userId: true } } } },
           },
         },
       },
@@ -398,8 +598,18 @@ export class RefundCaseService {
       type: "ORDER_STATUS_CHANGED",
       title: "Refund confirmed",
       body: "Your refund has been confirmed and will be paid within 2 working days.",
-      data: { refundCaseId: id, status: "PAYABLE" },
+      data: { refundCaseId: id, orderId: row.shopOrder.order.id, status: "PAYABLE" },
     });
+    if (input.cause === "COURIER") {
+      await this.claims.ensureForRefundCase(id, actor.id);
+    }
+    if (policy.riskMark && paymentMethod === "COD") {
+      await this.codRisk.recordRefundCustomerCause(
+        row.shopOrder.order.contactPhone,
+        this.addressFingerprint(row.shopOrder.order),
+        id,
+      );
+    }
     return this.detail(id);
   }
 
@@ -541,6 +751,45 @@ export class RefundCaseService {
       },
       ...meta,
     });
+    const paidRow = await this.prisma.refundCase.findUnique({
+      where: { id },
+      select: {
+        customerRefund: true,
+        sellerDueAmount: true,
+        reasonText: true,
+        shopOrder: {
+          select: {
+            id: true,
+            shopOrderNumber: true,
+            shop: { select: { sellerProfile: { select: { userId: true } } } },
+            order: { select: { id: true, customerId: true } },
+          },
+        },
+      },
+    });
+    if (paidRow?.customerRefund.gt(0)) {
+      await this.notifications.create({
+        userId: paidRow.shopOrder.order.customerId,
+        type: "ORDER_STATUS_CHANGED",
+        title: "Refund paid",
+        body: `Your refund for order ${paidRow.shopOrder.shopOrderNumber} has been marked paid.`,
+        data: { refundCaseId: id, orderId: paidRow.shopOrder.order.id, status: "PAID" },
+      });
+    }
+    if (paidRow?.sellerDueAmount.gt(0)) {
+      await this.notifications.create({
+        userId: paidRow.shopOrder.shop.sellerProfile.userId,
+        type: "ORDER_STATUS_CHANGED",
+        title: "Refund due created",
+        body: `A refund due of BDT ${paidRow.sellerDueAmount.toFixed(2)} was created for order ${paidRow.shopOrder.shopOrderNumber}: ${paidRow.reasonText ?? "refund paid to the customer"}`,
+        data: {
+          refundCaseId: id,
+          shopOrderId: paidRow.shopOrder.id,
+          sellerDueAmount: paidRow.sellerDueAmount.toFixed(2),
+          reasonText: paidRow.reasonText,
+        },
+      });
+    }
     return this.detail(id);
   }
   async reject(
@@ -684,6 +933,18 @@ export class RefundCaseService {
       pickedUpSource: row.shopOrder.pickedUpSource ?? null,
       actualCourierCharge: null,
     };
+  }
+
+  private addressFingerprint(order: {
+    shippingDistrictId: number;
+    shippingArea: string;
+    shippingAddressLine: string;
+  }): string {
+    return this.codRisk.fingerprint({
+      districtId: order.shippingDistrictId,
+      area: order.shippingArea,
+      addressLine: order.shippingAddressLine,
+    });
   }
 
   private async sellerCredit(sellerProfileId: string, shopOrderId: string) {

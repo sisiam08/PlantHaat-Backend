@@ -318,3 +318,34 @@ picked up by the release job because they have no `releaseAt`; their history sta
 - **Migrations:** `20261130010000_refund_case_money_hardening` adds the pickup source and ledger
   reason fields; `20261130010500_cod_refunds_paid_account` adds the COD account value. Both are
   additive and applied on dev and test.
+
+## Refund and return policy, Part 2 (2026-11-30)
+
+- **Customer requests:** `GET/POST /refunds/cases` lets an owning customer request a refund for an
+  advance order that is cancelled/failed, or any delivered order inside the return window. Cases
+  start `CALL_PENDING` / `UNCLASSIFIED`; the customer sees "to be confirmed" until confirmation and
+  never sees seller fees, dues or internal causes. The order page timeline uses the stored
+  `callDueBy`/`payDueBy` dates and the tracking panel shows the prepaid OTP or COD full-payment note.
+- **Courier claims:** `CourierClaim` is additive (`OPEN → SUBMITTED → SETTLED|REJECTED`). A
+  COURIER-caused, claim-eligible refund case creates one claim automatically (unique by
+  `refundCaseId`); admins can also open one manually. The packet is server-built from the order,
+  invoice/consignment/tracking, COD or declared amount, items, delivery proof/complaint photos and
+  verified tracking. Recovered compensation is informational; no ledger entry is posted. Sellers see
+  a read-only claim list and the `sellerNote`, not the internal note.
+- **Due notifications:** the seller is notified when Mark paid actually creates a due, using the
+  mandatory ledger reason. Confirmation no longer sends a premature due notification.
+- **Return loss:** the earnings report has a separate information-only return-loss section for
+  picked-up `FAILED_DELIVERY`/`CANCELLED` orders. It uses the matched payout charge, the
+  webhook/poll-reported charge, or the delivery charge as an estimate, and posts nothing.
+- **COD fee:** the report estimates the Steadfast COD fee on `COD amount − delivery charge`, matching
+  the published terms; labels stay estimate/match based on payout matching.
+- **COD risk:** the automatic courier-cancelled soft note was removed. A classified COD `CUSTOMER`
+  cause now applies the soft `COD_REFUND_CUSTOMER` note; it never changes the risk status.
+- **Cancellation approval:** verified `cancelled_approval_pending` or a `cancel_request` webhook hint
+  notifies the seller immediately and records `courierCancelApprovalPendingAt` without changing the
+  order. `courier.cancelApprovalPendingHours` (48, 6-168) controls one delayed
+  `COURIER_CANCEL_APPROVAL_PENDING` admin issue. `courier.refundSlaDays` is now unwired in Settings
+  and documented as superseded by the calendar deadlines.
+- **Migration:** `20261130030000_refund_part2_claims_cancel_approval` adds the claim model/enums,
+  `CUSTOMER_REQUEST` source, the cancellation-approval fields and the new issue type. It is
+  additive; both databases report 38 migrations up to date.

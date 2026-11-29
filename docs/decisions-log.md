@@ -616,3 +616,26 @@
 - **Pickup source is a fact, not an inference at payment time.** Only a verified courier option
   confirms `COURIER_VERIFIED`; manual seller shipment records `SELLER_DECLARED`. No historical
   backfill invents a source.
+
+## 2026-11-30 Refund Part 2 decisions
+
+- **Customer requests are their own source.** A customer-created case uses
+  `RefundCaseSource.CUSTOMER_REQUEST`, starts `CALL_PENDING`/`UNCLASSIFIED`, and is idempotent by
+  returning the latest existing case for that shop order. The backend, not the button, enforces the
+  return window and ownership.
+- **Customer-visible facts are deliberately narrow.** The customer view exposes the status, call/pay
+  dates, confirmed product/delivery split and rejection reason, but never seller dues, fees or the
+  internal cause before classification. Amounts are `null` until confirmation.
+- **Claims are information cases, not ledger entries.** `CourierClaim` is unique by `refundCaseId`,
+  defaults to `OTHER` when auto-created, and recovered compensation is recorded for reporting only.
+  Steadfast pays the merchant directly, so no ledger batch is posted.
+- **Due notification moved to payment.** The seller is notified when `postRefundCasePaid` actually
+  creates the due, with the mandatory reason text; confirmation no longer claims a due exists.
+- **COD risk is classification-driven.** The automatic soft mark on a verified courier cancellation
+  was removed. Only a classified COD `CUSTOMER` case writes the soft `COD_REFUND_CUSTOMER` note; it
+  never changes the profile status and remains dismissible.
+- **Cancellation approval is a signal, not a transition.** Verified `cancelled_approval_pending` or
+  `cancel_request` sets `courierCancelApprovalPendingAt`, notifies the seller once, and leaves the
+  order unchanged. The delayed admin issue is deduped by the open issue check.
+- **`courier.refundSlaDays` is legacy.** It stays readable for old rows but is hidden from Settings;
+  new deadlines are the working-day calendar fields on `RefundCase`.

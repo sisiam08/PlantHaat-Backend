@@ -117,6 +117,9 @@ export class CourierSyncService {
         await this.finishWebhookEvent(event.id, "ORDER_NOT_FOUND");
         return;
       }
+      if (type === "cancel_request") {
+        await this.markCancelApprovalPending(shopOrder.id, event.connection.id);
+      }
       await this.jobs.enqueue(
         "POLL_ORDER",
         { shopOrderId: shopOrder.id },
@@ -446,6 +449,10 @@ export class CourierSyncService {
       tracking,
     });
 
+    if (mapped.cancelApprovalPending) {
+      await this.markCancelApprovalPending(shopOrder.id, connectionId);
+    }
+
     for (const status of mapped.transitions) {
       await this.orders.applyCourierTransition(shopOrder.id, status, {
         note: `Steadfast: ${input.rawStatus}`,
@@ -559,6 +566,62 @@ export class CourierSyncService {
         return;
       }
       throw error;
+    }
+  }
+
+  private async markCancelApprovalPending(
+    shopOrderId: string,
+    connectionId: string | null,
+  ): Promise<void> {
+    const shopOrder = await this.prisma.shopOrder.findUnique({
+      where: { id: shopOrderId },
+      select: {
+        id: true,
+        shopOrderNumber: true,
+        status: true,
+        courierCancelApprovalPendingAt: true,
+        shop: { select: { sellerProfile: { select: { userId: true } } } },
+      },
+    });
+    if (!shopOrder || TERMINAL_STATUSES.includes(shopOrder.status)) return;
+    if (shopOrder.courierCancelApprovalPendingAt) return;
+    const now = new Date();
+    await this.prisma.shopOrder.update({
+      where: { id: shopOrderId },
+      data: {
+        courierCancelApprovalPendingAt: now,
+        courierCancelApprovalNotifiedAt: now,
+      },
+    });
+    await this.notifications.create({
+      userId: shopOrder.shop.sellerProfile.userId,
+      type: "ORDER_STATUS_CHANGED",
+      title: "Steadfast cancellation needs approval",
+      body: `Approve the cancellation for ${shopOrder.shopOrderNumber} in your Steadfast panel so the parcel can return.`,
+      data: { shopOrderId, connectionId, issueType: "COURIER_CANCEL_APPROVAL_PENDING" },
+    });
+  }
+
+  async alertCancelApprovalPending(): Promise<void> {
+    const hours = await this.settings.getNumber("courier.cancelApprovalPendingHours");
+    const cutoff = new Date(Date.now() - hours * 3_600_000);
+    const rows = await this.prisma.shopOrder.findMany({
+      where: {
+        courierCancelApprovalPendingAt: { lte: cutoff },
+        status: { notIn: TERMINAL_STATUSES },
+      },
+      select: {
+        id: true,
+        shopOrderNumber: true,
+        courierCancelApprovalPendingAt: true,
+      },
+      take: 100,
+    });
+    for (const row of rows) {
+      await this.createIssue(row.id, null, "COURIER_CANCEL_APPROVAL_PENDING", {
+        pendingSince: row.courierCancelApprovalPendingAt?.toISOString() ?? null,
+        shopOrderNumber: row.shopOrderNumber,
+      });
     }
   }
 

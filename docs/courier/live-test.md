@@ -81,3 +81,25 @@ Use only after the owner's Steadfast account is out of "booking on hold".
    mark it delivered with the normal proof and that Admin > Courier has `COURIER_FALLBACK_USED`.
 5. If Steadfast later reports a different terminal status, confirm `COURIER_CONFLICT` is opened and
    nothing is reversed automatically.
+
+## Refund and return policy checks (Part 2)
+
+1. **Prepaid OTP:** deliver an advance parcel. Confirm whether Steadfast actually sends an OTP to the
+   customer and whether the rider asks for it. The customer tracking page currently shows the owner
+   wording "At delivery you will receive an OTP on your phone; give it to the delivery person." Change
+   that copy only after this check.
+2. **Cancellation approval:** cancel a booked parcel from the Steadfast panel so it shows an
+   approval-pending state. Confirm the seller receives one notification asking them to approve the
+   cancellation, the order status does not change, and after the configured hours Admin > Courier has
+   one `COURIER_CANCEL_APPROVAL_PENDING` issue.
+3. **Booked but not picked up:** cancel a booked parcel before pickup. Record whether Steadfast bills
+   any charge. The policy currently treats it as not handed over and adds no courier charge.
+4. **Customer cause end to end:** use a paid advance order, classify a customer cause, confirm the
+   call, and check that the customer page shows "to be confirmed" before confirmation and the final
+   product/delivery breakdown after it. Mark paid with a TrxID and check the customer notification.
+5. **Claim packet:** classify a courier-caused failed pickup, open Admin > Courier > Courier claims,
+   print the packet, download the CSV, copy the email text, and confirm it contains the invoice,
+   consignment, tracking history and amounts but no secret. The seller sees the claim status and note.
+6. **Return loss:** open the seller earnings report for a picked-up failed/cancelled parcel. Confirm
+   the separate return-loss section shows the matched/payout charge when available and an estimate
+   otherwise, and that the seller ledger has no return-loss entry.

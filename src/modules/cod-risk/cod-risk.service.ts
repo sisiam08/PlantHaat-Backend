@@ -133,6 +133,38 @@ export class CodRiskService {
     }
   }
 
+  /**
+   * A refund classified as CUSTOMER on a failed COD parcel is a soft risk mark.
+   * It never changes the profile status; the admin can dismiss the note.
+   */
+  async recordRefundCustomerCause(
+    phone: string | null | undefined,
+    addressFingerprint: string | null,
+    refundCaseId: string,
+  ): Promise<void> {
+    const phoneNormalized = this.normalize(phone);
+    if (!phoneNormalized) return;
+    const note = `COD_REFUND_CUSTOMER ${refundCaseId}`;
+    try {
+      await this.prisma.phoneRiskProfile.upsert({
+        where: { phoneNormalized },
+        update: { note, addressFingerprint },
+        create: {
+          phoneNormalized,
+          note,
+          addressFingerprint,
+          status: "OK",
+        },
+      });
+    } catch (error) {
+      this.logger.debug(
+        `Could not record refund risk for ${phoneNormalized}: ${
+          error instanceof Error ? error.message : "unknown"
+        }`,
+      );
+    }
+  }
+
   async recordFailure(
     phone: string | null | undefined,
     addressFingerprint: string | null,

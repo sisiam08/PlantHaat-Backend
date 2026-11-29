@@ -122,7 +122,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "delivery.variance.alertAboveBdt", type: "number", default: 20, group: "delivery", labelEn: "Delivery variance alert above (BDT)", labelBn: "ডেলিভারি ভ্যারিয়েন্স সতর্কতা (টাকা)", helpEn: "Notify once per lane per week when at least 10 delivered orders in 30 days average more than this above the quote. 0 disables.", helpBn: "৩০ দিনে অন্তত ১০টি ডেলিভারির গড় কোটের চেয়ে এই পরিমাণ বেশি হলে প্রতি লেনে সপ্তাহে একবার জানায়। ০ বন্ধ করে।", wired: true },
   { key: "courier.pickupDelayHours", type: "number", default: 48, group: "courier", labelEn: "Pickup delay alert (hours)", labelBn: "পিকআপ বিলম্ব সতর্কতা (ঘণ্টা)", helpEn: "Notify the seller and open PICKUP_DELAYED when a booked parcel is still PACKED with no real tracking after this many hours. 6-168.", helpBn: "বুক করা পার্সেল এত ঘণ্টা পরেও PACKED এবং প্রকৃত ট্র্যাকিং না থাকলে বিক্রেতাকে জানানো হয়। ৬-১৬৮।", wired: true },
   { key: "courier.lostFallbackHours", type: "number", default: 24, group: "courier", labelEn: "Lost-connection fallback (hours)", labelBn: "সংযোগ হারানোর ফলব্যাক (ঘণ্টা)", helpEn: "After the connection has not been ACTIVE this long, a BOOKED parcel can be completed manually by the seller. 1-168 hours.", helpBn: "সংযোগ এতক্ষণ ACTIVE না থাকলে বিক্রেতা BOOKED পার্সেল ম্যানুয়ালি সম্পন্ন করতে পারবেন। ১-১৬৮ ঘণ্টা।", wired: true },
-  { key: "courier.refundSlaDays", type: "number", default: 3, group: "courier", labelEn: "Courier refund SLA (days)", labelBn: "কুরিয়ার রিফান্ড SLA (দিন)", helpEn: "Open an admin issue when a courier-failed advance refund obligation is still unprocessed after this many days. 1-30.", helpBn: "কুরিয়ার-ব্যর্থ অ্যাডভান্স রিফান্ড এই দিন পরেও অপ্রক্রিয়াকৃত থাকলে অ্যাডমিন ইস্যু খোলে। ১-৩০।", wired: true },
+  { key: "courier.refundSlaDays", type: "number", default: 3, group: "courier", labelEn: "Courier refund SLA (days)", labelBn: "কুরিয়ার রিফান্ড SLA (দিন)", helpEn: "Open an admin issue when a courier-failed advance refund obligation is still unprocessed after this many days. 1-30.", helpBn: "কুরিয়ার-ব্যর্থ অ্যাডভান্স রিফান্ড এই দিন পরেও অপ্রক্রিয়াকৃত থাকলে অ্যাডমিন ইস্যু খোলে। ১-৩০।", wired: false },
   { key: "calendar.weeklyOffDays", type: "string", default: "5,6", group: "payments", labelEn: "Weekly off days (0=Sun..6=Sat)", labelBn: "সাপ্তাহিক বন্ধ (০=রবি..৬=শনি)", helpEn: "Comma-separated day numbers excluded from refund deadlines. Default Friday and Saturday.", helpBn: "কমা দিয়ে আলাদা দিনের সংখ্যা; রিফান্ড ডেডলাইনে বাদ যায়। ডিফল্ট শুক্র ও শনি।", wired: true },
   { key: "refund.confirmCallWorkingDays", type: "number", default: 4, group: "payments", labelEn: "Confirm-call deadline (working days)", labelBn: "কনফার্ম কল ডেডলাইন (কর্মদিবস)", helpEn: "Staff must phone the customer within this many working days of the request. 1-15.", helpBn: "অনুরোধের পর এই কর্মদিবসের মধ্যে স্টাফকে কাস্টমারকে ফোন করতে হবে। ১-১৫।", wired: true },
   { key: "refund.payAfterConfirmWorkingDays", type: "number", default: 2, group: "payments", labelEn: "Pay-after-confirm deadline (working days)", labelBn: "কনফার্মের পর পেমেন্ট ডেডলাইন (কর্মদিবস)", helpEn: "Refund must be paid within this many working days after confirmation. 1-15.", helpBn: "কনফার্মের পর এই কর্মদিবসের মধ্যে রিফান্ড পরিশোধ করতে হবে। ১-১৫।", wired: true },
@@ -132,6 +132,7 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "courier.webhookRatePerMinute", type: "number", default: 120, group: "courier", labelEn: "Webhook events per connection/minute", labelBn: "প্রতি সংযোগে প্রতি মিনিটে ওয়েবহুক ইভেন্ট", helpEn: "Cap stored webhook events per connection. 10-1000.", helpBn: "প্রতি সংযোগে সংরক্ষিত ওয়েবহুক ইভেন্টের সীমা। ১০-১০০০।", wired: true },
   { key: "courier.pickup.defaultEstimate", type: "number", default: 1, group: "courier", labelEn: "Default pickup estimate", labelBn: "ডিফল্ট পিকআপ সংখ্যা", helpEn: "Fallback estm_qty when the shop has no other PACKED parcels.", helpBn: "দোকানে অন্য প্যাকড পার্সেল না থাকলে estm_qty এর ডিফল্ট।", wired: false },
   { key: "delivery.quote.staleDays", type: "number", default: 30, group: "delivery", labelEn: "Quote stale window (days)", labelBn: "কোটেশন পুরনো সময় (দিন)", helpEn: "A stale quote may be shown for this long, and is always preferred over the fallback.", helpBn: "পুরনো কোটেশন এই সময় পর্যন্ত দেখানো যায়, এবং ফ্যালব্যাকের চেয়ে সবসময় অগ্রাধিকার পায়।", wired: true },
+  { key: "courier.cancelApprovalPendingHours", type: "number", default: 48, group: "courier", labelEn: "Cancellation approval pending alert (hours)", labelBn: "বাতিল অনুমোদনের অপেক্ষা সতর্কতা (ঘণ্টা)", helpEn: "Notify the seller at once and open one admin issue when a Steadfast cancellation request is still awaiting merchant approval after this many hours. 6-168.", helpBn: "স্টেডফাস্ট বাতিল অনুরোধ এই সময়ের বেশি অনুমোদনের অপেক্ষায় থাকলে বিক্রেতাকে জানান এবং একটি অ্যাডমিন ইস্যু খুলুন। 6-168।", wired: true },
 ];
 
 export const SETTING_DEFAULTS = Object.fromEntries(
@@ -348,6 +349,12 @@ export function validateSettingValue(key: string, value: unknown): void {
     }
     if (key === "courier.refundSlaDays" && (value < 1 || value > 30 || !Number.isInteger(value))) {
       throw new SettingValidationError("Courier refund SLA must be a whole number 1-30 days");
+    }
+    if (
+      key === "courier.cancelApprovalPendingHours" &&
+      (value < 6 || value > 168 || !Number.isInteger(value))
+    ) {
+      throw new SettingValidationError("Cancellation approval alert must be a whole number 6-168 hours");
     }
     if (
       (key === "courier.webhookRetentionDays" || key === "courier.attemptRetentionDays") &&

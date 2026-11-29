@@ -217,7 +217,8 @@ were already the intended ranges; verification added range tests rather than cha
 | Key | Default | Folder | Notes |
 |---|---:|---|---|
 | `courier.lostFallbackHours` | 24 | courier | Whole hours 1-168. A connected BOOKED parcel can use the seller's normal manual DELIVERED/FAILED actions only after the connection has not been ACTIVE for this long. ACTIVE connections still block seller completion. Every fallback completion opens `COURIER_FALLBACK_USED`; a later contradicting terminal courier signal opens `COURIER_CONFLICT` without reversing anything. |
-| `courier.refundSlaDays` | 3 | courier | Whole days 1-30. A courier-failed advance refund obligation still open after this many days opens one `COURIER_REFUND_OVERDUE` admin issue and notification. No money moves automatically. |
+| `courier.refundSlaDays` | 3 | courier | **Unwired/legacy** (hidden in Settings). Kept readable for historical courier-failed rows; new refund cases use the calendar-based deadlines. |
+| `courier.cancelApprovalPendingHours` | 48 | courier | Whole hours 6-168. When a Steadfast cancellation request is still awaiting merchant approval after this long, open one `COURIER_CANCEL_APPROVAL_PENDING` admin issue. The seller is notified immediately on first detection. |
 | `courier.webhookRetentionDays` | 90 | courier | Whole days 1-3650. Daily/startup purge removes processed raw webhook events older than this. |
 | `courier.attemptRetentionDays` | 180 | courier | Whole days 1-3650. Daily/startup purge removes booking attempts older than this. |
 | `courier.webhookMaxAgeHours` | 24 | courier | Whole hours 1-168. Stale webhook hints older than this (or older than stored courier status time) are ignored and create no event. |

@@ -626,3 +626,62 @@ only affects future deadline calculations.
 
 Body `{ csv }` with `date,name,note` rows. Preview returns `{ rows, errors }` and never writes;
 import upserts valid rows only when the preview has no errors.
+
+## Customer refund cases (Part 2, 2026-11-30)
+
+Customer only; ownership is checked on every read/write.
+
+### `GET /refunds/cases?orderId=&shopOrderId=&page=&limit=`
+
+Returns the customer's sanitized cases. Amounts remain `null` and `amountConfirmed=false` until a
+cause is confirmed. The response has no seller due, fee or internal cause fields.
+
+### `POST /refunds/cases`
+
+Body `{ shopOrderId, reasonCode: DAMAGED|WRONG_ITEM|NOT_AS_DESCRIBED|NOT_RECEIVED|CHANGED_MIND|OTHER, reasonText }`.
+Allowed for an advance order that is `CANCELLED`/`FAILED_DELIVERY`, or a delivered order within
+`return.windowHours`. Creates or returns one `CALL_PENDING` / `UNCLASSIFIED` case with `callDueBy`.
+A duplicate request returns the existing case.
+
+### `GET /refunds/cases/:id`
+
+Returns the same sanitized shape for one owned case, including the final product/delivery breakdown
+after confirmation and the rejection reason if rejected.
+
+## Courier claims (Part 2, 2026-11-30)
+
+Admin only except the seller read-only list.
+
+### `GET /admin/courier/claims?status=&type=&q=&page=&limit=`
+
+Queue of claims with order/shop/tracking summary. `GET /admin/courier/claims/:id` returns one claim.
+
+### `POST /admin/courier/claims`
+
+Body `{ shopOrderId, type: LOST|DAMAGED|OTHER, claimedAmount, adminNote?, sellerNote? }`. Opens a
+manual claim. A COURIER-caused, claim-eligible refund case creates one automatically; the unique
+`refundCaseId` prevents duplicates.
+
+### `PATCH /admin/courier/claims/:id`
+
+Body may include `type`, `status`, `claimedAmount`, `recoveredAmount`, `adminNote`, `sellerNote`.
+Status moves `OPEN -> SUBMITTED -> SETTLED|REJECTED` only. Recovered compensation is informational and
+posts no ledger entry.
+
+### `GET /admin/courier/claims/:id/packet`
+
+Returns the printable packet: order summary, invoice, consignment, tracking code/link, booking and
+pickup times, verified tracking history, COD/declared amount, items, delivery/complaint photos and
+ready-to-copy English email text. No secret values are included.
+
+### `GET /seller/courier/claims`
+
+Read-only seller view: claim type/status, claimed/recovered amount, seller note and order numbers.
+Internal admin notes are not returned.
+
+## Cancellation approval pending (Part 2, 2026-11-30)
+
+A verified poll with `cancelled_approval_pending`, or a `cancel_request` webhook hint, notifies the
+seller once and stores `courierCancelApprovalPendingAt`; the order state never changes. After
+`courier.cancelApprovalPendingHours` (default 48, range 6-168), one
+`COURIER_CANCEL_APPROVAL_PENDING` admin issue is opened.

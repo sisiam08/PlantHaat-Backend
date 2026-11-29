@@ -1915,12 +1915,9 @@ export class OrdersService {
         addressLine: shopOrder.order.shippingAddressLine,
       });
       if (to === "FAILED_DELIVERY") {
-        if (options.softCodCancellation) {
-          await this.codRisk.recordCourierCancellation(
-            shopOrder.order.contactPhone,
-            fingerprint,
-          );
-        } else {
+        // A courier cancellation is only an unclassified signal. The COD risk
+        // mark is applied after the refund case is classified as CUSTOMER.
+        if (!options.softCodCancellation) {
           await this.codRisk.recordFailure(shopOrder.order.contactPhone, fingerprint);
         }
       } else {
