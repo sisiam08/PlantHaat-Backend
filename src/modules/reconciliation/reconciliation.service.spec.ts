@@ -8,13 +8,19 @@ type MockFn = jest.Mock<(...args: unknown[]) => Promise<unknown>>;
 const mockFn = (): MockFn => jest.fn<(...args: unknown[]) => Promise<unknown>>();
 
 function createPrismaMock() {
-  return {
+  const prisma = {
     order: { findMany: mockFn() },
     shopOrder: { findMany: mockFn(), findMany2: mockFn() },
-    ledgerEntry: { groupBy: mockFn() },
+    ledgerEntry: { groupBy: mockFn(), count: mockFn() },
     payout: { groupBy: mockFn() },
     refund: { groupBy: mockFn() },
+    paymentIntentAllocation: { findMany: mockFn() },
+    refundObligation: { findMany: mockFn() },
   };
+  prisma.paymentIntentAllocation.findMany.mockResolvedValue([]);
+  prisma.refundObligation.findMany.mockResolvedValue([]);
+  prisma.ledgerEntry.count.mockResolvedValue(0);
+  return prisma;
 }
 
 describe("ReconciliationService", () => {
@@ -80,5 +86,36 @@ describe("ReconciliationService", () => {
     expect(codes).toContain("LEDGER_MISSING");
     expect(codes).toContain("PAYOUT_EXCEEDS_CREDITS");
     expect(codes).toContain("REFUND_EXCEEDS_PAID");
+  });
+
+  it("requires delivery treatment or a refund for paid advance terminal orders", async () => {
+    const prisma = createPrismaMock();
+    prisma.order.findMany.mockResolvedValue([]);
+    prisma.shopOrder.findMany.mockResolvedValue([]);
+    prisma.payout.groupBy.mockResolvedValue([]);
+    prisma.ledgerEntry.groupBy.mockResolvedValue([]);
+    prisma.refund.groupBy.mockResolvedValue([]);
+    prisma.paymentIntentAllocation.findMany.mockResolvedValue([
+      {
+        shopOrderId: "so1",
+        shopOrder: { shopOrderNumber: "SO-1", status: "FAILED_DELIVERY" },
+        intent: { id: "pi1" },
+      },
+    ]);
+
+    const missing = await new ReconciliationService(
+      prisma as unknown as PrismaService,
+    ).run({});
+    expect(missing.violations.map((row) => row.code)).toContain(
+      "PAID_ADVANCE_WITHOUT_REFUND",
+    );
+
+    prisma.refundObligation.findMany.mockResolvedValue([{ shopOrderId: "so1" }]);
+    const covered = await new ReconciliationService(
+      prisma as unknown as PrismaService,
+    ).run({});
+    expect(covered.violations.map((row) => row.code)).not.toContain(
+      "PAID_ADVANCE_WITHOUT_REFUND",
+    );
   });
 });

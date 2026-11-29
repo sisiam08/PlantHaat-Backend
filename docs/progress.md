@@ -932,3 +932,40 @@ not implemented in this pass.
   bundle check green (18 routes, no missing manifests).
 - **Still open by scope:** M1 PII retention/redaction, M2 key rotation, M3 replay freshness, M4 dues
   lag, M5 quote throttling, M6 alerting, M7 outbound allowlist and all L findings.
+
+## 2026-11-29 Courier security remediation (M1-M7, L1-L4)
+
+- **M1 PII:** booking attempts store an HMAC-SHA256 digest, not a JSON payload; customer tracking text
+  redacts BD phone numbers; admin webhook/attempt payloads are masked and require an audit-logged
+  reveal; raw events/attempts are purged by `courier.webhookRetentionDays` (90) and
+  `courier.attemptRetentionDays` (180), including startup smoke purge.
+- **M2 key rotation:** `COURIER_SECRET_ENC_PREVIOUS_KEYS` key ring, `keyId`-aware dual-read, and
+  `scripts/reencrypt-courier-credentials.ts` (dry-run default, `--apply` writes) with runbook.
+- **M3 replay:** body-hash-only idempotency, stale `updated_at` rejection
+  (`courier.webhookMaxAgeHours`, 24) and per-connection event cap
+  (`courier.webhookRatePerMinute`, 120).
+- **M4 dues:** ledger changes that touch COD dues update `duesHidden` inside the same transaction;
+  cart and checkout also evaluate live dues so a stale cached flag cannot authorize a purchase.
+- **M5 quote:** dedicated `POST /delivery-quote/preview` throttle, per-request live-lookup cap,
+  bounded quote queue (20) and queue-depth health metric.
+- **M6 alerts:** exhausted jobs and failed webhooks create durable admin issues/notifications;
+  signature bursts notify at most hourly; `/admin/courier/health` exposes unprocessed/failed
+  webhooks, retrying jobs, oldest queue age and open signature failures; admin UI shows the counters.
+- **M7 outbound:** production env requires HTTPS and allowlisted Steadfast hosts; both clients reject
+  redirects and private/loopback targets outside development/test.
+- **L1:** constant-time webhook bearer comparison.
+- **L2:** `SellerApprovedGuard` on seller courier and earnings routes.
+- **L3:** database-backed per-shop failed-auth cooldown (3 failures/5 min → 15 min), other shops
+  unaffected; shared throttler storage documented for multi-instance.
+- **L4:** courier backup/restore section added to `pre-launch.md`.
+- **Reconciliation:** new `PAID_ADVANCE_WITHOUT_REFUND` / `PAID_ADVANCE_WITHOUT_DELIVERY` checks.
+- Migration `20261129230000_courier_security_followups`; now 34 migrations.
+- **Verification actually run:** typecheck/lint green; unit **51 suites / 349 tests**; full e2e
+  **26 suites / 214 passed / 3 skipped** before browser seeding; courier e2e **28/28**; frontend
+  typecheck/lint green; Vitest **33 files / 122 tests**; `.next-test` build and bundle check green.
+  New Playwright `courier-security-fixes` **4/4** (admin disable/enable, health counters, refund queue
+  with courier marker and completion), tracking/manual **4/4**, Bengali **2/2**.
+- **Not run:** real Steadfast live test; production multi-instance throttler store; a dynamic redirect
+  test beyond the URL-safety unit; M5 queue-cap load test (test mode disables HTTP throttling); admin
+  reveal buttons in a browser (backend e2e covers masking/reveal/audit); the key re-encryption script
+  against a real key pair (the key-ring dual-read unit test passed).

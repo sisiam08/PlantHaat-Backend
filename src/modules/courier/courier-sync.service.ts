@@ -300,8 +300,36 @@ export class CourierSyncService {
     }
   }
 
-  async handleExhaustedJob(_job: CourierJob, _message: string): Promise<void> {
-    // Pickup retries were removed; booking already creates the Steadfast pickup.
+  async handleExhaustedJob(job: CourierJob, message: string): Promise<void> {
+    const payload = (job.payload ?? {}) as Record<string, unknown>;
+    if (job.type === "WEBHOOK_PROCESS") {
+      const eventId = asString(payload.eventId);
+      const event = eventId
+        ? await this.prisma.courierWebhookEvent.findUnique({
+            where: { id: eventId },
+            select: { connectionId: true },
+          })
+        : null;
+      if (event) {
+        await this.createIssue(null, event.connectionId, "WEBHOOK_PROCESSING_FAILED", {
+          eventId,
+          jobType: job.type,
+          error: message,
+        });
+        await this.prisma.courierWebhookEvent.update({
+          where: { id: eventId },
+          data: { processingError: message.slice(0, 500), processingClaimedAt: null },
+        });
+      }
+      return;
+    }
+    const shopOrderId = asString(payload.shopOrderId);
+    await this.createIssue(
+      shopOrderId || null,
+      null,
+      "COURIER_JOB_EXHAUSTED",
+      { jobType: job.type, error: message },
+    );
   }
 
   private async applyFromPayload(

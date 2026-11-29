@@ -56,7 +56,7 @@ function normalizedName(value: string): string {
   return value
     .toLowerCase()
     .replace(/&/g, "and")
-    .replace(/['’]/g, "")
+    .replace(/['â€™]/g, "")
     .replace(/[^a-z0-9]/g, "");
 }
 
@@ -115,6 +115,7 @@ export class DeliveryQuoteService {
     subtotal: Prisma.Decimal;
     freeDeliveryEnabled?: boolean;
     freeDeliveryAbove?: Prisma.Decimal | null;
+    allowLive?: boolean;
   }): Promise<ShopDeliveryQuote> {
     const weightKg = new Prisma.Decimal(parcelWeight(params.lines));
     const extra = sellerExtra(params.lines);
@@ -134,7 +135,12 @@ export class DeliveryQuoteService {
       return this.unavailable(weightKg, extra, pickup);
     }
 
-    const rate = await this.resolveRate(pickup.steadfastId, destination.steadfastId, weightKg);
+    const rate = await this.resolveRate(
+      pickup.steadfastId,
+      destination.steadfastId,
+      weightKg,
+      params.allowLive !== false,
+    );
     if (!rate.available || rate.charge === null) {
       return {
         ...this.unavailable(weightKg, extra, rate.reason ?? "ROUTE_UNAVAILABLE"),
@@ -318,6 +324,7 @@ export class DeliveryQuoteService {
     from: number,
     to: number,
     weightKg: Prisma.Decimal,
+    allowLive = true,
   ): Promise<{
     available: boolean;
     charge: Prisma.Decimal | null;
@@ -349,7 +356,7 @@ export class DeliveryQuoteService {
     }
 
     const liveEnabled = await this.settings.getBoolean("delivery.quote.live.enabled");
-    if (liveEnabled) {
+    if (liveEnabled && allowLive) {
       try {
         const quote = await this.fetchAndCache(from, to, weightStep);
         return {
@@ -559,6 +566,7 @@ export class DeliveryQuoteService {
       select: { name: true, insideDhaka: true },
     });
     const results = [];
+    let liveBudget = 2;
     for (const shop of input.shops) {
       const variants = await this.prisma.productVariant.findMany({
         where: {
@@ -647,7 +655,9 @@ export class DeliveryQuoteService {
         subtotal,
         freeDeliveryEnabled: delivery.freeDeliveryEnabled,
         freeDeliveryAbove: delivery.freeDeliveryAbove,
+        allowLive: liveBudget > 0,
       });
+      if (quote.source === "LIVE") liveBudget -= 1;
       results.push({
         shopId: shop.shopId,
         available: quote.available,

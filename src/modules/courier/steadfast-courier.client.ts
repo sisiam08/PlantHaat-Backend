@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
+import { assertSafeOutboundUrl } from "../../common/utils/outbound-url";
 import { AppConfigService } from "../../config/app-config.service";
 
 export interface SteadfastCredentials {
@@ -34,10 +35,14 @@ export interface SteadfastBookingEntry {
 export class SteadfastCourierClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
+  private readonly allowedHosts: string[];
+  private readonly allowLocal: boolean;
 
   constructor(config: AppConfigService) {
     this.baseUrl = config.values.STEADFAST_BASE_URL.replace(/\/+$/, "");
     this.timeoutMs = config.values.STEADFAST_HTTP_TIMEOUT_MS;
+    this.allowedHosts = config.values.STEADFAST_ALLOWED_HOSTS;
+    this.allowLocal = config.isDevelopment || config.isTest;
   }
 
   async getBalance(credentials: SteadfastCredentials): Promise<Record<string, unknown>> {
@@ -149,8 +154,14 @@ export class SteadfastCourierClient {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
+      await assertSafeOutboundUrl({
+        url: `${this.baseUrl}${path}`,
+        allowedHosts: this.allowedHosts,
+        allowLocal: this.allowLocal,
+      });
       const response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
+        redirect: "error",
         headers: {
           "api-key": credentials.apiKey,
           "Secret-Key": credentials.secretKey,

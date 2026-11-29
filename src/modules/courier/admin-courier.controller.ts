@@ -86,16 +86,36 @@ export class AdminCourierController {
     return this.service.varianceReport(query);
   }
 
+  @Get("health")
+  @ApiOperation({ summary: "Courier queue, webhook and signature counters" })
+  health() {
+    return this.service.health();
+  }
+
   @Get("booking-failures")
   @ApiOperation({ summary: "Failed or unknown booking attempts" })
   bookingFailures(@Query() query: AdminCourierQueryDto) {
     return this.service.bookingFailures(query);
   }
 
+  @Post("booking-failures/:id/reveal")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reveal a booking-attempt response (audit logged)" })
+  revealBookingAttempt(@CurrentUser("id") actorId: string, @Param("id") id: string) {
+    return this.service.revealBookingAttempt(id, actorId);
+  }
+
   @Get("webhooks")
-  @ApiOperation({ summary: "Raw webhook event viewer" })
+  @ApiOperation({ summary: "Masked webhook event viewer" })
   webhooks(@Query() query: AdminCourierQueryDto) {
     return this.service.webhooks(query);
+  }
+
+  @Post("webhooks/:id/reveal")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Reveal a raw webhook payload (audit logged)" })
+  revealWebhook(@CurrentUser("id") actorId: string, @Param("id") id: string) {
+    return this.service.revealWebhook(id, actorId);
   }
 
   @Post("webhooks/:id/replay")

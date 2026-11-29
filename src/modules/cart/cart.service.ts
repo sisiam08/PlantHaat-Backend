@@ -1,9 +1,10 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ShopAvailabilityService } from "../availability/shop-availability.service";
 import {
   DeliveryQuoteService,
   type DeliveryQuoteLine,
@@ -41,6 +42,7 @@ export class CartService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly deliveryQuote: DeliveryQuoteService,
+    @Optional() private readonly availability?: ShopAvailabilityService,
   ) {}
 
   async getCart(userId: string, districtId?: number, thanaId?: string) {
@@ -63,7 +65,7 @@ export class CartService {
         price: true,
         product: {
           select: {
-            shop: { select: { duesHidden: true, duesGraceUntil: true } },
+            shop: { select: { id: true, duesHidden: true, duesGraceUntil: true } },
           },
         },
       },
@@ -76,6 +78,13 @@ export class CartService {
       shop.duesHidden &&
       !(shop.duesGraceUntil && shop.duesGraceUntil.getTime() > Date.now())
     ) {
+      throw AppException.unprocessable(
+        ErrorCode.SHOP_UNAVAILABLE,
+        "This shop is not accepting orders right now",
+        { reason: "DUES_LIMIT" },
+      );
+    }
+    if (this.availability && !(await this.availability.isPurchasable(shop.id))) {
       throw AppException.unprocessable(
         ErrorCode.SHOP_UNAVAILABLE,
         "This shop is not accepting orders right now",

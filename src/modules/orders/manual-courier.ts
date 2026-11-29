@@ -24,6 +24,7 @@ export function dhakaDateKey(value: Date = new Date()): string {
 
 export function sanitizeCourierTrackingText(value: string): string {
   return value
+    .replace(/(?:\+?88[\s-]?)?0?1[3-9](?:[\s-]?\d){8}/g, "[phone hidden]")
     .replace(/<[^>]*>/g, " ")
     .split("")
     .map((char) => (isControlChar(char) ? " " : char))
@@ -150,5 +151,3 @@ function parseDeliveryDate(value: string): Date {
   }
   return date;
 }
-
-

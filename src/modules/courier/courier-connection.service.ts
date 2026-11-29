@@ -56,7 +56,7 @@ export class CourierConnectionService {
       this.settings.getNumber("courier.balance.criticalBelow"),
       this.settings.getNumber("courier.lostFallbackHours"),
     ]);
-    const apiKey = this.safeDecrypt(connection.apiKeyEnc);
+    const apiKey = this.safeDecrypt(connection.apiKeyEnc, connection.keyId);
     const inFlightCount = await this.prisma.shopOrder.count({
       where: {
         shopId: shop.id,
@@ -75,7 +75,7 @@ export class CourierConnectionService {
       lastBalanceAt: connection.lastBalanceAt,
       lowBalanceLevel: lowBalanceLevel(connection.lastBalance, warnBelow, criticalBelow),
       webhookUrl: this.webhookUrl(connection.webhookPublicId),
-      webhookTokenMasked: this.maskedToken(connection.webhookTokenEnc),
+      webhookTokenMasked: this.maskedToken(connection.webhookTokenEnc, connection.keyId),
       lastWebhookAt: connection.lastWebhookAt,
       lastVerifiedAt: connection.lastVerifiedAt,
       lastErrorCode: connection.lastErrorCode,
@@ -111,7 +111,15 @@ export class CourierConnectionService {
       where: { shopId_provider: { shopId: shop.id, provider: "STEADFAST" } },
     });
     this.assertNotAdminDisabled(existing?.status);
-    const balance = await this.verifyCredentials({ apiKey, secretKey });
+    await this.assertAuthAllowed(shop.id);
+    let balance: number | null;
+    try {
+      balance = await this.verifyCredentials({ apiKey, secretKey });
+    } catch (error) {
+      await this.recordAuthFailure(shop.id);
+      throw error;
+    }
+    await this.clearAuthFailures(shop.id);
     const publicId = existing?.webhookPublicId ?? this.crypto.newWebhookPublicId();
     const webhookToken = this.crypto.newWebhookToken();
     const row = await this.prisma.courierConnection.upsert({
@@ -162,6 +170,7 @@ export class CourierConnectionService {
         "Connect a Steadfast account first",
       );
     }
+    await this.assertAuthAllowed(shop.id);
     try {
       const balance = await this.client.getBalance(this.credentials(connection));
       await this.prisma.courierConnection.update({
@@ -174,8 +183,10 @@ export class CourierConnectionService {
           lastErrorCode: null,
         },
       });
+      await this.clearAuthFailures(shop.id);
       return this.statusForSeller(userId);
     } catch (error) {
+      await this.recordAuthFailure(shop.id);
       await this.handleConnectionError(connection.id, shop.id, error);
       throw this.mapError(error);
     }
@@ -317,8 +328,8 @@ export class CourierConnectionService {
     }
   }
 
-  decryptToken(encrypted: string | null | undefined): string | null {
-    return this.safeDecrypt(encrypted);
+  decryptToken(encrypted: string | null | undefined, keyId?: string | null): string | null {
+    return this.safeDecrypt(encrypted, keyId);
   }
 
   async markWebhook(connectionId: string): Promise<void> {
@@ -362,6 +373,56 @@ export class CourierConnectionService {
         },
       });
     }
+  }
+
+  private async assertAuthAllowed(shopId: string): Promise<void> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: { courierAuthCooldownUntil: true },
+    });
+    if (shop?.courierAuthCooldownUntil && shop.courierAuthCooldownUntil > new Date()) {
+      throw new AppException({
+        code: ErrorCode.COURIER_AUTH_COOLDOWN,
+        message: "Too many failed Steadfast connections; try again later",
+        status: 429,
+      });
+    }
+  }
+
+  private async recordAuthFailure(shopId: string): Promise<void> {
+    const shop = await this.prisma.shop.findUnique({
+      where: { id: shopId },
+      select: {
+        courierAuthFailures: true,
+        courierAuthWindowStart: true,
+      },
+    });
+    if (!shop) return;
+    const now = new Date();
+    const windowExpired =
+      !shop.courierAuthWindowStart ||
+      now.getTime() - shop.courierAuthWindowStart.getTime() > 5 * 60_000;
+    const failures = windowExpired ? 1 : shop.courierAuthFailures + 1;
+    await this.prisma.shop.update({
+      where: { id: shopId },
+      data: {
+        courierAuthFailures: failures,
+        courierAuthWindowStart: windowExpired ? now : shop.courierAuthWindowStart,
+        courierAuthCooldownUntil:
+          failures >= 3 ? new Date(now.getTime() + 15 * 60_000) : undefined,
+      },
+    });
+  }
+
+  private async clearAuthFailures(shopId: string): Promise<void> {
+    await this.prisma.shop.update({
+      where: { id: shopId },
+      data: {
+        courierAuthFailures: 0,
+        courierAuthWindowStart: null,
+        courierAuthCooldownUntil: null,
+      },
+    });
   }
 
   private assertNotAdminDisabled(status: string | null | undefined) {
@@ -423,6 +484,7 @@ export class CourierConnectionService {
   private credentials(connection: {
     apiKeyEnc: string | null;
     secretKeyEnc: string | null;
+    keyId?: string | null;
   }): SteadfastCredentials {
     if (!connection.apiKeyEnc || !connection.secretKeyEnc) {
       throw AppException.badRequest(
@@ -431,22 +493,22 @@ export class CourierConnectionService {
       );
     }
     return {
-      apiKey: this.crypto.decrypt(connection.apiKeyEnc),
-      secretKey: this.crypto.decrypt(connection.secretKeyEnc),
+      apiKey: this.crypto.decrypt(connection.apiKeyEnc, connection.keyId),
+      secretKey: this.crypto.decrypt(connection.secretKeyEnc, connection.keyId),
     };
   }
 
-  private safeDecrypt(value: string | null | undefined): string | null {
+  private safeDecrypt(value: string | null | undefined, keyId?: string | null): string | null {
     if (!value) return null;
     try {
-      return this.crypto.decrypt(value);
+      return this.crypto.decrypt(value, keyId);
     } catch {
       return null;
     }
   }
 
-  private maskedToken(value: string | null): string | null {
-    const token = this.safeDecrypt(value);
+  private maskedToken(value: string | null, keyId?: string | null): string | null {
+    const token = this.safeDecrypt(value, keyId);
     return token ? this.crypto.mask(token) : null;
   }
 

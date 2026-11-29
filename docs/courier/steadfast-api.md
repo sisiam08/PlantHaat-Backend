@@ -842,11 +842,27 @@ the booking attempt before the first API call and reused on retries. PlantHaat o
 existing parcel for an invoice it generated and after tracking confirms the parcel exists; a
 pre-created guessable invoice is not adopted.
 
+Admin webhook and booking-attempt payloads are masked by default; the full payload is available only
+through an explicit reveal endpoint that writes an audit row. Customer tracking text has phone numbers
+redacted. Processed webhook events and booking attempts are purged by the retention settings.
+
+Idempotency is derived only from `SHA-256(raw body)`; the unsigned `Idempotency-Key` header is not
+trusted. Events older than `courier.webhookMaxAgeHours` (default 24) or older than the stored courier
+status time are ignored, and a per-connection rate limit (`courier.webhookRatePerMinute`, default 120)
+returns 429 without storing more events.
+
 **Threat model:** this design prevents a seller from turning a webhook into a delivery or settlement
 fact. It does not prevent a seller colluding with a rider or Steadfast account staff, or a seller
 using their own Steadfast account to create a real parcel and have it marked delivered; independent
 courier/admin confirmation, the return window, delivery proof, disputes and reconciliation remain the
 controls for those cases.
+
+### PlantHaat live-quote safeguards
+
+The public guest quote preview is throttled separately (20/min/IP), requests at most two live
+lookups per preview (the rest use cache/fallback), coalesces identical routes, and rejects work when
+the outbound quote queue reaches 20. The client health exposes `queueDepth`; a queued request that
+cannot run returns cache/fallback rather than waiting indefinitely.
 
 ---
 

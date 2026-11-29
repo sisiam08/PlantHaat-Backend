@@ -13,9 +13,11 @@ import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { CourierCryptoService } from "../src/modules/courier/courier-crypto.service";
 import { CourierJobsService } from "../src/modules/courier/courier-jobs.service";
+import { CourierRetentionService } from "../src/modules/courier/courier-retention.service";
 import { CourierSyncService } from "../src/modules/courier/courier-sync.service";
 import { OrdersService } from "../src/modules/orders/orders.service";
 import { PaymentsService } from "../src/modules/payments/payments.service";
+import { ReconciliationService } from "../src/modules/reconciliation/reconciliation.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
 import { useTestDeliveryRates, mapDistrictToSteadfast } from "./delivery-fixtures";
@@ -62,6 +64,7 @@ describe("Courier connection and booking (e2e)", () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
+    await prisma.phoneRiskProfile.deleteMany();
     await clearSettings(app, prisma);
     await useTestDeliveryRates(app, prisma);
     const category = await prisma.category.create({
@@ -71,7 +74,7 @@ describe("Courier connection and booking (e2e)", () => {
     const district = await prisma.district.create({
       data: {
         name: "Dhaka",
-        nameBn: "ঢাকা",
+        nameBn: "à¦¢à¦¾à¦•à¦¾",
         division: "Dhaka",
         insideDhaka: true,
       },
@@ -747,6 +750,18 @@ describe("Courier connection and booking (e2e)", () => {
     expect(obligations[0]?.courierFailed).toBe(true);
     expect(obligations[0]?.idempotencyKey).toBe(`courier_refund:${advance.shopOrderId}`);
     expect(obligations[0]?.amount.toString()).toBe(paid.amount.toString());
+    const reconciliation = await app.get(ReconciliationService).run({
+      from: new Date(Date.now() - 86_400_000).toISOString(),
+      to: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+    expect(
+      reconciliation.violations.filter(
+        (row) =>
+          row.entityId === advance.shopOrderId &&
+          (row.code === "PAID_ADVANCE_WITHOUT_REFUND" ||
+            row.code === "PAID_ADVANCE_WITHOUT_DELIVERY"),
+      ),
+    ).toEqual([]);
 
     await app.get(OrdersService).transitionByAdmin(advance.shopOrderId, {
       status: "CANCELLED",
@@ -1422,6 +1437,239 @@ describe("Courier connection and booking (e2e)", () => {
       }),
     ).toBe(0);
   });
+  it("hides dues and blocks cart immediately when concurrent deliveries cross the limit", async () => {
+    const shop = await createShop();
+    await setSettings(app, prisma, {
+      "dues.hideProductsAtLimit": true,
+      "wallet.codDuesLimit": 1,
+      "dues.warnAtPercent": 80,
+      "order.deliveryProofRequired": false,
+    });
+    const first = await createOrder(shop);
+    const second = await createOrder(shop);
+    for (const order of [first, second]) {
+      for (const status of ["CONFIRMED", "PACKED", "SHIPPED"]) {
+        await shop.agent
+          .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+          .set("Origin", ORIGIN)
+          .send({ status })
+          .expect(200);
+      }
+    }
+    await Promise.all(
+      [first, second].map((order) =>
+        shop.agent
+          .post(`${API}/seller/orders/${order.shopOrderId}/status`)
+          .set("Origin", ORIGIN)
+          .send({ status: "DELIVERED", deliveryProofUrls: [] })
+          .expect(200),
+      ),
+    );
+    const hidden = await prisma.shop.findUniqueOrThrow({ where: { id: shop.shop.id } });
+    expect(hidden.duesHidden).toBe(true);
+    const blocked = await first.buyer
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 });
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.error.code).toBe("SHOP_UNAVAILABLE");
+  });
+
+  it("collapses same-body webhook replays and rejects stale hints", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const body = JSON.stringify({
+      notification_type: "delivery_status",
+      consignment_id: Number(order.courierConsignmentId),
+      invoice: order.courierInvoice,
+      status: "in_review",
+      updated_at: new Date().toISOString(),
+    });
+    const signature = createHmac("sha256", token).update(body).digest("hex");
+    for (const key of ["one", "two"]) {
+      await request(server)
+        .post(`${API}/webhooks/steadfast/${publicId}`)
+        .set("Authorization", `Bearer ${token}`)
+        .set("X-Signature", signature)
+        .set("Idempotency-Key", key)
+        .set("Content-Type", "application/json")
+        .send(body)
+        .expect(200);
+    }
+    expect(await prisma.courierWebhookEvent.count()).toBe(1);
+
+    const stale = JSON.stringify({
+      notification_type: "delivery_status",
+      consignment_id: Number(order.courierConsignmentId),
+      invoice: order.courierInvoice,
+      status: "delivered",
+      updated_at: new Date(Date.now() - 48 * 3_600_000).toISOString(),
+    });
+    const staleSignature = createHmac("sha256", token).update(stale).digest("hex");
+    const staleResponse = await request(server)
+      .post(`${API}/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", staleSignature)
+      .set("Content-Type", "application/json")
+      .send(stale)
+      .expect(200);
+    expect(staleResponse.body.data.stale).toBe(true);
+    expect(await prisma.courierWebhookEvent.count()).toBe(1);
+  });
+
+  it("masks admin payloads until an audited reveal and purges by retention", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const { shopOrderId } = await createOrder(shop);
+    for (const status of ["CONFIRMED", "PACKED"]) {
+      await shop.agent
+        .post(`${API}/seller/orders/${shopOrderId}/status`)
+        .set("Origin", ORIGIN)
+        .send({ status })
+        .expect(200);
+    }
+    const order = await prisma.shopOrder.findUniqueOrThrow({ where: { id: shopOrderId } });
+    const attempt = await prisma.courierBookingAttempt.findFirstOrThrow({
+      where: { shopOrderId, invoice: { not: null } },
+    });
+    expect(attempt.requestHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(attempt.requestHash).not.toContain("01712345678");
+    expect(attempt.requestHash).not.toContain("House 1");
+
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const raw = JSON.stringify({
+      notification_type: "delivery_status",
+      consignment_id: Number(order.courierConsignmentId),
+      invoice: order.courierInvoice,
+      recipient_phone: "01712345678",
+      recipient_address: "House 1, Mirpur",
+      note: "call rider",
+      updated_at: new Date().toISOString(),
+    });
+    const signature = createHmac("sha256", token).update(raw).digest("hex");
+    await request(server)
+      .post(`${API}/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", signature)
+      .set("Content-Type", "application/json")
+      .send(raw)
+      .expect(200);
+    const admin = await adminAgent();
+    const list = await admin.get(`${API}/admin/courier/webhooks?limit=5`).expect(200);
+    const row = list.body.data[0] as { id: string; rawBody: Record<string, unknown> };
+    expect(row.rawBody.recipient_phone).toBe("[hidden]");
+    expect(row.rawBody.recipient_address).toBe("[hidden]");
+    const revealed = await admin
+      .post(`${API}/admin/courier/webhooks/${row.id}/reveal`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    expect(revealed.body.data.rawBody.recipient_phone).toBe("01712345678");
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "courier.webhook.reveal", entityId: row.id },
+      }),
+    ).toBe(1);
+
+    const oldEvent = await prisma.courierWebhookEvent.create({
+      data: {
+        connectionId: (await prisma.courierConnection.findFirstOrThrow({
+          where: { shopId: shop.shop.id },
+        })).id,
+        idempotencyKey: `old:${randomUUID()}`,
+        rawBody: {},
+        signatureValid: true,
+        receivedAt: new Date(Date.now() - 200 * 86_400_000),
+        processedAt: new Date(Date.now() - 200 * 86_400_000),
+      },
+    });
+    const oldAttempt = await prisma.courierBookingAttempt.create({
+      data: {
+        shopOrderId,
+        state: "FAILED",
+        requestHash: "old",
+        startedAt: new Date(Date.now() - 200 * 86_400_000),
+      },
+    });
+    const retention = app.get(CourierRetentionService);
+    await retention.purge();
+    expect(await prisma.courierWebhookEvent.findUnique({ where: { id: oldEvent.id } })).toBeNull();
+    expect(
+      await prisma.courierBookingAttempt.findUnique({ where: { id: oldAttempt.id } }),
+    ).toBeNull();
+  });
+
+  it("alerts on exhausted jobs and exposes courier health counters", async () => {
+    const shop = await createShop();
+    const connected = await connect(shop.agent);
+    const token = connected.body.data.webhookToken as string;
+    const publicId = connected.body.data.webhookPublicId as string;
+    const raw = JSON.stringify({ notification_type: "delivery_status", updated_at: new Date() });
+    await request(server)
+      .post(`${API}/webhooks/steadfast/${publicId}`)
+      .set("Authorization", `Bearer ${token}`)
+      .set("X-Signature", "00")
+      .set("Content-Type", "application/json")
+      .send(raw)
+      .expect(401);
+    expect(
+      await prisma.courierIssue.count({
+        where: { type: "WEBHOOK_SIGNATURE_FAILURES", status: "OPEN" },
+      }),
+    ).toBe(1);
+
+    const admin = await adminAgent();
+    const health = await admin.get(`${API}/admin/courier/health`).expect(200);
+    expect(health.body.data).toEqual(
+      expect.objectContaining({
+        unprocessedWebhooks: expect.any(Number),
+        failedWebhooks: expect.any(Number),
+        retryingJobs: expect.any(Number),
+        oldestQueueAgeSeconds: expect.any(Number),
+        openSignatureFailures: 1,
+      }),
+    );
+
+    const order = await createOrder(shop);
+    const job = await prisma.courierJob.create({
+      data: { type: "PICKUP_DELAY_CHECK", payload: { shopOrderId: order.shopOrderId } },
+    });
+    await app.get(CourierSyncService).handleExhaustedJob(
+      { ...job, attempts: 5 },
+      "terminal failure",
+    );
+    expect(
+      await prisma.courierIssue.count({
+        where: { shopOrderId: order.shopOrderId, type: "COURIER_JOB_EXHAUSTED" },
+      }),
+    ).toBe(1);
+  });
+
+  it("enforces a per-shop failed-auth cooldown without affecting other shops", async () => {
+    const shop = await createShop();
+    const other = await createShop();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await connect(shop.agent, "bad");
+      expect(response.status).toBe(401);
+    }
+    const blocked = await connect(shop.agent, "bad");
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.error.code).toBe("COURIER_AUTH_COOLDOWN");
+    const unaffected = await connect(other.agent);
+    expect(unaffected.status).toBe(200);
+  });
+
   it("stores a pickup_request webhook as an unverified hint with no timeline or state effect", async () => {
     const shop = await createShop();
     const connected = await connect(shop.agent);

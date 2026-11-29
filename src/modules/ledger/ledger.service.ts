@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { resolvePagination } from "../../common/dto/pagination-query.dto";
 import { paginate, type PaginatedResult } from "../../common/types/paginated";
@@ -6,6 +6,7 @@ import { money } from "../../common/utils/money";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import type { LedgerAccount, LedgerEntryType } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ShopAvailabilityService } from "../availability/shop-availability.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { SettingsService } from "../settings/settings.service";
 import type { QueryLedgerDto } from "./dto/query-ledger.dto";
@@ -63,6 +64,7 @@ export class LedgerService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly availability?: ShopAvailabilityService,
   ) {}
 
   /** Single source of truth for the money hold; payout.holdHours is an alias. */
@@ -142,6 +144,24 @@ export class LedgerService {
       idempotencyKey: `${eventKey}:${index}`,
     }));
     const result = await client.ledgerEntry.createMany({ data, skipDuplicates: true });
+    if (result.count > 0 && this.availability) {
+      const sellers = [
+        ...new Set(
+          entries
+            .filter(
+              (entry) =>
+                entry.sellerProfileId &&
+                (entry.account === "COD_DUES" ||
+                  entry.type === "COD_DUES_ACCRUAL" ||
+                  entry.type === "COD_DUES_PAYMENT"),
+            )
+            .map((entry) => entry.sellerProfileId as string),
+        ),
+      ];
+      for (const sellerProfileId of sellers) {
+        await this.availability.refreshVisibilityForSellerInTx(client, sellerProfileId);
+      }
+    }
     return result.count;
   }
 

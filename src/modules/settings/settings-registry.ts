@@ -123,6 +123,10 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "courier.pickupDelayHours", type: "number", default: 48, group: "courier", labelEn: "Pickup delay alert (hours)", labelBn: "পিকআপ বিলম্ব সতর্কতা (ঘণ্টা)", helpEn: "Notify the seller and open PICKUP_DELAYED when a booked parcel is still PACKED with no real tracking after this many hours. 6-168.", helpBn: "বুক করা পার্সেল এত ঘণ্টা পরেও PACKED এবং প্রকৃত ট্র্যাকিং না থাকলে বিক্রেতাকে জানানো হয়। ৬-১৬৮।", wired: true },
   { key: "courier.lostFallbackHours", type: "number", default: 24, group: "courier", labelEn: "Lost-connection fallback (hours)", labelBn: "সংযোগ হারানোর ফলব্যাক (ঘণ্টা)", helpEn: "After the connection has not been ACTIVE this long, a BOOKED parcel can be completed manually by the seller. 1-168 hours.", helpBn: "সংযোগ এতক্ষণ ACTIVE না থাকলে বিক্রেতা BOOKED পার্সেল ম্যানুয়ালি সম্পন্ন করতে পারবেন। ১-১৬৮ ঘণ্টা।", wired: true },
   { key: "courier.refundSlaDays", type: "number", default: 3, group: "courier", labelEn: "Courier refund SLA (days)", labelBn: "কুরিয়ার রিফান্ড SLA (দিন)", helpEn: "Open an admin issue when a courier-failed advance refund obligation is still unprocessed after this many days. 1-30.", helpBn: "কুরিয়ার-ব্যর্থ অ্যাডভান্স রিফান্ড এই দিন পরেও অপ্রক্রিয়াকৃত থাকলে অ্যাডমিন ইস্যু খোলে। ১-৩০।", wired: true },
+  { key: "courier.webhookRetentionDays", type: "number", default: 90, group: "courier", labelEn: "Webhook retention (days)", labelBn: "ওয়েবহুক সংরক্ষণ (দিন)", helpEn: "Purge stored raw webhook events older than this. 1-3650.", helpBn: "এর চেয়ে পুরোনো কাঁচা ওয়েবহুক ইভেন্ট মুছে ফেলা হয়। ১-৩৬৫০।", wired: true },
+  { key: "courier.attemptRetentionDays", type: "number", default: 180, group: "courier", labelEn: "Booking-attempt retention (days)", labelBn: "বুকিং প্রচেষ্টা সংরক্ষণ (দিন)", helpEn: "Purge booking attempts older than this. 1-3650.", helpBn: "এর চেয়ে পুরোনো বুকিং প্রচেষ্টা মুছে ফেলা হয়। ১-৩৬৫০।", wired: true },
+  { key: "courier.webhookMaxAgeHours", type: "number", default: 24, group: "courier", labelEn: "Webhook max age (hours)", labelBn: "ওয়েবহুক সর্বোচ্চ বয়স (ঘণ্টা)", helpEn: "Reject webhook hints whose updated_at is older than this. 1-168.", helpBn: "এই সময়ের চেয়ে পুরোনো updated_at থাকলে ওয়েবহুক হিন্ট বাতিল হয়। ১-১৬৮।", wired: true },
+  { key: "courier.webhookRatePerMinute", type: "number", default: 120, group: "courier", labelEn: "Webhook events per connection/minute", labelBn: "প্রতি সংযোগে প্রতি মিনিটে ওয়েবহুক ইভেন্ট", helpEn: "Cap stored webhook events per connection. 10-1000.", helpBn: "প্রতি সংযোগে সংরক্ষিত ওয়েবহুক ইভেন্টের সীমা। ১০-১০০০।", wired: true },
   { key: "courier.pickup.defaultEstimate", type: "number", default: 1, group: "courier", labelEn: "Default pickup estimate", labelBn: "ডিফল্ট পিকআপ সংখ্যা", helpEn: "Fallback estm_qty when the shop has no other PACKED parcels.", helpBn: "দোকানে অন্য প্যাকড পার্সেল না থাকলে estm_qty এর ডিফল্ট।", wired: false },
   { key: "delivery.quote.staleDays", type: "number", default: 30, group: "delivery", labelEn: "Quote stale window (days)", labelBn: "কোটেশন পুরনো সময় (দিন)", helpEn: "A stale quote may be shown for this long, and is always preferred over the fallback.", helpBn: "পুরনো কোটেশন এই সময় পর্যন্ত দেখানো যায়, এবং ফ্যালব্যাকের চেয়ে সবসময় অগ্রাধিকার পায়।", wired: true },
 ];
@@ -319,6 +323,18 @@ export function validateSettingValue(key: string, value: unknown): void {
     }
     if (key === "courier.refundSlaDays" && (value < 1 || value > 30 || !Number.isInteger(value))) {
       throw new SettingValidationError("Courier refund SLA must be a whole number 1-30 days");
+    }
+    if (
+      (key === "courier.webhookRetentionDays" || key === "courier.attemptRetentionDays") &&
+      (value < 1 || value > 3650 || !Number.isInteger(value))
+    ) {
+      throw new SettingValidationError("Retention must be a whole number 1-3650 days");
+    }
+    if (key === "courier.webhookMaxAgeHours" && (value < 1 || value > 168 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Webhook max age must be a whole number 1-168 hours");
+    }
+    if (key === "courier.webhookRatePerMinute" && (value < 10 || value > 1000 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Webhook rate must be a whole number 10-1000 per minute");
     }
     if (key === "courier.pickup.defaultEstimate" && (value < 1 || value > 100 || !Number.isInteger(value))) {
       throw new SettingValidationError("Default pickup estimate must be a whole number 1-100");

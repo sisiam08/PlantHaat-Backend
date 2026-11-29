@@ -7567,6 +7567,21 @@
         ]
       }
     },
+    "/api/v1/admin/courier/health": {
+      "get": {
+        "operationId": "AdminCourierController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Courier queue, webhook and signature counters",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
     "/api/v1/admin/courier/booking-failures": {
       "get": {
         "operationId": "AdminCourierController_bookingFailures",
@@ -7617,6 +7632,30 @@
         ]
       }
     },
+    "/api/v1/admin/courier/booking-failures/{id}/reveal": {
+      "post": {
+        "operationId": "AdminCourierController_revealBookingAttempt",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reveal a booking-attempt response (audit logged)",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
     "/api/v1/admin/courier/webhooks": {
       "get": {
         "operationId": "AdminCourierController_webhooks",
@@ -7661,7 +7700,31 @@
             "description": ""
           }
         },
-        "summary": "Raw webhook event viewer",
+        "summary": "Masked webhook event viewer",
+        "tags": [
+          "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/webhooks/{id}/reveal": {
+      "post": {
+        "operationId": "AdminCourierController_revealWebhook",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reveal a raw webhook payload (audit logged)",
         "tags": [
           "Admin courier"
         ]
@@ -7713,14 +7776,6 @@
           },
           {
             "name": "x-signature",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "idempotency-key",
             "required": true,
             "in": "header",
             "schema": {

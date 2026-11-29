@@ -541,3 +541,15 @@
   records the durable transition.
 - **Courier-cancelled advance orders keep the refund trail.** The obligation enters the existing
   advance-refund queue without moving money; the SLA issue is a reminder, not an automatic refund.
+- **Webhook idempotency comes only from the signed body hash.** The unsigned header cannot create a
+  second event; stale and rate-limited events are ignored before storage. PII in reviewed payloads is
+  masked until an audited reveal.
+- **Dues visibility is transactionally refreshed and checked live at purchase.** The five-minute
+  sweep is a safety net, not the authorization boundary. A cached `duesHidden=false` cannot authorize
+  checkout after the ledger crosses the limit.
+- **Courier key rotation is a key ring, not a reset.** Old rows remain readable by `keyId`; the
+  re-encryption script must be dry-run before `--apply`, and the key stays separate from backups.
+- **Outbound Steadfast calls fail closed.** Production URL/host allowlist, redirect rejection and
+  private-address rejection are mandatory; test/dev localhost is the only bypass.
+- **Reconciliation owns the paid-advance terminal invariant.** A PAID advance order must have a
+  delivery ledger treatment or a refund obligation, and the check is part of the normal run.

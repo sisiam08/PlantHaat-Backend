@@ -7,12 +7,14 @@ import {
   HttpStatus,
   Post,
   Put,
+  UseGuards,
 } from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
+import { SellerApprovedGuard } from "../../common/guards/seller-approved.guard";
 import { Role } from "../../generated/prisma/enums";
 import { CourierConnectionService } from "./courier-connection.service";
 import { CourierStatsService } from "./courier-stats.service";
@@ -20,6 +22,7 @@ import { SaveCourierConnectionDto, SavePickupDto } from "./dto/courier.dto";
 
 @ApiTags("Seller courier")
 @Roles(Role.SELLER)
+@UseGuards(SellerApprovedGuard)
 @Throttle({ default: { limit: 5, ttl: 60_000 } })
 @Controller("seller/courier")
 export class SellerCourierController {

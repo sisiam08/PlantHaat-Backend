@@ -219,6 +219,15 @@ export class OrdersService {
         });
         continue;
       }
+      const liveDuesVisible = await this.availability?.isPurchasable(shop.id);
+      if (liveDuesVisible === false) {
+        problems.push({
+          variantId: variant.id,
+          code: "SHOP_UNAVAILABLE",
+          reason: "DUES_LIMIT",
+        });
+        continue;
+      }
       if (shop.isOnVacation) {
         problems.push({ variantId: variant.id, code: "SHOP_ON_VACATION" });
         continue;

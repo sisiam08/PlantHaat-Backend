@@ -13,8 +13,14 @@ const dec = (value: number) => new Prisma.Decimal(value);
 
 function client(): SteadfastQuoteClient {
   return new SteadfastQuoteClient({
-    values: { MAIL_FROM: "PlantHaat <support@example.test>" },
-  } as AppConfigService);
+    isTest: true,
+    isDevelopment: false,
+    values: {
+      MAIL_FROM: "PlantHaat <support@example.test>",
+      STEADFAST_QUOTE_URL: "http://127.0.0.1/pricing/quote",
+      STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
+    },
+  } as unknown as AppConfigService);
 }
 
 function response(options: {

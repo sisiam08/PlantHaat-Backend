@@ -78,6 +78,23 @@ this secret. To force every user to log in again, additionally revoke refresh se
 1. Change it through the authenticated change-password flow (or the admin seed for a fresh install).
 2. Confirm the old password no longer works and active sessions are revoked if required.
 
+## `COURIER_SECRET_ENC_KEY`
+
+This key encrypts seller Steadfast API keys, secrets and webhook tokens. Stored rows carry a `keyId`.
+
+1. Keep the old key available as `COURIER_SECRET_ENC_PREVIOUS_KEYS` JSON, e.g. `{"v1":"<base64>"}`.
+2. Set the new `COURIER_SECRET_ENC_KEY`/`COURIER_SECRET_ENC_KEY_ID`, restart, and confirm old
+   connections still load (dual-read).
+3. Run `node --import tsx scripts/reencrypt-courier-credentials.ts` (dry-run), inspect counts, then
+   rerun with `--apply`.
+4. Verify one seller can load the masked key/token and run a connection test.
+5. Remove the previous key only after a verified encrypted backup and a successful read test.
+
+If the key is lost, all courier credentials must be treated as unrecoverable: keep the shops in
+manual mode, have sellers reconnect, and rotate the key. If the key is compromised, treat the
+Steadfast credentials as compromised too, rotate them at Steadfast, then rotate the key with the
+script. Never store the courier key in the same backup set as the database dump.
+
 ## `DATA_ENCRYPTION_KEY` (do last)
 
 `DATA_ENCRYPTION_KEY` encrypts seller payout account numbers into `SellerPayoutAccount.accountNumberEnc`.

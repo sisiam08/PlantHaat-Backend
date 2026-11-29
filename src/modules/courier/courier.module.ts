@@ -10,6 +10,7 @@ import { CourierConnectionService } from "./courier-connection.service";
 import { CourierCryptoService } from "./courier-crypto.service";
 import { CourierJobQueueService } from "./courier-job-queue.service";
 import { CourierPayoutService } from "./courier-payout.service";
+import { CourierRetentionService } from "./courier-retention.service";
 import { DeliveryVarianceService } from "./delivery-variance.service";
 import { CourierJobsService } from "./courier-jobs.service";
 import { CourierStatsService } from "./courier-stats.service";
@@ -38,7 +39,9 @@ import { SteadfastCourierClient } from "./steadfast-courier.client";
     CourierStatsService,
     CourierJobsService,
     CourierJobQueueService,
+    CourierRetentionService,
     CourierPayoutService,
+    CourierRetentionService,
     DeliveryVarianceService,
     AdminCourierService,
   ],

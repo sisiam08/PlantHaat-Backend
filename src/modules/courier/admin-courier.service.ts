@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { resolvePagination } from "../../common/dto/pagination-query.dto";
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
+import { maskAdminPayload } from "../../common/utils/pii";
 import { paginate } from "../../common/types/paginated";
 import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -300,7 +301,15 @@ export class AdminCourierService {
       }),
       this.prisma.courierBookingAttempt.count({ where }),
     ]);
-    return paginate(rows, total, page, limit);
+    return paginate(
+      rows.map((row) => ({
+        ...row,
+        responseRedacted: maskAdminPayload(row.responseRedacted) as Prisma.JsonValue,
+      })),
+      total,
+      page,
+      limit,
+    );
   }
 
   async webhooks(query: AdminCourierQueryDto) {
@@ -316,7 +325,69 @@ export class AdminCourierService {
       }),
       this.prisma.courierWebhookEvent.count(),
     ]);
-    return paginate(rows, total, page, limit);
+    return paginate(
+      rows.map((row) => ({ ...row, rawBody: maskAdminPayload(row.rawBody) })),
+      total,
+      page,
+      limit,
+    );
+  }
+
+  async revealWebhook(id: string, actorId: string) {
+    const event = await this.prisma.courierWebhookEvent.findUnique({ where: { id } });
+    if (!event) {
+      throw AppException.notFound(ErrorCode.NOT_FOUND, "Webhook event not found");
+    }
+    await this.audit.record({
+      actorId,
+      action: "courier.webhook.reveal",
+      entityType: "CourierWebhookEvent",
+      entityId: id,
+    });
+    return { rawBody: event.rawBody, revealed: true };
+  }
+
+  async revealBookingAttempt(id: string, actorId: string) {
+    const attempt = await this.prisma.courierBookingAttempt.findUnique({ where: { id } });
+    if (!attempt) {
+      throw AppException.notFound(ErrorCode.NOT_FOUND, "Booking attempt not found");
+    }
+    await this.audit.record({
+      actorId,
+      action: "courier.booking_attempt.reveal",
+      entityType: "CourierBookingAttempt",
+      entityId: id,
+    });
+    return { responseRedacted: attempt.responseRedacted, revealed: true };
+  }
+
+  async health() {
+    const [unprocessed, failed, retrying, oldest, signatureFailures] =
+      await Promise.all([
+        this.prisma.courierWebhookEvent.count({
+          where: { processedAt: null, processingError: null },
+        }),
+        this.prisma.courierWebhookEvent.count({
+          where: { processedAt: null, processingError: { not: null } },
+        }),
+        this.prisma.courierJob.count({ where: { attempts: { gt: 0 } } }),
+        this.prisma.courierJob.findFirst({
+          orderBy: { runAt: "asc" },
+          select: { runAt: true },
+        }),
+        this.prisma.courierIssue.count({
+          where: { type: "WEBHOOK_SIGNATURE_FAILURES", status: "OPEN" },
+        }),
+      ]);
+    return {
+      unprocessedWebhooks: unprocessed,
+      failedWebhooks: failed,
+      retryingJobs: retrying,
+      oldestQueueAgeSeconds: oldest
+        ? Math.max(0, Math.floor((Date.now() - oldest.runAt.getTime()) / 1000))
+        : 0,
+      openSignatureFailures: signatureFailures,
+    };
   }
 
   async replayWebhook(id: string, actorId: string) {

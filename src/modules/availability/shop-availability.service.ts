@@ -82,6 +82,39 @@ export class ShopAvailabilityService {
     return !state.hidden;
   }
 
+  async refreshVisibilityForSellerInTx(
+    client: Prisma.TransactionClient | PrismaService,
+    sellerProfileId: string,
+  ): Promise<void> {
+    const shops = await client.shop.findMany({
+      where: { sellerProfileId },
+      select: {
+        id: true,
+        sellerProfileId: true,
+        duesGraceUntil: true,
+        duesHidden: true,
+        duesWarningState: true,
+      },
+    });
+    for (const shop of shops) {
+      const computed = await this.compute(shop, client);
+      if (
+        computed.hidden === shop.duesHidden &&
+        computed.warning === (shop.duesWarningState ?? "OK")
+      ) {
+        continue;
+      }
+      await client.shop.update({
+        where: { id: shop.id },
+        data: {
+          duesHidden: computed.hidden,
+          duesWarningState: computed.warning,
+          duesStateUpdatedAt: new Date(),
+        },
+      });
+    }
+  }
+
   async refreshForSeller(sellerProfileId: string, actorId?: string): Promise<void> {
     const shops = await this.prisma.shop.findMany({
       where: { sellerProfileId },
@@ -269,7 +302,7 @@ export class ShopAvailabilityService {
   private async compute(shop: {
     sellerProfileId: string;
     duesGraceUntil: Date | null;
-  }): Promise<{
+  }, client: Prisma.TransactionClient | PrismaService = this.prisma): Promise<{
     hidden: boolean;
     warning: DuesWarningState;
     dues: Prisma.Decimal;
@@ -277,7 +310,7 @@ export class ShopAvailabilityService {
     warnAtPercent: number;
   }> {
     const [sum, hide, limit, warnAtPercent] = await Promise.all([
-      this.prisma.ledgerEntry.aggregate({
+      client.ledgerEntry.aggregate({
         where: { sellerProfileId: shop.sellerProfileId, account: "COD_DUES" },
         _sum: { amount: true },
       }),
@@ -342,5 +375,3 @@ export class ShopAvailabilityService {
     }
   }
 }
-
-

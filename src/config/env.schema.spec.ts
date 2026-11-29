@@ -39,6 +39,11 @@ describe("storage env validation", () => {
       ["ADMIN_PASSWORD", { ADMIN_PASSWORD: "TestAdmin123!" }],
       ["DATA_ENCRYPTION_KEY", { DATA_ENCRYPTION_KEY: "k" }],
       ["JWT_ACCESS_SECRET", { JWT_ACCESS_SECRET: "changeme" }],
+      ["STEADFAST_BASE_URL", { STEADFAST_BASE_URL: "http://portal.packzy.com/api/v1" }],
+      [
+        "STEADFAST_QUOTE_URL",
+        { STEADFAST_QUOTE_URL: "https://evil.example.com/pricing/quote" },
+      ],
     ];
     for (const [path, override] of cases) {
       const result = envSchema.safeParse({ ...base, NODE_ENV: "production", ...override });

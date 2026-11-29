@@ -51,6 +51,7 @@ export const envSchema = z.object({
   DATA_ENCRYPTION_KEY: z.string().min(1, "DATA_ENCRYPTION_KEY is required"),
   COURIER_SECRET_ENC_KEY: z.string().min(1, "COURIER_SECRET_ENC_KEY is required"),
   COURIER_SECRET_ENC_KEY_ID: z.string().min(1).default("v1"),
+  COURIER_SECRET_ENC_PREVIOUS_KEYS: optionalString,
   PUBLIC_API_BASE_URL: z.string().url().default("http://localhost:5000"),
   STEADFAST_BASE_URL: z.string().url().default("https://portal.packzy.com/api/v1"),
   STEADFAST_QUOTE_URL: z
@@ -58,6 +59,7 @@ export const envSchema = z.object({
     .url()
     .default("https://steadfast.com.bd/pricing/quote"),
   STEADFAST_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+  STEADFAST_ALLOWED_HOSTS: csvList("portal.packzy.com,steadfast.com.bd"),
 
   MAIL_TRANSPORT: z.enum(["log", "smtp"]).default("log"),
   SMTP_HOST: optionalString,
@@ -104,6 +106,26 @@ export const envSchema = z.object({
       message: "COURIER_SECRET_ENC_KEY must be base64 for exactly 32 bytes",
     });
   }
+  if (value.COURIER_SECRET_ENC_PREVIOUS_KEYS) {
+    try {
+      const parsed = JSON.parse(value.COURIER_SECRET_ENC_PREVIOUS_KEYS) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("not an object");
+      }
+      for (const [id, key] of Object.entries(parsed)) {
+        if (!id || typeof key !== "string" || Buffer.from(key, "base64").length !== 32) {
+          throw new Error(`invalid key ${id}`);
+        }
+      }
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        path: ["COURIER_SECRET_ENC_PREVIOUS_KEYS"],
+        message:
+          "COURIER_SECRET_ENC_PREVIOUS_KEYS must be a JSON object of keyId to base64 32-byte keys",
+      });
+    }
+  }
   if (value.NODE_ENV === "production") {
     const localOrigin = (origin: string) =>
       /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin) ||
@@ -125,6 +147,14 @@ export const envSchema = z.object({
         "PUBLIC_API_BASE_URL",
         "PUBLIC_API_BASE_URL must be a public https URL in production",
       );
+    }
+    for (const key of ["STEADFAST_BASE_URL", "STEADFAST_QUOTE_URL"] as const) {
+      const url = new URL(value[key]);
+      if (url.protocol !== "https:" || localOrigin(value[key])) {
+        add(key, `${key} must be a public https URL in production`);
+      } else if (!value.STEADFAST_ALLOWED_HOSTS.includes(url.hostname)) {
+        add(key, `${key} host is not in STEADFAST_ALLOWED_HOSTS`);
+      }
     }
     if (value.CORS_ORIGINS.length === 0) {
       add("CORS_ORIGINS", "At least one CORS origin is required in production");

@@ -18,6 +18,9 @@ Backend (production values required; the API refuses to boot when they are dev-l
 | `BFF_SHARED_SECRET` | ≥32 chars, server-only |
 | `JWT_ACCESS_SECRET` | ≥32 chars, not `change-me`/`secret`/`test` |
 | `DATA_ENCRYPTION_KEY` | ≥32 chars, not a default |
+| `COURIER_SECRET_ENC_KEY` | base64 for exactly 32 bytes; previous keys via `COURIER_SECRET_ENC_PREVIOUS_KEYS` for rotation |
+| `STEADFAST_BASE_URL` / `STEADFAST_QUOTE_URL` | public `https://`; host must be in `STEADFAST_ALLOWED_HOSTS` |
+| `STEADFAST_ALLOWED_HOSTS` | explicit outbound host allowlist (`portal.packzy.com`, `steadfast.com.bd`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | real address, password ≥12, not `TestAdmin123!` etc. |
 | `STORAGE_DRIVER` | `cloudinary` (or `s3`), never `local` |
 | `CLOUDINARY_FOLDER` | includes a `/prod` segment |
@@ -37,6 +40,9 @@ empties both numbers and keeps COD ON. Run it before traffic; never copy the dev
 - Logs: Nest logger + gateway `Server-Timing`; secrets/numbers are never logged. Use the platform
   log drain. Error hook: add a `MailService`-style adapter or a `logger.error` collector externally;
   no new dependency is included.
+- Rate limits: the default throttler storage is in-memory and per process. Before running more than
+  one API instance, configure a shared throttler store; otherwise effective limits and courier
+  cooldowns are not global. The per-shop courier failed-auth cooldown is stored in the database.
 - Scheduled jobs: settlement release every 5 min; payment expiry/SLA every 5 min; order auto-cancel
   hourly; upload orphan sweep hourly (dry-run configurable); session cleanup daily 03:00 + startup
   catch-up. Each job is idempotent and safe after downtime; check the logs after the first boot.
@@ -48,6 +54,18 @@ empties both numbers and keeps COD ON. Run it before traffic; never copy the dev
 3. Run `npm run db:status:all` and the backend e2e preflight against the restored DB.
 4. Keep `*.dump` and `backups/` out of git; store encrypted off-machine. The owner currently manages
    his data; no backup verification is automated.
+
+### Courier backup/restore (required before launch)
+
+Courier dumps contain encrypted Steadfast API keys, webhook tokens, webhook payloads and customer
+delivery details. The dump must be encrypted off-machine and the `COURIER_SECRET_ENC_KEY` must be
+stored separately from it, never in the same bucket or backup set.
+
+1. Take an encrypted backup; record only its location and hash, never its contents.
+2. Restore into a scratch test DB with the matching courier key available.
+3. Boot the API, read one seller courier connection, and confirm the masked key/webhook token loads.
+4. Run `npm run db:status:all` and the courier e2e preflight.
+5. Delete the scratch restore and verify retention cleanup removes old webhook/attempt rows.
 
 Migration/rollback: every migration itend; do not drop data. Run `db:migrate:all` before
 deploying and `db:status:all` afterwards. Cookie rename rollback logs users in once (old code ignores

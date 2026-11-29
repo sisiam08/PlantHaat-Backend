@@ -8,6 +8,7 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SettingsService } from "../settings/settings.service";
 import { CourierConnectionService } from "./courier-connection.service";
+import { CourierCryptoService } from "./courier-crypto.service";
 import { CourierJobQueueService } from "./courier-job-queue.service";
 import {
   SteadfastCourierClient,
@@ -57,6 +58,7 @@ export class CourierBookingService {
     private readonly client: SteadfastCourierClient,
     private readonly settings: SettingsService,
     private readonly jobs: CourierJobQueueService,
+    private readonly crypto: CourierCryptoService,
   ) {}
 
   async prepare(shopOrderId: string): Promise<CourierBookingResult | null> {
@@ -330,7 +332,7 @@ export class CourierBookingService {
     invoice: string,
     payload: Record<string, unknown>,
   ) {
-    const requestHash = hashPayload(payload);
+    const requestHash = this.crypto.digest(JSON.stringify(payload));
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "ShopOrder" WHERE "id" = ${shopOrderId} FOR UPDATE`;
       const active = await tx.courierBookingAttempt.findFirst({
@@ -522,9 +524,6 @@ function sanitizeInvoice(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100);
 }
 
-function hashPayload(payload: Record<string, unknown>): string {
-  return JSON.stringify(payload).slice(0, 2000);
-}
 
 function extractErrors(body: unknown): string[] {
   if (!body || typeof body !== "object") return [];

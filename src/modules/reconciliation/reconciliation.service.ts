@@ -240,6 +240,54 @@ export class ReconciliationService {
       });
     }
 
+    // A paid advance shop order must end in either a delivery treatment or a
+    // refund obligation once it reaches a terminal state.
+    const advanceTerminals = await this.prisma.paymentIntentAllocation.findMany({
+      where: {
+        intent: { status: { in: ["PAID", "PARTIALLY_REFUNDED"] } },
+        shopOrder: { status: { in: ["DELIVERED", "CANCELLED", "FAILED_DELIVERY"] } },
+      },
+      select: {
+        shopOrderId: true,
+        shopOrder: { select: { shopOrderNumber: true, status: true } },
+        intent: { select: { id: true } },
+      },
+    });
+    const terminalIds = advanceTerminals.map((row) => row.shopOrderId);
+    const obligations = terminalIds.length
+      ? await this.prisma.refundObligation.findMany({
+          where: { shopOrderId: { in: terminalIds } },
+          select: { shopOrderId: true },
+        })
+      : [];
+    const refunded = new Set(obligations.map((row) => row.shopOrderId));
+    for (const allocation of advanceTerminals) {
+      checked += 1;
+      if (allocation.shopOrder.status === "DELIVERED") {
+        const deliveryTreatment = await this.prisma.ledgerEntry.count({
+          where: {
+            shopOrderId: allocation.shopOrderId,
+            OR: [{ account: "SELLER_PENDING" }, { type: "ORDER_EARNING" }],
+          },
+        });
+        if (deliveryTreatment === 0) {
+          violations.push({
+            code: "PAID_ADVANCE_WITHOUT_DELIVERY",
+            entityType: "ShopOrder",
+            entityId: allocation.shopOrderId,
+            message: `Paid advance shop order ${allocation.shopOrder.shopOrderNumber} has no delivery ledger treatment`,
+          });
+        }
+      } else if (!refunded.has(allocation.shopOrderId)) {
+        violations.push({
+          code: "PAID_ADVANCE_WITHOUT_REFUND",
+          entityType: "ShopOrder",
+          entityId: allocation.shopOrderId,
+          message: `Paid advance shop order ${allocation.shopOrder.shopOrderNumber} is ${allocation.shopOrder.status} without a refund obligation`,
+        });
+      }
+    }
+
     return {
       from: from.toISOString(),
       to: to.toISOString(),

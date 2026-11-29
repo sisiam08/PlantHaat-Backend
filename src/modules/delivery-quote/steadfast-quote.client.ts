@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 
+import { assertSafeOutboundUrl } from "../../common/utils/outbound-url";
 import { Prisma } from "../../generated/prisma/client";
 import { AppConfigService } from "../../config/app-config.service";
 
@@ -20,6 +21,7 @@ export interface SteadfastHealth {
   lastErrorAt: string | null;
   lastError: string | null;
   requestsToday: number;
+  queueDepth: number;
   cooldownUntil: string | null;
 }
 
@@ -74,11 +76,16 @@ export class SteadfastQuoteClient {
   private lastErrorAt: Date | null = null;
   private lastError: string | null = null;
   private requestsToday = 0;
+  private queued = 0;
   private requestsDay = new Date().toISOString().slice(0, 10);
+  private readonly allowedHosts: string[];
+  private readonly allowLocal: boolean;
 
   constructor(config: AppConfigService) {
     this.userAgent = `PlantHaat/1.0 (+${supportEmail(config.values.MAIL_FROM)})`;
     this.quoteUrl = config.values.STEADFAST_QUOTE_URL;
+    this.allowedHosts = config.values.STEADFAST_ALLOWED_HOSTS;
+    this.allowLocal = config.isDevelopment || config.isTest;
   }
 
   async fetch(from: number, to: number, weightKg: Prisma.Decimal): Promise<SteadfastQuote> {
@@ -98,6 +105,7 @@ export class SteadfastQuoteClient {
       lastErrorAt: this.lastErrorAt?.toISOString() ?? null,
       lastError: this.lastError,
       requestsToday: this.requestsToday,
+      queueDepth: this.queued,
       cooldownUntil:
         this.cooldownUntil > Date.now()
           ? new Date(this.cooldownUntil).toISOString()
@@ -106,6 +114,8 @@ export class SteadfastQuoteClient {
   }
 
   private async schedule<T>(task: () => Promise<T>): Promise<T> {
+    if (this.queued >= 20) throw new SteadfastRateLimitedError(5);
+    this.queued += 1;
     const run = this.chain.then(async () => {
       if (Date.now() < this.circuitOpenUntil) {
         throw new SteadfastCircuitOpenError();
@@ -122,11 +132,14 @@ export class SteadfastQuoteClient {
       this.nextAllowedAt = Date.now() + MIN_INTERVAL_MS;
       return task();
     });
-    this.chain = run.then(
+    const tracked = run.finally(() => {
+      this.queued = Math.max(0, this.queued - 1);
+    });
+    this.chain = tracked.then(
       () => undefined,
       () => undefined,
     );
-    return run;
+    return tracked;
   }
 
   private async doFetch(
@@ -143,7 +156,13 @@ export class SteadfastQuoteClient {
       `&weight=${encodeURIComponent(weightKg.toString())}` +
       "&service=1&delivery=0&cod=0";
     try {
+      await assertSafeOutboundUrl({
+        url,
+        allowedHosts: this.allowedHosts,
+        allowLocal: this.allowLocal,
+      });
       const response = await fetch(url, {
+        redirect: "error",
         headers: {
           Accept: "application/json",
           "User-Agent": this.userAgent,

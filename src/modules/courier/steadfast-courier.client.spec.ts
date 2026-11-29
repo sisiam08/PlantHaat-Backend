@@ -14,11 +14,14 @@ describe("SteadfastCourierClient", () => {
   beforeAll(async () => {
     fake = await startFakeSteadfast();
     client = new SteadfastCourierClient({
+      isTest: true,
+      isDevelopment: false,
       values: {
         STEADFAST_BASE_URL: fake.url,
         STEADFAST_HTTP_TIMEOUT_MS: 10_000,
+        STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
       },
-    } as AppConfigService);
+    } as unknown as AppConfigService);
   });
 
   afterAll(async () => {

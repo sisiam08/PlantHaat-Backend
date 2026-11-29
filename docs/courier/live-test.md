@@ -31,8 +31,9 @@ Use only after the owner's Steadfast account is out of "booking on hold".
 1. Expose `PUBLIC_API_BASE_URL` with HTTPS.
 2. Send one event from the Steadfast dashboard and check Admin > Courier > Webhook events: signature valid, stored as an unverified hint, and **no** order/settlement effect yet.
 3. Confirm the verified poll roughly a minute later applies the real Steadfast state exactly once.
-4. Retry the same Idempotency-Key: expect 200 duplicate, no second event or history entry.
+4. Replay the same body: expect 200 duplicate/no second event even if the `Idempotency-Key` header differs; a stale `updated_at` is ignored.
 5. Send an event while the connection is admin-disabled: expect the same response as an unknown webhook and no event row. Confirm the seller cannot save/test/rotate/reconnect until an admin re-enables.
+6. In Admin > Courier check the health counters and the masked webhook payload; use Reveal only when needed and confirm an audit row is written.
 
 ## What to record
 - Exact raw payloads seen (without secrets).

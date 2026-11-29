@@ -257,6 +257,8 @@ enum CourierIssueType {
   COURIER_CONFLICT
   PICKUP_DELAYED
   COURIER_REFUND_OVERDUE
+  COURIER_JOB_EXHAUSTED
+  WEBHOOK_PROCESSING_FAILED
 }
 
 enum CourierIssueStatus {
@@ -723,6 +725,9 @@ model Shop {
   duesGraceUntil   DateTime?
   duesGraceReason  String?
   duesGraceById    String?
+  courierAuthFailures      Int       @default(0)
+  courierAuthWindowStart   DateTime?
+  courierAuthCooldownUntil DateTime?
   vacationUntil    DateTime?
   vacationMessage  String?
   suspensionReason String?
@@ -945,6 +950,7 @@ model CourierWebhookEvent {
   connection CourierConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
   @@unique([connectionId, idempotencyKey])
+  @@index([connectionId, receivedAt])
   @@index([receivedAt])
   @@index([processedAt])
 }
