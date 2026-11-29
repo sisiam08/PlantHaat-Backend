@@ -969,3 +969,27 @@ not implemented in this pass.
   test beyond the URL-safety unit; M5 queue-cap load test (test mode disables HTTP throttling); admin
   reveal buttons in a browser (backend e2e covers masking/reveal/audit); the key re-encryption script
   against a real key pair (the key-ring dual-read unit test passed).
+
+## 2026-11-29 Refund and return policy, Part 1 (A-D)
+
+- Added the pure `RefundPolicyService` table engine for advance/COD, every stage and every cause, with
+  free delivery, fee reversal, return-loss estimate, risk mark and courier-claim flag. It has no I/O;
+  the admin case detail exposes the proposal for each cause before confirmation.
+- Added the Asia/Dhaka working-day calendar (`calendar.weeklyOffDays`, `refund.confirmCallWorkingDays`,
+  `refund.payAfterConfirmWorkingDays`), `Holiday` CRUD and CSV preview/import, and one tested
+  `addWorkingDays` implementation. Holidays seed empty; no dates were invented.
+- Added the shared `RefundCase`/`RefundCallAttempt` state store. It adopts existing legacy `Refund`
+  rows and `RefundObligation` rows (including `courierFailed`) without duplicating them, stores the
+  policy snapshot and `pickedUpAt`, and uses compare-and-set transitions through `CONFIRMED` and
+  `PAYABLE`. Confirmations, payments and rejections are audit-logged; confirm/pay notify the customer.
+- Added the admin refund workbench and holiday calendar pages, queue tabs, masked search, call log,
+  mandatory cause, amount override with re-auth, payment TrxID and zero-refund closure. The existing
+  `/admin/refunds` and `/admin/advance-refunds` pages remain in place.
+- Migration `20261129234500_refund_cases`; now 35 migrations on both databases.
+- **Verification actually run:** backend typecheck/lint (secret check) green; unit **53 suites /
+  363 tests**; new refund-case e2e **3/3**; admin e2e **6/6**; combined refund/advance/courier/
+  checkout/settlement e2e **5 suites / 67 tests**. Frontend typecheck/lint green; Vitest **33 files /
+  122 tests**; production build green (98 pages, including `/admin/refund-cases` and `/admin/calendar`).
+- **Not run:** full backend e2e suite (it exceeded the 40-minute execution window on the remote Neon
+  test database; the affected suites above were run individually); Playwright/axe for the new admin
+  screens; real Steadfast calls. Part 2 (E-H) was not started.

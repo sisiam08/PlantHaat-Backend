@@ -553,3 +553,24 @@
   private-address rejection are mandatory; test/dev localhost is the only bypass.
 - **Reconciliation owns the paid-advance terminal invariant.** A PAID advance order must have a
   delivery ledger treatment or a refund obligation, and the check is part of the normal run.
+
+## 2026-11-29 Refund policy Part 1 decisions
+
+- **One case, not a third refund table.** `RefundCase` references either the existing `Refund` or the
+  existing `RefundObligation`; existing statuses and old rows are untouched. Adoption is lazy and
+  idempotent (unique nullable source IDs), so a courier-failed obligation is not duplicated.
+- **No money before confirmation.** Cause classification plus at least one logged call gates the
+  policy computation and confirmation. Confirmation records `confirmedAt`, `payDueBy`, the immutable
+  policy snapshot and the amount; payment is a separate action.
+- **Confirmation walks the declared state machine.** The final visible status is `PAYABLE`, reached by
+  compare-and-set through `CONFIRMED`; payment moves `PAYABLE -> PAID` once. A zero-value COD refusal
+  can close without a TrxID, with the zero amount audited.
+- **Overrides are down-only.** An override must be positive, no greater than the proposed refund,
+  carries a note, and consumes a scoped `refund.override:<caseId>` re-auth token.
+- **Extra call outcomes are allowed.** The call log keeps the prompt's `CONFIRMED`, `REJECTED` and
+  `NOT_REACHED`, and also records `NO_ANSWER` and `WRONG_NUMBER` so staff do not have to lie or use a
+  free-text note for common outcomes. Deadline extension/rejection still depends on the status and
+  admin action, not on the outcome label.
+- **The 24-hour/overdue alerts are notifications and queue flags for now.** There is no generic
+  admin-issue table for refunds; the workbench overdue queue and notifications are the durable visible
+  signal. Part 2 can add the issue type without changing the case state.

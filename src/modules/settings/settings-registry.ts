@@ -123,6 +123,9 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "courier.pickupDelayHours", type: "number", default: 48, group: "courier", labelEn: "Pickup delay alert (hours)", labelBn: "পিকআপ বিলম্ব সতর্কতা (ঘণ্টা)", helpEn: "Notify the seller and open PICKUP_DELAYED when a booked parcel is still PACKED with no real tracking after this many hours. 6-168.", helpBn: "বুক করা পার্সেল এত ঘণ্টা পরেও PACKED এবং প্রকৃত ট্র্যাকিং না থাকলে বিক্রেতাকে জানানো হয়। ৬-১৬৮।", wired: true },
   { key: "courier.lostFallbackHours", type: "number", default: 24, group: "courier", labelEn: "Lost-connection fallback (hours)", labelBn: "সংযোগ হারানোর ফলব্যাক (ঘণ্টা)", helpEn: "After the connection has not been ACTIVE this long, a BOOKED parcel can be completed manually by the seller. 1-168 hours.", helpBn: "সংযোগ এতক্ষণ ACTIVE না থাকলে বিক্রেতা BOOKED পার্সেল ম্যানুয়ালি সম্পন্ন করতে পারবেন। ১-১৬৮ ঘণ্টা।", wired: true },
   { key: "courier.refundSlaDays", type: "number", default: 3, group: "courier", labelEn: "Courier refund SLA (days)", labelBn: "কুরিয়ার রিফান্ড SLA (দিন)", helpEn: "Open an admin issue when a courier-failed advance refund obligation is still unprocessed after this many days. 1-30.", helpBn: "কুরিয়ার-ব্যর্থ অ্যাডভান্স রিফান্ড এই দিন পরেও অপ্রক্রিয়াকৃত থাকলে অ্যাডমিন ইস্যু খোলে। ১-৩০।", wired: true },
+  { key: "calendar.weeklyOffDays", type: "string", default: "5,6", group: "payments", labelEn: "Weekly off days (0=Sun..6=Sat)", labelBn: "সাপ্তাহিক বন্ধ (০=রবি..৬=শনি)", helpEn: "Comma-separated day numbers excluded from refund deadlines. Default Friday and Saturday.", helpBn: "কমা দিয়ে আলাদা দিনের সংখ্যা; রিফান্ড ডেডলাইনে বাদ যায়। ডিফল্ট শুক্র ও শনি।", wired: true },
+  { key: "refund.confirmCallWorkingDays", type: "number", default: 4, group: "payments", labelEn: "Confirm-call deadline (working days)", labelBn: "কনফার্ম কল ডেডলাইন (কর্মদিবস)", helpEn: "Staff must phone the customer within this many working days of the request. 1-15.", helpBn: "অনুরোধের পর এই কর্মদিবসের মধ্যে স্টাফকে কাস্টমারকে ফোন করতে হবে। ১-১৫।", wired: true },
+  { key: "refund.payAfterConfirmWorkingDays", type: "number", default: 2, group: "payments", labelEn: "Pay-after-confirm deadline (working days)", labelBn: "কনফার্মের পর পেমেন্ট ডেডলাইন (কর্মদিবস)", helpEn: "Refund must be paid within this many working days after confirmation. 1-15.", helpBn: "কনফার্মের পর এই কর্মদিবসের মধ্যে রিফান্ড পরিশোধ করতে হবে। ১-১৫।", wired: true },
   { key: "courier.webhookRetentionDays", type: "number", default: 90, group: "courier", labelEn: "Webhook retention (days)", labelBn: "ওয়েবহুক সংরক্ষণ (দিন)", helpEn: "Purge stored raw webhook events older than this. 1-3650.", helpBn: "এর চেয়ে পুরোনো কাঁচা ওয়েবহুক ইভেন্ট মুছে ফেলা হয়। ১-৩৬৫০।", wired: true },
   { key: "courier.attemptRetentionDays", type: "number", default: 180, group: "courier", labelEn: "Booking-attempt retention (days)", labelBn: "বুকিং প্রচেষ্টা সংরক্ষণ (দিন)", helpEn: "Purge booking attempts older than this. 1-3650.", helpBn: "এর চেয়ে পুরোনো বুকিং প্রচেষ্টা মুছে ফেলা হয়। ১-৩৬৫০।", wired: true },
   { key: "courier.webhookMaxAgeHours", type: "number", default: 24, group: "courier", labelEn: "Webhook max age (hours)", labelBn: "ওয়েবহুক সর্বোচ্চ বয়স (ঘণ্টা)", helpEn: "Reject webhook hints whose updated_at is older than this. 1-168.", helpBn: "এই সময়ের চেয়ে পুরোনো updated_at থাকলে ওয়েবহুক হিন্ট বাতিল হয়। ১-১৬৮।", wired: true },
@@ -224,7 +227,29 @@ export function validateSettingValue(key: string, value: unknown): void {
     throw new SettingValidationError(`${key} must be JSON`);
   }
 
+  if (key === "calendar.weeklyOffDays" && typeof value === "string") {
+    const days = value
+      .split(",")
+      .map((item) => Number(item.trim()))
+      .filter((item) => Number.isInteger(item));
+    if (
+      days.length === 0 ||
+      days.some((day) => day < 0 || day > 6) ||
+      new Set(days).size !== days.length
+    ) {
+      throw new SettingValidationError("Weekly off days must be unique day numbers 0-6");
+    }
+  }
   if (typeof value === "number") {
+    if (key === "refund.confirmCallWorkingDays" && (value < 1 || value > 15 || !Number.isInteger(value))) {
+      throw new SettingValidationError("Confirm-call deadline must be a whole number 1-15 working days");
+    }
+    if (
+      key === "refund.payAfterConfirmWorkingDays" &&
+      (value < 1 || value > 15 || !Number.isInteger(value))
+    ) {
+      throw new SettingValidationError("Pay-after-confirm deadline must be a whole number 1-15 working days");
+    }
     if (key === "commission.default" && (value < 0 || value > 100)) {
       throw new SettingValidationError("Commission must be between 0 and 100");
     }

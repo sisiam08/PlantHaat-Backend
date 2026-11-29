@@ -20,6 +20,7 @@ import { AnnouncementsModule } from "./modules/announcements/announcements.modul
 import { AuditModule } from "./modules/audit/audit.module";
 import { AvailabilityModule } from "./modules/availability/availability.module";
 import { AuthModule } from "./modules/auth/auth.module";
+import { CalendarModule } from "./modules/calendar/calendar.module";
 import { CartModule } from "./modules/cart/cart.module";
 import { ClientIpModule } from "./common/client-ip/client-ip.module";
 import { CodRiskModule } from "./modules/cod-risk/cod-risk.module";
@@ -86,6 +87,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     QaModule,
     SearchModule,
     DeliveryQuoteModule,
+    CalendarModule,
     CartModule,
     CodRiskModule,
     OrdersModule,

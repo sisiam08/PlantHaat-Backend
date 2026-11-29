@@ -227,6 +227,18 @@ were already the intended ranges; verification added range tests rather than cha
 automatic on booking; kept for history). `courier.pickupDelayHours` defaults 48, range 6-168, and drives the one-time
 PICKUP_DELAYED safety notice.
 
+## Refund working-day calendar (Part 1, 2026-11-29)
+
+| Key | Default | Group | Validation and wiring |
+|---|---:|---|---|
+| `calendar.weeklyOffDays` | `"5,6"` | payments | Comma-separated unique day numbers 0-6 (0=Sunday, 6=Saturday). Default Friday and Saturday. Working-day deadlines skip these days. |
+| `refund.confirmCallWorkingDays` | 4 | payments | Whole number 1-15. The case `callDueBy` is this many working days after `requestedAt`; no automatic rejection or payment at the deadline. |
+| `refund.payAfterConfirmWorkingDays` | 2 | payments | Whole number 1-15. `payDueBy` is this many working days after confirmation. |
+| `courier.refundSlaDays` | 3 | courier | Superseded by the calendar-based refund deadlines. Kept readable for historical rows; no longer used by the new `RefundCase` alerts. |
+
+`Holiday` rows (date, name, optional note) are admin-managed and seed empty. The admin calendar page
+supports list/add/edit/delete and CSV preview/import; no government dates are invented.
+
 `GET /stats` is read for the seller stats card and admin connection list; it is
 cached in memory for 10 minutes and refreshed in the background. It stores only counts/rates, never credentials or
 payloads. `/seller/earnings-report` is a read-only projection over delivered ShopOrder snapshots; it does not change

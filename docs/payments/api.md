@@ -565,3 +565,59 @@ default 24). ACTIVE connections return `400 COURIER_VALIDATION` for seller compl
 fallback sets `deliveredAtSource=SELLER_FALLBACK` for DELIVERED, opens `COURIER_FALLBACK_USED`, and
 uses the normal manual proof/settlement/dispute path. A later terminal courier signal that contradicts
 the seller's terminal status opens `COURIER_CONFLICT`; it never reverses the order automatically.
+
+## Refund cases and working-day calendar (Part 1, 2026-11-29)
+
+Admin only. All responses are wrapped by the standard API envelope. Existing `/admin/refunds` and
+`/admin/payments/refunds` endpoints are unchanged.
+
+### `GET /admin/refund-cases?tab=call|overdue|awaiting_payment|paid|rejected&q=&page=&limit=`
+
+Lazily adopts existing `Refund` and `RefundObligation` rows, then returns a paginated case list. The
+customer phone is masked in the list. Each row includes source/status/cause/stage, `callDueBy`,
+`payDueBy`, `callAttempts`, the amount breakdown and the shop/order summary.
+
+### `GET /admin/refund-cases/:id`
+
+Returns the case, call log, order/payment summary, courier tracking events, padded customer phone and
+`policyProposals` for `CUSTOMER`, `SELLER` and `COURIER` so the workbench can show the engine result
+live before confirmation.
+
+### `POST /admin/refund-cases/:id/calls`
+
+Body `{ outcome: "CONFIRMED"|"NO_ANSWER"|"WRONG_NUMBER"|"NOT_REACHED"|"REJECTED", note? }`. Appends an
+attempt, increments `callAttempts` and keeps the case pending. `REJECTED` needs a note.
+
+### `POST /admin/refund-cases/:id/confirm`
+
+Body `{ cause: "CUSTOMER"|"SELLER"|"COURIER", note?, amountOverride?, reauthToken? }`. Requires at
+least one logged call. Computes the policy snapshot, sets `confirmedAt`/`payDueBy`, and moves the case
+through `CONFIRMED` to `PAYABLE`. An override must be positive, no greater than the proposal, carry a
+note and a scoped `refund.override:<caseId>` re-auth token.
+
+### `POST /admin/refund-cases/:id/pay`
+
+Body `{ trxId?, note? }`. Records the manual payment through the existing refund/obligation path and
+moves the case `PAYABLE -> PAID` once. A zero-value case may close without a TrxID. The existing
+`RefundObligation` payment path is used for advance refunds; legacy `Refund` uses the existing
+`process` path.
+
+### `POST /admin/refund-cases/:id/reject`
+
+Body `{ reason }`. Moves an active case to `REJECTED`, stores the customer-visible reason and audits
+the change.
+
+### `GET /admin/calendar/settings`
+
+Returns `{ weeklyOffDays: number[], holidays: AdminHoliday[] }`. Holiday dates are Asia/Dhaka date
+keys; the scheduler reads the same settings.
+
+### `POST|PATCH|DELETE /admin/calendar/holidays[/:id]`
+
+Add, edit or delete a government holiday. A duplicate date returns `409 CONFLICT`; deleting a date
+only affects future deadline calculations.
+
+### `POST /admin/calendar/holidays/import/preview` and `/import`
+
+Body `{ csv }` with `date,name,note` rows. Preview returns `{ rows, errors }` and never writes;
+import upserts valid rows only when the preview has no errors.

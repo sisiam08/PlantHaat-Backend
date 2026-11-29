@@ -576,24 +576,40 @@ export class PaymentsService {
     });
   }
 
-  async completeRefund(id: string, refundTrxId: string, actor: AuthenticatedUser, meta: RequestMeta) {
+  async completeRefund(
+    id: string,
+    refundTrxId: string,
+    actor: AuthenticatedUser,
+    meta: RequestMeta,
+    amountOverride?: Prisma.Decimal,
+  ) {
     const result = await this.prisma.$transaction(async (tx) => {
       const obligation = await tx.refundObligation.findUnique({ where: { id } });
       if (!obligation) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund obligation not found");
       if (obligation.status === "COMPLETED") return obligation;
+      const amount = amountOverride ?? obligation.amount;
+      if (amount.lte(0) || amount.gt(obligation.amount)) {
+        throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Refund amount exceeds the obligation");
+      }
       await this.lockIntent(tx, obligation.intentId);
       await tx.refundObligation.update({
         where: { id },
-        data: { status: "COMPLETED", refundTrxId, completedById: actor.id, completedAt: new Date() },
+        data: {
+          status: "COMPLETED",
+          amount,
+          refundTrxId,
+          completedById: actor.id,
+          completedAt: new Date(),
+        },
       });
       const intent = await tx.paymentIntent.update({
         where: { id: obligation.intentId },
-        data: { refundedAmount: { increment: obligation.amount } },
+        data: { refundedAmount: { increment: amount } },
       });
       await this.ledger.postBatch(tx, `refund_obligation_paid:${id}`, [
         {
           account: "PLATFORM_HOLDINGS",
-          amount: obligation.amount.negated(),
+          amount: amount.negated(),
           type: "REFUND_PAID",
           orderId: intent.orderId,
           refundId: null,
@@ -602,7 +618,7 @@ export class PaymentsService {
         },
         {
           account: "REFUNDS_PAID",
-          amount: obligation.amount,
+          amount,
           type: "REFUND_PAID",
           orderId: intent.orderId,
           description: `Manual refund ${refundTrxId} paid to buyer`,

@@ -265,3 +265,30 @@ picked up by the release job because they have no `releaseAt`; their history sta
 - The variance report is read-only and compares quote snapshot to actual charge. The override link
   only prefills the existing admin form; it never applies a rate. Free delivery is labelled because
   the customer paid zero delivery.
+
+## Refund and return policy, Part 1 (2026-11-29)
+
+- **The engine is pure.** `RefundPolicyService.compute` takes payment method, stage, cause, product
+  total, delivery paid, free-delivery flag, platform fee, seller credit/released amount and optional
+  actual courier charge. It returns the customer/product/delivery amounts, seller credit adjustment,
+  seller due, fee reversal, return-loss estimate, risk mark, claim flag, matched policy row and
+  explanation. Money is capped at the amount paid; fee reversal is rounded to paisa and pro rata.
+- **Stages use facts, not guesses.** `PRE_BOOKING` and `BOOKED_NOT_PICKED` are not handed over;
+  `PICKED_NOT_DELIVERED` requires `ShopOrder.pickedUpAt`; `DELIVERED` is the terminal order state.
+  Historical booked shipments are backfilled once from `shippedAt` by the additive migration.
+- **Policy rows:** advance not handed over refunds product + delivery and void seller credit; advance
+  pickup/customer refunds product and leaves delivery with the seller; advance pickup seller/courier
+  refunds product + delivery; delivered refunds follow the same product/delivery split with fee
+  reversal. COD not handed over refunds nothing (restock); COD pickup failure refunds nothing and
+  records return loss; COD delivered refunds product (customer cause) or product + delivery
+  (seller/courier cause) and creates the seller due at payment. Customer COD pickup refusal is the
+  only risk mark. Courier cause is claim eligible.
+- **Calendar:** deadlines use Asia/Dhaka, skip `calendar.weeklyOffDays` (default Friday/Saturday) and
+  admin `Holiday` rows. The call deadline defaults to 4 working days; payment defaults to 2 working
+  days after confirmation. `courier.refundSlaDays` remains readable for old rows but is superseded by
+  the calendar based deadlines.
+- **Case flow:** system-created cancellation/courier/complaint refunds enter `CALL_PENDING` with cause
+  `UNCLASSIFIED`; every call is logged; confirmation requires a classified cause and at least one
+  call; confirmation records the snapshot and moves through `CONFIRMED` to `PAYABLE`; `Mark paid`
+  records the TrxID and moves to `PAID` once. Rejection requires a customer-visible reason. The admin
+  workbench shows the live policy proposal for each selected cause before confirmation.

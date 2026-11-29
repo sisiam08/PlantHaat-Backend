@@ -17,6 +17,9 @@ export async function resetDatabase(prisma: PrismaService): Promise<void> {
   await prisma.notification.deleteMany();
   await prisma.announcement.deleteMany();
   await prisma.systemSetting.deleteMany();
+  await prisma.refundCallAttempt.deleteMany();
+  await prisma.refundCase.deleteMany();
+  await prisma.holiday.deleteMany();
   await prisma.refund.deleteMany();
   await prisma.ledgerEntry.deleteMany();
   await prisma.payout.deleteMany();

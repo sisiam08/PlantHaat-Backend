@@ -1645,6 +1645,9 @@ export class OrdersService {
         data: {
           status: to,
           ...timestampFor(to),
+          ...(to === "SHIPPED"
+            ? { pickedUpAt: shopOrder.pickedUpAt ?? new Date() }
+            : {}),
           ...(to === "DELIVERED"
             ? {
                 deliveredAt,

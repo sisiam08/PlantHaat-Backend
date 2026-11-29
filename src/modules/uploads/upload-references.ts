@@ -51,6 +51,8 @@ export const UPLOAD_JSON_REFERENCES: readonly UploadReference[] = [
   { model: "courierJob", table: "CourierJob", column: "payload" },
   { model: "courierPayout", table: "CourierPayout", column: "raw" },
   { model: "courierPayoutLine", table: "CourierPayoutLine", column: "raw" },
+  { model: "refundCase", table: "RefundCase", column: "returnLossInfo" },
+  { model: "refundCase", table: "RefundCase", column: "policySnapshot" },
 ] as const;
 
 /** Private document keys: never auto-deleted; listed for admin review only. */
