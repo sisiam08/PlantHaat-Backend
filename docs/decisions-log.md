@@ -639,3 +639,15 @@
   order unchanged. The delayed admin issue is deduped by the open issue check.
 - **`courier.refundSlaDays` is legacy.** It stays readable for old rows but is hidden from Settings;
   new deadlines are the working-day calendar fields on `RefundCase`.
+
+## 2026-11-30 database write guard and refund eligibility decisions
+
+- **One guard, two intents.** Test-only scripts read `.env.test` directly and cannot be redirected
+  by a shell URL. Dev-capable scripts may use a shell/`.env` URL only when both `--allow-dev` and
+  `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND` are present. The guard never prints credentials.
+- **The guard is enforced twice.** Scripts import it (direct invocation is protected) and known npm
+  commands wrap it (package invocation is protected). `npm run lint` statically checks the script
+  imports and command wrappers.
+- **Eligibility is server-owned.** The order detail returns `canRequestRefund`, `reasonCode` and the
+  complaint-window `deadline` per shop order. The UI does not infer eligibility from status or local
+  time; `WINDOW_CLOSED` gets an explanation instead of a request button.

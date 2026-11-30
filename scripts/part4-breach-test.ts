@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Test-only reconciliation breach fixture.
  *

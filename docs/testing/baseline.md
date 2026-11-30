@@ -287,3 +287,15 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   **4/4** (1280/360, en/bn, axe/overflow/console).
 - Browser-only fixes: claim packet heading order and keyboard-focusable scrollable email `<pre>`.
 - Not browser-driven: seller claim card and return-loss UI; backend data/endpoints are tested.
+
+## 2026-11-30 refund follow-up verification
+
+- Test DB was reset with a temporary guarded helper run with `--env-file=.env.test`; the helper
+  was deleted after use.
+- Backend: typecheck/lint+secret/DB-write-guard check green; unit **53 suites / 369 tests**; full
+  e2e in four slices **29 suites / 239 passed / 3 skipped**.
+- Frontend: typecheck/lint **0 errors / 12 warnings**; Vitest **33 files / 122 tests**; encoding
+  test green; `.next-test` build and bundle check green.
+- Browser: `refund-part2.spec.ts` **4/4** at 1280/360, bn/en, including the seller claim card,
+  return-loss section, axe/overflow/console checks.
+- No dev database write command was run.

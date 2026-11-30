@@ -1074,7 +1074,7 @@ not implemented in this pass.
   applied only from a classified COD `CUSTOMER` case; the automatic courier-cancelled soft note was
   removed.
 - Added the return-loss section to the seller earnings report and changed the COD fee estimate to
-  `courier.cod.feePercent × (COD amount - delivery charge)`.
+  `courier.cod.feePercent ï¿½ (COD amount - delivery charge)`.
 - Added `courier.cancelApprovalPendingHours` (48, 6-168), immediate seller notification for verified
   `cancelled_approval_pending`/`cancel_request`, and one delayed
   `COURIER_CANCEL_APPROVAL_PENDING` admin issue. The order state never changes. `courier.refundSlaDays`
@@ -1097,3 +1097,27 @@ not implemented in this pass.
   be reconstructed from the repo. The owner must restore the dev database from a Neon backup or
   reseed the affected catalog/shop fields. Test DB was subsequently reset and seeded; no production
   data was touched.
+
+## 2026-11-30 Refund follow-up: DB guard, eligibility, seller browser checks
+
+- Added `scripts/lib/db-write-guard.ts` + `scripts/db-write-guard.mjs`. Test-only data
+  scripts read `.env.test` directly and hard-fail on any non-`_test` database. Dev-capable scripts
+  require both `--allow-dev` and `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`; the guard logs only host and
+  database, never credentials. All Prisma-importing scripts under `scripts/` now load it.
+- Added `scripts/check-db-write-guards.mjs` to `npm run lint`: it fails if a script imports/creates
+  Prisma without the guard, or if a known data-writing package command lacks the wrapper. The
+  multi-database migration script now also refuses non-test dev writes without the explicit
+  confirmation pair.
+- Added the same rule to `AGENTS.md` and its versioned copy `backend/docs/AGENTS-root.md`.
+- Added `refundEligibility` to the customer order detail's shop orders: `canRequestRefund`,
+  `reasonCode` (`ELIGIBLE`, `ORDER_NOT_ELIGIBLE`, `WINDOW_CLOSED`, `REFUND_ALREADY_REQUESTED`) and the
+  complaint-window `deadline`. The customer UI now hides the request button or explains a closed
+  window from this server result rather than waiting for a backend rejection.
+- Extended `refund-part2.spec.ts` to browser-drive the seller's read-only courier claim card and the
+  return-loss section in the seller earnings report at 1280/360 in English/Bengali, with axe,
+  overflow and console checks.
+- **Verification:** backend typecheck/lint+secret/guard check green; unit **53 suites / 369 tests**
+  (4 new eligibility tests); full e2e in four slices **29 suites / 239 passed / 3 skipped** after a
+  fresh test-DB reset; frontend typecheck/lint green (0 errors, 12 warnings); Vitest **33 files /
+  122 tests**; encoding test green; `.next-test` build and bundle check green; `refund-part2`
+  **4/4**. No dev database command was run in this follow-up.

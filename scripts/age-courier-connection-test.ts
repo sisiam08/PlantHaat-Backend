@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 import { config } from "dotenv";
 import { resolve } from "node:path";
 

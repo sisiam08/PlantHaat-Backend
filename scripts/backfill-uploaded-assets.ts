@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env" });
+
 import "dotenv/config";
 
 import { PrismaService } from "../src/prisma/prisma.service";

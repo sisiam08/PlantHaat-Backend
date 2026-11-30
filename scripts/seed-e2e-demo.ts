@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Marker-tagged demo identities/data for the existing browser suites
  * (header-nav, access-control, session, auth-redirect, design-conformance,

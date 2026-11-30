@@ -15,6 +15,7 @@ PlantHaat is a multi-vendor plant marketplace for Bangladesh: a NestJS/Prisma AP
 - Never expose, print, commit or modify secrets. The bKash number in dev settings is the owner's real number: keep it, never print it unmasked.
 - Servers: one supervised API on `:5000` and the frontend dev server on `:3000`; `:3100` stays OFF. Do not delete `.next` while the dev server runs or `backend/logs` while the API runs.
 - Migrations are additive on both DBs via `npm run db:migrate:all`; record `db:status:all`. `backend/backups/` and `*.dump` stay gitignored.
+- Any temporary helper script that can write data must start with the shared guard from `backend/scripts/lib/db-write-guard.ts`, be run only with the test env file (`--env-file=.env.test` / `--test-only`), and be deleted after use. Never point a data script at dev without the deliberate `--allow-dev` flag plus `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`; scripts marked test-only must hard-fail on any non-`_test` database.
 - Use Playwright/axe for UI work; report only checks that actually ran.
 
 ## Frontend rules

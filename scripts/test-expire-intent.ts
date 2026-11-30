@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Test-stack helper: force a PaymentIntent past its expiry and run the real
  * expiry job. Refuses to run unless DATABASE_URL points at the test database.

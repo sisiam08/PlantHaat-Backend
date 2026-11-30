@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Removes exactly the synthetic dashboard dataset created by
  * `seed-dashboard-kit.ts` from the isolated planthaat_test database.

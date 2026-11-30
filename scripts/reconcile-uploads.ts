@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env" });
+
 import "dotenv/config";
 
 import { v2 as cloudinary } from "cloudinary";

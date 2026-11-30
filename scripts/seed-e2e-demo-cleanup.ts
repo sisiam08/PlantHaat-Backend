@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Removes the marker-tagged e2e demo identities/data from planthaat_test.
  * Test database only; best-effort (test-created orders may still reference the

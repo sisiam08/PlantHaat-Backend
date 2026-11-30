@@ -27,6 +27,7 @@ import {
   type RefundPolicyInput,
   type RefundPolicyStage,
 } from "./refund-policy.service";
+import { computeRefundEligibility } from "./refund-eligibility";
 import { SettingsReauthService } from "../settings/settings-reauth.service";
 
 const ACTIVE_STATUSES: RefundCaseStatus[] = ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"];
@@ -211,27 +212,23 @@ export class RefundCaseService {
     if (existing) return this.customerDetail(existing.id, customerId);
 
     const paymentMethod = shopOrder.order.paymentMethod;
-    const refundable =
-      (paymentMethod === "ADVANCE" &&
-        (shopOrder.status === "CANCELLED" || shopOrder.status === "FAILED_DELIVERY")) ||
-      shopOrder.status === "DELIVERED";
-    if (!refundable) {
+    const windowHours = await this.settings.getNumber("return.windowHours");
+    const eligibility = computeRefundEligibility({
+      status: shopOrder.status,
+      paymentMethod,
+      deliveredAt: shopOrder.deliveredAt,
+      windowHours,
+      hasCase: false,
+    });
+    if (!eligibility.canRequestRefund) {
       throw AppException.badRequest(
-        ErrorCode.REFUND_REQUEST_NOT_ALLOWED,
-        "This order is not eligible for a refund request",
+        eligibility.reasonCode === "WINDOW_CLOSED"
+          ? ErrorCode.REFUND_WINDOW_CLOSED
+          : ErrorCode.REFUND_REQUEST_NOT_ALLOWED,
+        eligibility.reasonCode === "WINDOW_CLOSED"
+          ? "The refund request window has closed"
+          : "This order is not eligible for a refund request",
       );
-    }
-    if (shopOrder.status === "DELIVERED") {
-      const windowHours = await this.settings.getNumber("return.windowHours");
-      if (
-        !shopOrder.deliveredAt ||
-        Date.now() > shopOrder.deliveredAt.getTime() + windowHours * 3_600_000
-      ) {
-        throw AppException.badRequest(
-          ErrorCode.REFUND_WINDOW_CLOSED,
-          "The refund request window has closed",
-        );
-      }
     }
     const reasonText = input.reasonText.trim();
     if (reasonText.length < 3) {

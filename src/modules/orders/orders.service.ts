@@ -28,6 +28,7 @@ import { LedgerService } from "../ledger/ledger.service";
 import { MailService } from "../mail/mail.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { PaymentsService } from "../payments/payments.service";
+import { computeRefundEligibility } from "../refunds/refund-eligibility";
 import {
   DeliveryQuoteService,
   type DeliveryQuoteLine,
@@ -968,7 +969,23 @@ export class OrdersService {
     if (!order) {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     }
-    return this.withOverallStatus(order);
+    const windowHours = await this.settings.getNumber("return.windowHours");
+    return this.withOverallStatus({
+      ...order,
+      shopOrders: order.shopOrders.map((shopOrder) => {
+        const { refundCases, ...rest } = shopOrder;
+        return {
+          ...rest,
+          refundEligibility: computeRefundEligibility({
+            status: shopOrder.status,
+            paymentMethod: order.paymentMethod,
+            deliveredAt: shopOrder.deliveredAt,
+            windowHours,
+            hasCase: (refundCases?.length ?? 0) > 0,
+          }),
+        };
+      }),
+    });
   }
 
   async listSellerOrders(
@@ -2139,6 +2156,7 @@ const ORDER_DETAIL_INCLUDE = {
       shop: { select: { id: true, name: true, slug: true } },
       parent: { select: { id: true, orderId: true, shopOrderNumber: true } },
       replacements: { select: { id: true, orderId: true, shopOrderNumber: true } },
+      refundCases: { select: { id: true, status: true } },
     },
   },
   payments: true,

@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Seeds the isolated `planthaat_test` database with ~90 days of realistic,
  * synthetic dashboard data (orders, statuses, payment methods, verification

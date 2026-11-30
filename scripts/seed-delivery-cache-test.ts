@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
+
 /**
  * Seeds live-fetched cache rows for the delivery-rates browser test only.
  * Test DB guard; never touches production. Does not call Steadfast.

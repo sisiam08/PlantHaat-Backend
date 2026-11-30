@@ -1,3 +1,6 @@
+import { assertDatabaseWriteAllowed } from "./lib/db-write-guard";
+assertDatabaseWriteAllowed({ envFile: ".env" });
+
 import "dotenv/config";
 
 import { AppConfigService } from "../src/config/app-config.service";

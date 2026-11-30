@@ -325,6 +325,14 @@ describe("Refund cases and holiday calendar (e2e)", () => {
       .send({ email: order.customer.email, password: "Customer1!" })
       .expect(200);
 
+    const before = await customer.get(`${API}/orders/${order.id}`).expect(200);
+    const firstEligibility = before.body.data.shopOrders.find(
+      (row: { id: string }) => row.id === shopOrder.id,
+    ).refundEligibility;
+    expect(firstEligibility.canRequestRefund).toBe(true);
+    expect(firstEligibility.reasonCode).toBe("ELIGIBLE");
+    expect(firstEligibility.deadline).toBeTruthy();
+
     const requested = await customer
       .post(`${API}/refunds/cases`)
       .set("Origin", ORIGIN)
@@ -338,6 +346,12 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     expect(requested.body.data.amountConfirmed).toBe(false);
     expect(requested.body.data.customerRefund).toBeNull();
     const caseId = requested.body.data.id as string;
+    const after = await customer.get(`${API}/orders/${order.id}`).expect(200);
+    const afterEligibility = after.body.data.shopOrders.find(
+      (row: { id: string }) => row.id === shopOrder.id,
+    ).refundEligibility;
+    expect(afterEligibility.canRequestRefund).toBe(false);
+    expect(afterEligibility.reasonCode).toBe("REFUND_ALREADY_REQUESTED");
 
     const list = await customer
       .get(`${API}/refunds/cases?orderId=${order.id}`)
