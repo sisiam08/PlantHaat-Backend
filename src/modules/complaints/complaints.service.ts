@@ -483,12 +483,13 @@ export class ComplaintsService {
               id: true,
               shopOrderNumber: true,
               status: true,
+              subtotal: true,
               total: true,
               commissionAmount: true,
               sellerNetAmount: true,
               releaseAt: true,
               fundsReleasedAt: true,
-              order: { select: { paymentMethod: true } },
+              order: { select: { id: true, paymentMethod: true } },
               shop: { select: { sellerProfileId: true } },
             },
           },
@@ -526,8 +527,6 @@ export class ComplaintsService {
         "SELLER_AVAILABLE",
         shopOrder.id,
       );
-      const source =
-        held.gt(0) ? "SELLER_ON_HOLD" : pending.gt(0) ? "SELLER_PENDING" : "SELLER_AVAILABLE";
       const sellerFunds = held.gt(0) ? held : pending.gt(0) ? pending : available;
 
       if (dto.decision === "REJECTED" || dto.decision === "RETURN_TO_SELLER") {
@@ -585,12 +584,6 @@ export class ComplaintsService {
           "This refund is managed by the refund workbench",
         );
       }
-      const commissionRemaining = await this.ledger.accountSum(
-        tx,
-        sellerProfileId,
-        "PLATFORM_COMMISSION",
-        shopOrder.id,
-      );
       const refund = await tx.refund.create({
         data: {
           shopOrderId: shopOrder.id,
@@ -605,31 +598,48 @@ export class ComplaintsService {
           processedAt: dto.refundTrxId ? new Date() : null,
         },
       });
-      await this.ledger.postRefundObligation(tx, {
-        refundId: refund.id,
-        shopOrderId: shopOrder.id,
-        sellerProfileId,
-        amount: refundAmount,
-        refundableSellerFunds: sellerFunds,
-        commissionRemaining,
-        source,
-        createdById: actor.id,
-      });
-      if (dto.refundTrxId) {
-        await this.ledger.postRefundPaid(tx, {
-          refundId: refund.id,
-          amount: refundAmount,
-          createdById: actor.id,
-        });
-      }
-      await this.refundCases.createComplaintCase(tx, {
+      const caseId = await this.refundCases.createComplaintCase(tx, {
         shopOrderId: shopOrder.id,
         refundId: refund.id,
         amount: refundAmount,
         reason: dto.reason,
-        paidAt: dto.refundTrxId ? new Date() : null,
-        paidById: dto.refundTrxId ? actor.id : null,
       });
+      if (dto.refundTrxId) {
+        const refundCase = await tx.refundCase.findUniqueOrThrow({
+          where: { id: caseId },
+        });
+        const feeReversal =
+          shopOrder.subtotal.gt(0)
+            ? Prisma.Decimal.min(
+                shopOrder.commissionAmount
+                  .mul(refundCase.productRefund)
+                  .div(shopOrder.subtotal)
+                  .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+                shopOrder.commissionAmount,
+              )
+            : new Prisma.Decimal(0);
+        await this.ledger.postRefundCasePaid(tx, {
+          caseId,
+          shopOrderId: shopOrder.id,
+          orderId: shopOrder.order.id,
+          sellerProfileId,
+          paymentMethod: shopOrder.order.paymentMethod as "ADVANCE" | "COD",
+          stage: refundCase.stage,
+          cause: "CUSTOMER",
+          customerRefund: refundCase.customerRefund,
+          productRefund: refundCase.productRefund,
+          deliveryRefunded: refundCase.deliveryRefunded,
+          deliveryKeptForSeller: refundCase.deliveryKeptForSeller,
+          feeReversal,
+          reasonCode: "COMPLAINT",
+          reasonText: dto.reason,
+          createdById: actor.id,
+        });
+        await tx.refundCase.update({
+          where: { id: caseId },
+          data: { status: "PAID", paidAt: new Date(), paidBy: actor.id, feeReversal },
+        });
+      }
       await tx.complaint.update({
         where: { id },
         data: {
