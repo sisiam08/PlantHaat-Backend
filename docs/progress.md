@@ -1121,3 +1121,45 @@ not implemented in this pass.
   fresh test-DB reset; frontend typecheck/lint green (0 errors, 12 warnings); Vitest **33 files /
   122 tests**; encoding test green; `.next-test` build and bundle check green; `refund-part2`
   **4/4**. No dev database command was run in this follow-up.
+
+## 2026-11-30 Refund security remediation Part 1 (C1, H1-H4)
+
+- **C1:** added `RefundCase.requestIdempotencyKey` (unique), customer reason copy fields and a
+  partial unique index for active cases (`REQUESTED`, `CALL_PENDING`, `CONFIRMED`, `PAYABLE`) on
+  `shopOrderId`. The customer POST now requires `Idempotency-Key`; the case service uses a
+  transaction-scoped `pg_advisory_xact_lock(hashtextextended(shopOrderId, 0))`, an active-case
+  recheck, and returns the existing case on a repeated key or unique conflict. Terminal cases do
+  not block a later case.
+- **H1:** `addCall`, `confirm`, `pay` and `reject` now acquire the same shop-order advisory lock and
+  use compare-and-set updates; a stale call cannot overwrite `PAID`/`REJECTED`.
+- **H2:** complaint decisions and refund resolution now create/link the single refund case and no
+  longer post a separate seller-ledger reversal. Legacy `RefundsService` approve/reject/process and
+  `PaymentsService.completeRefund` take the advisory lock and re-check for a refund case inside the
+  transaction. Obligation and legacy adoption also run under the same lock; a losing legacy path
+  returns `REFUND_CASE_MANAGED`.
+- **H3:** holiday dates are stored as UTC-midnight `@db.Date` values and validated by round trip;
+  invalid dates such as `2026-02-31` are rejected in CSV preview too. Added the test-guarded,
+  report-only `npm run db:audit:holiday-dates` for existing rows.
+- **H4:** customer refund responses now use an explicit safe shape: status, own reason copy, dates,
+  customer refund/breakdown and `explanationKey`; internal reason code/text, seller due, fee,
+  return loss, claim and admin fields are removed.
+- Migration `20261130120000_refund_part1_security_fixes`; applied to the test database only (39
+  migrations there). Dev was intentionally not touched and still needs the owner-approved migration.
+- **Verification (Part 1):** backend typecheck/lint+secret/guard check green; unit **54 suites /
+  370 tests**; refund-cases e2e **13/13**; settlement+advance **27/27**. The full e2e slices and
+  browser run are recorded separately below.
+
+### Refund security remediation Part 1 verification
+
+- Backend: typecheck/lint + secret + DB-write-guard check green; unit **54 suites / 370 tests**;
+  refund-cases e2e **13/13** (parallel customer requests, customer/obligation race, call/reject and
+  confirm/reject races, complaint-vs-workbench race, H4 serialization, UTC/Asia holiday storage).
+- Full e2e slices on the freshly reset test DB: A **56**, B **83 passed / 2 skipped**, C **46**,
+  D **62 passed / 1 skipped**; total **29 suites / 247 passed / 3 skipped**.
+- `npm run db:audit:holiday-dates` completed against the test DB with `count: 0`.
+- Frontend typecheck/lint (0 errors, 12 warnings); Vitest **33 files / 122 tests**; encoding
+  **1/1**; `.next-test` build and bundle check green.
+- Playwright `refund-part2.spec.ts` **4/4** and `refund-workbench.spec.ts` **4/4** at 1280/360,
+  English/Bengali, axe/overflow/console clean.
+- Migration `20261130120000_refund_part1_security_fixes` applied to the test database only (39
+  migrations); dev was not touched and still requires owner-approved migration.

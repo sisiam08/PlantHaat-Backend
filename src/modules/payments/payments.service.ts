@@ -11,6 +11,7 @@ import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { SettingsService } from "../settings/settings.service";
 import { UploadsService } from "../uploads/uploads.service";
+import { lockRefundShopOrder } from "../refunds/lib/refund-case-lock";
 import type {
   AdvanceProvider,
   CreatePaymentSubmissionDto,
@@ -585,6 +586,16 @@ export class PaymentsService {
     amountOverride?: Prisma.Decimal,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
+      const initial = await tx.refundObligation.findUnique({
+        where: { id },
+        select: { shopOrderId: true },
+      });
+      if (!initial) {
+        throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund obligation not found");
+      }
+      if (initial.shopOrderId) {
+        await lockRefundShopOrder(tx, initial.shopOrderId);
+      }
       const obligation = await tx.refundObligation.findUnique({
         where: { id },
         include: { refundCase: { select: { id: true } } },
@@ -655,6 +666,7 @@ export class PaymentsService {
     shopOrderId: string,
     reason: string,
   ) {
+    await lockRefundShopOrder(tx, shopOrderId);
     const allocation = await tx.paymentIntentAllocation.findUnique({
       where: { shopOrderId },
       include: { intent: true },
@@ -681,6 +693,7 @@ export class PaymentsService {
     shopOrderId: string,
     reason: string,
   ) {
+    await lockRefundShopOrder(tx, shopOrderId);
     const allocation = await tx.paymentIntentAllocation.findUnique({
       where: { shopOrderId },
       include: { intent: true },

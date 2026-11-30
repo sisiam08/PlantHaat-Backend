@@ -31,9 +31,11 @@ function decimal(value: string) {
 
 function createPrismaMock() {
   const tx = {
-    refund: { update: mockFn() },
+    $executeRaw: mockFn().mockResolvedValue(1),
+    refund: { findUnique: mockFn(), update: mockFn() },
     shopOrder: { findUniqueOrThrow: mockFn() },
   };
+  tx.refund.findUnique.mockResolvedValue({ ...baseRefund, refundCase: null });
   const prismaMock = {
     tx,
     refund: { findUnique: mockFn(), update: mockFn(), findMany: mockFn(), count: mockFn() },
@@ -85,7 +87,7 @@ describe("RefundsService", () => {
   it("approves a REQUESTED refund", async () => {
     const prisma = createPrismaMock();
     prisma.refund.findUnique.mockResolvedValue(baseRefund);
-    prisma.refund.update.mockResolvedValue({ ...baseRefund, status: "APPROVED" });
+    prisma.tx.refund.update.mockResolvedValue({ ...baseRefund, status: "APPROVED" });
     const service = createService(prisma);
 
     const updated = (await service.approve("r-1", actor, {})) as { status: string };
@@ -117,7 +119,7 @@ describe("RefundsService", () => {
   it("rejects a refund with a note", async () => {
     const prisma = createPrismaMock();
     prisma.refund.findUnique.mockResolvedValue({ ...baseRefund, note: "original" });
-    prisma.refund.update.mockResolvedValue({ ...baseRefund, status: "REJECTED" });
+    prisma.tx.refund.update.mockResolvedValue({ ...baseRefund, status: "REJECTED" });
     const service = createService(prisma);
 
     const updated = (await service.reject("r-1", { note: "no" } as never, actor, {})) as {
@@ -125,7 +127,7 @@ describe("RefundsService", () => {
     };
 
     expect(updated.status).toBe("REJECTED");
-    const updateArg = prisma.refund.update.mock.calls[0][0] as {
+    const updateArg = prisma.tx.refund.update.mock.calls[0][0] as {
       data: { note: string };
       };
     expect(updateArg.data.note).toBe("no");

@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+  Req,
+} from "@nestjs/common";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
 
@@ -31,9 +42,15 @@ export class CustomerRefundCaseController {
   create(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() dto: CreateCustomerRefundDto,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
     @Req() request: Request,
   ) {
-    return this.cases.createCustomerRequest(actor.id, dto, actor, getRequestMeta(request));
+    return this.cases.createCustomerRequest(
+      actor.id,
+      { ...dto, idempotencyKey },
+      actor,
+      getRequestMeta(request),
+    );
   }
 
   @Get(":id")

@@ -32,6 +32,8 @@ function createService(overrides: Record<string, unknown> = {}) {
     },
     sellerProfile: { update: mockFn() },
     refund: { create: mockFn() },
+    refundCase: { findFirst: mockFn().mockResolvedValue(null) },
+    $executeRaw: mockFn().mockResolvedValue(1),
     $queryRaw: mockFn().mockResolvedValue([]),
     $transaction: mockFn(),
     ...overrides,
@@ -65,6 +67,9 @@ function createService(overrides: Record<string, unknown> = {}) {
   const uploads = {
     attachAssetsInTransaction: mockFn().mockResolvedValue(undefined),
   } as unknown as UploadsService;
+  const refundCases = {
+    createComplaintCase: mockFn().mockResolvedValue("case-1"),
+  };
   const service = new ComplaintsService(
     prisma as unknown as PrismaService,
     settings,
@@ -73,8 +78,19 @@ function createService(overrides: Record<string, unknown> = {}) {
     ledger,
     orders,
     uploads,
+    refundCases as never,
   );
-  return { service, prisma, settings, notifications, audit, ledger, orders, uploads };
+  return {
+    service,
+    prisma,
+    settings,
+    notifications,
+    audit,
+    ledger,
+    orders,
+    uploads,
+    refundCases,
+  };
 }
 
 const deliveredShopOrder = {
@@ -147,8 +163,8 @@ describe("ComplaintsService", () => {
     });
   });
 
-  it("creates a refund and reverses the ledger when resolved as a refund", async () => {
-    const { service, prisma, ledger } = createService();
+  it("creates a refund case instead of a side ledger reversal when resolved as a refund", async () => {
+    const { service, prisma, ledger, refundCases } = createService();
     const complaint = {
       id: "cmp-1",
       shopOrderId: "so-1",
@@ -167,7 +183,11 @@ describe("ComplaintsService", () => {
     };
     prisma.complaint.findUnique.mockResolvedValue(complaint);
     prisma.complaint.update.mockResolvedValue(complaint);
-    prisma.refund.create.mockResolvedValue({ id: "refund-1" });
+    prisma.refund.create.mockResolvedValue({
+      id: "refund-1",
+      amount: dec(160),
+      reason: "Not delivered",
+    });
 
     await service.resolve("cmp-1", {
       status: "RESOLVED_REFUND",
@@ -179,15 +199,15 @@ describe("ComplaintsService", () => {
         data: expect.objectContaining({ amount: dec(160), status: "REQUESTED" }),
       }),
     );
-    expect(ledger.reverseRefund).toHaveBeenCalledWith(
+    expect(refundCases.createComplaintCase).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        shopOrderId: "so-1",
         refundId: "refund-1",
-        sellerProfileId: "seller-1",
-        commissionAmount: dec(10),
-        paymentMethod: "COD",
+        amount: dec(160),
       }),
     );
+    expect(ledger.reverseRefund).not.toHaveBeenCalled();
   });
 
   it("creates a replacement shop order when resolved as a replacement", async () => {

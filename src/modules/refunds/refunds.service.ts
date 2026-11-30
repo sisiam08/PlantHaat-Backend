@@ -11,6 +11,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { LedgerService } from "../ledger/ledger.service";
 import type { ProcessRefundDto, QueryRefundsDto, RejectRefundDto } from "./dto/refund.dto";
+import { lockRefundShopOrder } from "./lib/refund-case-lock";
 
 @Injectable()
 export class RefundsService {
@@ -50,9 +51,31 @@ export class RefundsService {
     if (refund.status !== "REQUESTED") {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund is not requestable");
     }
-    const updated = await this.prisma.refund.update({
-      where: { id },
-      data: { status: "APPROVED", processedById: actor.id },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockRefundShopOrder(tx, refund.shopOrderId);
+      const current = await tx.refund.findUnique({
+        where: { id },
+        include: { refundCase: { select: { id: true } } },
+      });
+      if (!current) {
+        throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");
+      }
+      if (current.refundCase) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_CASE_MANAGED,
+          "This refund is managed by the refund workbench",
+        );
+      }
+      if (current.status !== "REQUESTED") {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "Refund is not requestable",
+        );
+      }
+      return tx.refund.update({
+        where: { id },
+        data: { status: "APPROVED", processedById: actor.id },
+      });
     });
     await this.audit.record({
       actorId: actor.id,
@@ -78,9 +101,31 @@ export class RefundsService {
     if (refund.status === "PROCESSED") {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund already processed");
     }
-    const updated = await this.prisma.refund.update({
-      where: { id },
-      data: { status: "REJECTED", note: dto.note ?? refund.note, processedById: actor.id },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockRefundShopOrder(tx, refund.shopOrderId);
+      const current = await tx.refund.findUnique({
+        where: { id },
+        include: { refundCase: { select: { id: true } } },
+      });
+      if (!current) {
+        throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");
+      }
+      if (current.refundCase) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_CASE_MANAGED,
+          "This refund is managed by the refund workbench",
+        );
+      }
+      if (current.status === "PROCESSED") {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "Refund already processed",
+        );
+      }
+      return tx.refund.update({
+        where: { id },
+        data: { status: "REJECTED", note: dto.note ?? refund.note, processedById: actor.id },
+      });
     });
     await this.audit.record({
       actorId: actor.id,
@@ -108,6 +153,26 @@ export class RefundsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await lockRefundShopOrder(tx, refund.shopOrderId);
+      const current = await tx.refund.findUnique({
+        where: { id },
+        include: { refundCase: { select: { id: true } } },
+      });
+      if (!current) {
+        throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");
+      }
+      if (current.refundCase) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_CASE_MANAGED,
+          "This refund is managed by the refund workbench",
+        );
+      }
+      if (current.status === "PROCESSED" || current.status === "REJECTED") {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "Refund cannot be processed",
+        );
+      }
       await tx.refund.update({
         where: { id },
         data: {

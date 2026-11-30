@@ -13,6 +13,8 @@ import { AuditService } from "../audit/audit.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
+import { RefundCaseService } from "../refunds/refund-case.service";
+import { lockRefundShopOrder } from "../refunds/lib/refund-case-lock";
 import { SettingsService } from "../settings/settings.service";
 import { UploadsService } from "../uploads/uploads.service";
 import type {
@@ -38,6 +40,7 @@ export class ComplaintsService {
     private readonly ledger: LedgerService,
     private readonly orders: OrdersService,
     private readonly uploads: UploadsService,
+    private readonly refundCases: RefundCaseService,
   ) {}
 
   async create(customerId: string, dto: CreateComplaintDto) {
@@ -500,6 +503,7 @@ export class ComplaintsService {
           "This dispute has already been decided",
         );
       }
+      await lockRefundShopOrder(tx, complaint.shopOrderId);
       await tx.$queryRaw`SELECT "id" FROM "ShopOrder" WHERE "id" = ${complaint.shopOrderId} FOR UPDATE`;
 
       const shopOrder = complaint.shopOrder;
@@ -571,6 +575,16 @@ export class ComplaintsService {
           "Refund amount must be between 0.01 and the order total",
         );
       }
+      const activeCase = await tx.refundCase.findFirst({
+        where: { shopOrderId: shopOrder.id },
+        select: { id: true },
+      });
+      if (activeCase) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_CASE_MANAGED,
+          "This refund is managed by the refund workbench",
+        );
+      }
       const commissionRemaining = await this.ledger.accountSum(
         tx,
         sellerProfileId,
@@ -608,6 +622,14 @@ export class ComplaintsService {
           createdById: actor.id,
         });
       }
+      await this.refundCases.createComplaintCase(tx, {
+        shopOrderId: shopOrder.id,
+        refundId: refund.id,
+        amount: refundAmount,
+        reason: dto.reason,
+        paidAt: dto.refundTrxId ? new Date() : null,
+        paidById: dto.refundTrxId ? actor.id : null,
+      });
       await tx.complaint.update({
         where: { id },
         data: {
@@ -675,6 +697,19 @@ export class ComplaintsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await lockRefundShopOrder(tx, complaint.shopOrderId);
+      if (dto.status === "RESOLVED_REFUND") {
+        const activeCase = await tx.refundCase.findFirst({
+          where: { shopOrderId: complaint.shopOrderId },
+          select: { id: true },
+        });
+        if (activeCase) {
+          throw AppException.conflict(
+            ErrorCode.REFUND_CASE_MANAGED,
+            "This refund is managed by the refund workbench",
+          );
+        }
+      }
       await tx.complaint.update({
         where: { id },
         data: {
@@ -698,15 +733,11 @@ export class ComplaintsService {
             requestedById: actor.id,
           },
         });
-        // Reverse the seller's ledger immediately (idempotent per refund); the
-        // admin still processes the actual payout of the refund later.
-        await this.ledger.reverseRefund(tx, {
-          refundId: refund.id,
-          sellerProfileId: complaint.shopOrder.shop.sellerProfileId,
+        await this.refundCases.createComplaintCase(tx, {
           shopOrderId: complaint.shopOrderId,
-          commissionAmount: complaint.shopOrder.commissionAmount,
-          paymentMethod: complaint.shopOrder.order.paymentMethod,
-          createdById: actor.id,
+          refundId: refund.id,
+          amount: refund.amount,
+          reason: refund.reason,
         });
       }
     });

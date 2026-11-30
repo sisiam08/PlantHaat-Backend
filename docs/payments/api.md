@@ -638,15 +638,19 @@ cause is confirmed. The response has no seller due, fee or internal cause fields
 
 ### `POST /refunds/cases`
 
-Body `{ shopOrderId, reasonCode: DAMAGED|WRONG_ITEM|NOT_AS_DESCRIBED|NOT_RECEIVED|CHANGED_MIND|OTHER, reasonText }`.
-Allowed for an advance order that is `CANCELLED`/`FAILED_DELIVERY`, or a delivered order within
-`return.windowHours`. Creates or returns one `CALL_PENDING` / `UNCLASSIFIED` case with `callDueBy`.
-A duplicate request returns the existing case.
+Body `{ shopOrderId, reasonCode: DAMAGED|WRONG_ITEM|NOT_AS_DESCRIBED|NOT_RECEIVED|CHANGED_MIND|OTHER, reasonText }`
+and a required `Idempotency-Key` header. Allowed for an advance order that is
+`CANCELLED`/`FAILED_DELIVERY`, or a delivered order within `return.windowHours`. The shop-order
+advisory lock and partial unique active-case index ensure one active case; a duplicate request or
+repeated key returns the same case id and body. Terminal cases do not block a later case.
 
 ### `GET /refunds/cases/:id`
 
 Returns the same sanitized shape for one owned case, including the final product/delivery breakdown
-after confirmation and the rejection reason if rejected.
+after confirmation and the rejection reason if rejected. The customer shape contains only status,
+the customer's own reason, dates, deadlines, customer refund/breakdown and `explanationKey`; it
+never contains internal reason codes, seller due, fee reversal, return loss, claim data or admin
+notes.
 
 ## Courier claims (Part 2, 2026-11-30)
 

@@ -349,3 +349,22 @@ picked up by the release job because they have no `releaseAt`; their history sta
 - **Migration:** `20261130030000_refund_part2_claims_cancel_approval` adds the claim model/enums,
   `CUSTOMER_REQUEST` source, the cancellation-approval fields and the new issue type. It is
   additive; both databases report 38 migrations up to date.
+
+## Refund security remediation, Part 1 (2026-11-30)
+
+- **C1:** one active case per `shopOrderId` is enforced by a partial unique index for
+  `REQUESTED`/`CALL_PENDING`/`CONFIRMED`/`PAYABLE`, plus a transaction-scoped
+  `pg_advisory_xact_lock` keyed by the shop order. Customer POST requires `Idempotency-Key`; repeats
+  and unique conflicts return the existing case. Terminal cases do not block a later case.
+- **H1:** call log, confirm, reject and pay use the same shop-order lock and compare-and-set status
+  updates. A racing call cannot reopen a paid/rejected case.
+- **H2:** complaint decisions and resolution create/link the single case; legacy
+  approve/reject/process/complete paths lock and re-check `refundCase` inside their transaction.
+  Legacy adoption is per-shop-order and under the same lock. A losing path returns
+  `REFUND_CASE_MANAGED`.
+- **H3:** holidays are stored as UTC-midnight `@db.Date` values; parse/import validate a real
+  `YYYY-MM-DD` round trip. `npm run db:audit:holiday-dates` is a test-guarded report-only script.
+- **H4:** customer refund JSON is an explicit whitelist; internal reason, seller due, fee, return
+  loss, claim and admin fields are excluded. The customer's own reason lives in
+  `customerReasonCode/Text`; the safe `explanationKey` describes product/delivery treatment.
+- Migration: `20261130120000_refund_part1_security_fixes` (additive; test applied).

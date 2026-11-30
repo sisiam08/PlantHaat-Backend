@@ -1626,6 +1626,9 @@ model RefundCase {
   cause                  RefundCause      @default(UNCLASSIFIED)
   reasonCode             String?
   reasonText             String?
+  requestIdempotencyKey  String?          @unique
+  customerReasonCode     String?
+  customerReasonText     String?
   stage                  RefundStage
   requestedAt            DateTime         @default(now())
   callDueBy              DateTime?

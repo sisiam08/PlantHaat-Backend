@@ -91,3 +91,16 @@ Settings UI and superseded by the calendar-based refund-case deadlines.
 - Confirm whether a booked-but-not-picked-up cancellation is billed by Steadfast; the current design
   treats it as not handed over and adds no courier charge.
 - Confirm the final customer-facing legal wording and review it with a lawyer.
+
+## Security invariants (Part 1 remediation)
+
+- A shop order can have at most one active case. Customer POST requires `Idempotency-Key`; the
+  service uses a transaction-scoped advisory lock and the database partial unique active-case index.
+  Terminal cases do not block a later case.
+- Call, confirm, reject and pay mutations use the same shop-order lock and compare-and-set status
+  transitions; terminal states cannot be reopened by a racing call.
+- Complaint refunds create/link the same case. Legacy approve/reject/process/complete paths lock and
+  re-check the case inside the transaction and return `REFUND_CASE_MANAGED` when they lose.
+- Holiday dates are stored/read as UTC-midnight date-only values and validated by round trip.
+- Customer responses are a safe whitelist: no internal reason code/text, seller due, fee, return
+  loss, claim data or admin notes.

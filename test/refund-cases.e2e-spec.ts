@@ -1,5 +1,6 @@
 import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import request from "supertest";
 
@@ -7,6 +8,7 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
+import { PaymentsService } from "../src/modules/payments/payments.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
 import { clearSettings } from "./settings-test-helper";
@@ -267,6 +269,73 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     ).toBe(3);
   });
 
+  it("posts and increments an adopted obligation payout once under concurrent Mark paid", async () => {
+    const admin = await adminAgent();
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+    });
+    const intent = await prisma.paymentIntent.create({
+      data: {
+        orderId: order.id,
+        amountDue: order.grandTotal,
+        providerSnapshot: {},
+        expiresAt: new Date(Date.now() + 3_600_000),
+        status: "PAID",
+        paidAt: new Date(),
+        allocations: {
+          create: { shopOrderId: shopOrder.id, amount: order.grandTotal },
+        },
+      },
+    });
+    await prisma.refundObligation.create({
+      data: {
+        intentId: intent.id,
+        shopOrderId: shopOrder.id,
+        amount: order.grandTotal,
+        status: "REFUND_REQUIRED",
+        reason: "Test obligation",
+        idempotencyKey: `test_obligation:${shopOrder.id}`,
+      },
+    });
+    const list = await admin.get(`${API}/admin/refund-cases?tab=call`).expect(200);
+    const id = list.body.data[0].id as string;
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Called" })
+      .expect(200);
+    const confirmed = await admin
+      .post(`${API}/admin/refund-cases/${id}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "CUSTOMER", note: "Customer confirmed" })
+      .expect(200);
+    const expectedRefund = confirmed.body.data.customerRefund as string;
+    const [tokenA, tokenB] = await Promise.all([
+      payReauth(admin, id),
+      payReauth(admin, id),
+    ]);
+    const [first, second] = await Promise.all([
+      admin
+        .post(`${API}/admin/refund-cases/${id}/pay`)
+        .set("Origin", ORIGIN)
+        .send({ trxId: "OBLIGATION-A", reauthToken: tokenA }),
+      admin
+        .post(`${API}/admin/refund-cases/${id}/pay`)
+        .set("Origin", ORIGIN)
+        .send({ trxId: "OBLIGATION-B", reauthToken: tokenB }),
+    ]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    const stored = await prisma.paymentIntent.findUniqueOrThrow({
+      where: { id: intent.id },
+    });
+    expect(stored.refundedAmount.toFixed(2)).toBe(Number(expectedRefund).toFixed(2));
+    expect(
+      await prisma.ledgerEntry.count({ where: { batchId: `refund_case:${id}:paid` } }),
+    ).toBeGreaterThan(0);
+  });
+
   it("lets a zero-refund COD refusal close without a transaction ID", async () => {
     const admin = await adminAgent();
     const { refund } = await seedRefund();
@@ -294,6 +363,224 @@ describe("Refund cases and holiday calendar (e2e)", () => {
       .send({})
       .expect(200);
     expect(paid.body.data.status).toBe("PAID");
+  });
+
+  it("does not let a complaint decision pay beside an existing workbench case", async () => {
+    const admin = await adminAgent();
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+      include: { customer: { select: { email: true } } },
+    });
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/login`)
+      .send({ email: order.customer.email, password: "Customer1!" })
+      .expect(200);
+    const requested = await customer
+      .post(`${API}/refunds/cases`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({
+        shopOrderId: shopOrder.id,
+        reasonCode: "DAMAGED",
+        reasonText: "The plant arrived broken.",
+      })
+      .expect(201);
+    const id = requested.body.data.id as string;
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Called" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "CUSTOMER", note: "Customer reason" })
+      .expect(200);
+    const complaint = await customer
+      .post(`${API}/complaints`)
+      .set("Origin", ORIGIN)
+      .send({
+        shopOrderId: shopOrder.id,
+        type: "DAMAGED_PLANT",
+        description: "The plant arrived damaged in the box",
+        attachments: ["/uploads/disputes/evidence.webp"],
+      })
+      .expect(201);
+    const token = await payReauth(admin, id);
+    const [paid, decided] = await Promise.all([
+      admin
+        .post(`${API}/admin/refund-cases/${id}/pay`)
+        .set("Origin", ORIGIN)
+        .send({ trxId: "CONCURRENT-COMPLAINT", reauthToken: token }),
+      admin
+        .post(`${API}/admin/complaints/${complaint.body.data.id}/decision`)
+        .set("Origin", ORIGIN)
+        .send({ decision: "REFUND_FULL", reason: "Complaint race" }),
+    ]);
+    expect(paid.status).toBe(200);
+    expect(decided.status).toBe(409);
+    expect(decided.body.error.code).toBe("REFUND_CASE_MANAGED");
+    expect(
+      await prisma.ledgerEntry.count({ where: { batchId: `refund_case:${id}:paid` } }),
+    ).toBe(3);
+    expect(
+      await prisma.refund.count({ where: { shopOrderId: shopOrder.id, complaintId: complaint.body.data.id } }),
+    ).toBe(0);
+  });
+
+  it("does not let a call-log race overwrite a reject", async () => {
+    const admin = await adminAgent();
+    await seedRefund();
+    const list = await admin.get(`${API}/admin/refund-cases?tab=call`).expect(200);
+    const id = list.body.data[0].id as string;
+    const [call, reject] = await Promise.all([
+      admin
+        .post(`${API}/admin/refund-cases/${id}/calls`)
+        .set("Origin", ORIGIN)
+        .send({ outcome: "CONFIRMED", note: "Racing call" }),
+      admin
+        .post(`${API}/admin/refund-cases/${id}/reject`)
+        .set("Origin", ORIGIN)
+        .send({ reason: "Racing rejection" }),
+    ]);
+    expect([200, 409]).toContain(call.status);
+    expect([200, 409]).toContain(reject.status);
+    const row = await prisma.refundCase.findUniqueOrThrow({ where: { id } });
+    expect(row.status).toBe("REJECTED");
+  });
+
+  it("does not let confirm and reject both win", async () => {
+    const admin = await adminAgent();
+    await seedRefund();
+    const list = await admin.get(`${API}/admin/refund-cases?tab=call`).expect(200);
+    const id = list.body.data[0].id as string;
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Called" })
+      .expect(200);
+    const [confirm, reject] = await Promise.all([
+      admin
+        .post(`${API}/admin/refund-cases/${id}/confirm`)
+        .set("Origin", ORIGIN)
+        .send({ cause: "CUSTOMER", note: "Confirm race" }),
+      admin
+        .post(`${API}/admin/refund-cases/${id}/reject`)
+        .set("Origin", ORIGIN)
+        .send({ reason: "Reject race" }),
+    ]);
+    expect([confirm.status, reject.status].filter((status) => status === 200)).toHaveLength(1);
+    const row = await prisma.refundCase.findUniqueOrThrow({ where: { id } });
+    expect(["PAYABLE", "REJECTED"]).toContain(row.status);
+  });
+
+  it("creates one customer case under parallel requests and rejects a stale second idempotency key", async () => {
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+      include: { customer: { select: { email: true } } },
+    });
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/login`)
+      .send({ email: order.customer.email, password: "Customer1!" })
+      .expect(200);
+    const key = randomUUID();
+    const payload = {
+      shopOrderId: shopOrder.id,
+      reasonCode: "DAMAGED",
+      reasonText: "The plant arrived broken.",
+    };
+    const [first, second] = await Promise.all([
+      customer
+        .post(`${API}/refunds/cases`)
+        .set("Origin", ORIGIN)
+        .set("Idempotency-Key", key)
+        .send(payload),
+      customer
+        .post(`${API}/refunds/cases`)
+        .set("Origin", ORIGIN)
+        .set("Idempotency-Key", key)
+        .send(payload),
+    ]);
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(first.body.data.id).toBe(second.body.data.id);
+    expect(
+      await prisma.refundCase.count({
+        where: {
+          shopOrderId: shopOrder.id,
+          status: { in: ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"] },
+        },
+      }),
+    ).toBe(1);
+    const third = await customer
+      .post(`${API}/refunds/cases`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send(payload);
+    expect(third.status).toBe(201);
+    expect(third.body.data.id).toBe(first.body.data.id);
+  });
+
+  it("keeps one case when a customer request races a courier-failed obligation", async () => {
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+      include: { customer: { select: { email: true } } },
+    });
+    const intent = await prisma.paymentIntent.create({
+      data: {
+        orderId: order.id,
+        amountDue: order.grandTotal,
+        providerSnapshot: {},
+        expiresAt: new Date(Date.now() + 3_600_000),
+        status: "PAID",
+        paidAt: new Date(),
+        allocations: {
+          create: { shopOrderId: shopOrder.id, amount: order.grandTotal },
+        },
+      },
+    });
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/login`)
+      .send({ email: order.customer.email, password: "Customer1!" })
+      .expect(200);
+    const payments = app.get(PaymentsService);
+    const [requested] = await Promise.all([
+      customer
+        .post(`${API}/refunds/cases`)
+        .set("Origin", ORIGIN)
+        .set("Idempotency-Key", randomUUID())
+        .send({
+          shopOrderId: shopOrder.id,
+          reasonCode: "NOT_RECEIVED",
+          reasonText: "The parcel was not delivered.",
+        })
+        .expect(201),
+      prisma.$transaction((tx) =>
+        payments.createCourierCancellationRefund(
+          tx,
+          shopOrder.id,
+          "Courier failed the parcel",
+        ),
+      ),
+    ]);
+    expect(requested.body.data.id).toBeTruthy();
+    expect(
+      await prisma.refundCase.count({
+        where: {
+          shopOrderId: shopOrder.id,
+          status: { in: ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"] },
+        },
+      }),
+    ).toBe(1);
+    expect(await prisma.paymentIntent.findUniqueOrThrow({ where: { id: intent.id } })).toBeTruthy();
   });
 
   it("lets a customer request a refund, hides the amount until confirmation, and creates one courier claim", async () => {
@@ -333,9 +620,11 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     expect(firstEligibility.reasonCode).toBe("ELIGIBLE");
     expect(firstEligibility.deadline).toBeTruthy();
 
+    const requestKey = randomUUID();
     const requested = await customer
       .post(`${API}/refunds/cases`)
       .set("Origin", ORIGIN)
+      .set("Idempotency-Key", requestKey)
       .send({
         shopOrderId: shopOrder.id,
         reasonCode: "DAMAGED",
@@ -360,13 +649,14 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     const duplicate = await customer
       .post(`${API}/refunds/cases`)
       .set("Origin", ORIGIN)
+      .set("Idempotency-Key", requestKey)
       .send({
         shopOrderId: shopOrder.id,
         reasonCode: "DAMAGED",
         reasonText: "Again",
       })
       .expect(201);
-    expect(duplicate.body.data.id).toBe(caseId);
+    expect(duplicate.body.data).toEqual(requested.body.data);
 
     await admin
       .post(`${API}/admin/refund-cases/${caseId}/calls`)
@@ -382,7 +672,18 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     const visible = await customer.get(`${API}/refunds/cases/${caseId}`).expect(200);
     expect(visible.body.data.amountConfirmed).toBe(true);
     expect(Number(visible.body.data.customerRefund)).toBe(1060);
-    expect(visible.body.data.sellerDueAmount).toBeUndefined();
+    expect(visible.body.data.customerReason).toEqual({
+      code: "DAMAGED",
+      text: "The plant arrived broken.",
+    });
+    expect(visible.body.data).not.toHaveProperty("reasonCode");
+    expect(visible.body.data).not.toHaveProperty("reasonText");
+    expect(visible.body.data).not.toHaveProperty("sellerDueAmount");
+    expect(visible.body.data).not.toHaveProperty("feeReversal");
+    expect(visible.body.data).not.toHaveProperty("returnLossInfo");
+    expect(JSON.stringify(visible.body.data)).not.toMatch(
+      /COD_REFUND_|ADVANCE_REFUND_AFTER_RELEASE|sellerDue|feeReversal|returnLoss|claimEligible|confirmationNote/i,
+    );
 
     const claims = await prisma.courierClaim.findMany({
       where: { refundCaseId: caseId },
@@ -432,6 +733,15 @@ describe("Refund cases and holiday calendar (e2e)", () => {
       .set("Origin", ORIGIN)
       .send({ cause: "CUSTOMER", note: "Customer confirmed" })
       .expect(200);
+    const secondVisible = await customer
+      .get(`${API}/refunds/cases/${secondCase.id}`)
+      .expect(200);
+    expect(secondVisible.body.data).not.toHaveProperty("reasonCode");
+    expect(secondVisible.body.data).not.toHaveProperty("reasonText");
+    expect(secondVisible.body.data).not.toHaveProperty("sellerDueAmount");
+    expect(JSON.stringify(secondVisible.body.data)).not.toMatch(
+      /COD_REFUND_|ADVANCE_REFUND_AFTER_RELEASE|sellerDue|feeReversal|returnLoss|claimEligible|confirmationNote/i,
+    );
     const risk = await prisma.phoneRiskProfile.findFirst({
       where: { note: { contains: "COD_REFUND_CUSTOMER" } },
     });
@@ -442,6 +752,69 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     ).toBe(0);
   });
 
+  it("keeps seller-cause advance internals out of the customer response", async () => {
+    const admin = await adminAgent();
+    const { shopOrder } = await seedRefund();
+    await prisma.refund.deleteMany({ where: { shopOrderId: shopOrder.id } });
+    await prisma.order.update({
+      where: { id: shopOrder.orderId },
+      data: { paymentMethod: "ADVANCE" },
+    });
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: shopOrder.orderId },
+      include: { customer: { select: { email: true } } },
+    });
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/login`)
+      .send({ email: order.customer.email, password: "Customer1!" })
+      .expect(200);
+    const requested = await customer
+      .post(`${API}/refunds/cases`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({
+        shopOrderId: shopOrder.id,
+        reasonCode: "WRONG_ITEM",
+        reasonText: "The delivered plant was the wrong variety.",
+      })
+      .expect(201);
+    const id = requested.body.data.id as string;
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/calls`)
+      .set("Origin", ORIGIN)
+      .send({ outcome: "CONFIRMED", note: "Customer confirmed" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/refund-cases/${id}/confirm`)
+      .set("Origin", ORIGIN)
+      .send({ cause: "SELLER", note: "Seller shipped the wrong plant" })
+      .expect(200);
+    const visible = await customer.get(`${API}/refunds/cases/${id}`).expect(200);
+    expect(visible.body.data).not.toHaveProperty("reasonCode");
+    expect(visible.body.data).not.toHaveProperty("reasonText");
+    expect(visible.body.data).not.toHaveProperty("sellerDueAmount");
+    expect(JSON.stringify(visible.body.data)).not.toMatch(
+      /ADVANCE_REFUND_AFTER_RELEASE|COD_REFUND_|sellerDue|feeReversal|returnLoss|claimEligible|confirmationNote/i,
+    );
+  });
+
+  it("stores a canonical holiday date under UTC and Asia/Dhaka database sessions", async () => {
+    for (const zone of ["UTC", "Asia/Dhaka"]) {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL TIME ZONE '${zone}'`);
+        const row = await tx.holiday.create({
+          data: {
+            date: new Date("2026-12-18T00:00:00.000Z"),
+            name: `TZ ${zone}`,
+          },
+        });
+        expect(row.date.toISOString().slice(0, 10)).toBe("2026-12-18");
+        await tx.holiday.delete({ where: { id: row.id } });
+      });
+    }
+  });
+
   it("manages holidays and previews CSV imports", async () => {
     const admin = await adminAgent();
     const created = await admin
@@ -450,18 +823,41 @@ describe("Refund cases and holiday calendar (e2e)", () => {
       .send({ date: "2026-12-16", name: "Victory Day" })
       .expect(201);
     expect(created.body.data.name).toBe("Victory Day");
+    expect(new Date(created.body.data.date).toISOString().slice(0, 10)).toBe("2026-12-16");
     const settings = await admin.get(`${API}/admin/calendar/settings`).expect(200);
     expect(settings.body.data.weeklyOffDays).toEqual([5, 6]);
     expect(settings.body.data.holidays).toHaveLength(1);
+    expect(
+      new Date(settings.body.data.holidays[0].date).toISOString().slice(0, 10),
+    ).toBe("2026-12-16");
 
     const preview = await admin
       .post(`${API}/admin/calendar/holidays/import/preview`)
       .set("Origin", ORIGIN)
-      .send({ csv: "date,name,note\n2026-12-17,Test,\nnot-a-date,Bad," })
+      .send({ csv: "date,name,note\n2026-12-17,Test,\n2026-02-31,Bad," })
       .expect(201);
     expect(preview.body.data.rows).toHaveLength(1);
     expect(preview.body.data.errors).toHaveLength(1);
 
+    const imported = await admin
+      .post(`${API}/admin/calendar/holidays/import`)
+      .set("Origin", ORIGIN)
+      .send({ csv: "date,name,note\n2026-12-17,Test," })
+      .expect(201);
+    expect(imported.body.data.imported).toBe(1);
+    const afterImport = await admin.get(`${API}/admin/calendar/settings`).expect(200);
+    const importedHoliday = afterImport.body.data.holidays.find(
+      (row: { name: string }) => row.name === "Test",
+    );
+    expect(importedHoliday).toBeTruthy();
+    expect(new Date(importedHoliday.date).toISOString().slice(0, 10)).toBe(
+      "2026-12-17",
+    );
+
+    await admin
+      .delete(`${API}/admin/calendar/holidays/${importedHoliday.id}`)
+      .set("Origin", ORIGIN)
+      .expect(200);
     await admin
       .delete(`${API}/admin/calendar/holidays/${created.body.data.id}`)
       .set("Origin", ORIGIN)

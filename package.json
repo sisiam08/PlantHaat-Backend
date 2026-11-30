@@ -29,6 +29,7 @@
     "db:seed:demo:reviews:cleanup": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo-reviews-cleanup.ts",
     "db:seed:test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./prisma/seed-test-stack.ts",
     "db:seed:delivery-test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-delivery-test-stack.ts",
+    "db:audit:holiday-dates": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && node --env-file=.env.test --import tsx scripts/audit-holiday-dates.ts",
     "db:seed:dashboard-kit": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-dashboard-kit.ts",
     "db:seed:dashboard-kit:cleanup": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-dashboard-kit-cleanup.ts",
     "home:highlights:import": "node scripts/db-write-guard.mjs --allow-dev && tsx scripts/import-home-highlights.ts",

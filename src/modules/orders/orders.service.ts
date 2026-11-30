@@ -981,7 +981,11 @@ export class OrdersService {
             paymentMethod: order.paymentMethod,
             deliveredAt: shopOrder.deliveredAt,
             windowHours,
-            hasCase: (refundCases?.length ?? 0) > 0,
+            hasCase: (refundCases ?? []).some((item) =>
+              ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"].includes(
+                item.status,
+              ),
+            ),
           }),
         };
       }),

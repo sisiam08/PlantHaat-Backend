@@ -651,3 +651,23 @@
 - **Eligibility is server-owned.** The order detail returns `canRequestRefund`, `reasonCode` and the
   complaint-window `deadline` per shop order. The UI does not infer eligibility from status or local
   time; `WINDOW_CLOSED` gets an explanation instead of a request button.
+
+## 2026-11-30 refund security remediation Part 1
+
+- **One active case per shop order.** The database enforces it with a partial unique index; the
+  service also takes a transaction-scoped advisory lock keyed by the shop order id. Terminal cases
+  (`PAID`, `REJECTED`, `CANCELLED`) are deliberately excluded from the index so a later request is
+  not permanently blocked.
+- **Idempotency is a header contract.** Customer refund POST requires `Idempotency-Key`; the key is
+  stored on the case and a repeat returns the same id/body. A key used by another customer is
+  rejected without disclosing that case.
+- **All refund mutations share one lock.** Call logging, confirmation, rejection and payment use the
+  same lock/CAS discipline; terminal states are final.
+- **Complaint refunds enter the same case flow.** A complaint refund creates a linked `RefundCase`
+  (or refuses if one already exists) instead of posting a parallel legacy payout. Legacy
+  approve/reject/process/complete paths take the lock and re-check inside the transaction.
+- **Holiday dates are UTC-midnight date-only values.** The old `+06:00` timestamp construction was
+  removed; validation is round-trip based. Existing legacy rows are reported, not changed.
+- **Customer DTO is a whitelist.** Internal reason, seller due, fee, return loss, claim and admin
+  notes never enter the customer response. `customerReasonCode/Text` preserve the customer's own
+  request reason separately from the internal classification.

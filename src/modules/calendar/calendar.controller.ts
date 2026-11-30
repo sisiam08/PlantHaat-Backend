@@ -165,8 +165,11 @@ export class CalendarController {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Holiday date must be YYYY-MM-DD");
     }
-    const date = new Date(`${value}T00:00:00+06:00`);
-    if (Number.isNaN(date.getTime())) {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    if (
+      Number.isNaN(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== value
+    ) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Invalid holiday date");
     }
     return date;
@@ -181,8 +184,14 @@ export class CalendarController {
       if (index === 0 && /^date\s*,/i.test(line)) return;
       const cells = line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
       const [date, name, note = ""] = cells;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "") || !name) {
+      if (!date || !name) {
         errors.push({ line: index + 1, message: "date (YYYY-MM-DD) and name are required" });
+        return;
+      }
+      try {
+        this.parseDate(date);
+      } catch {
+        errors.push({ line: index + 1, message: "invalid date" });
         return;
       }
       if (seen.has(date)) {

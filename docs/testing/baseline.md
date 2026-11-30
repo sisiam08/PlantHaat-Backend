@@ -299,3 +299,15 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
 - Browser: `refund-part2.spec.ts` **4/4** at 1280/360, bn/en, including the seller claim card,
   return-loss section, axe/overflow/console checks.
 - No dev database write command was run.
+
+## 2026-11-30 refund security remediation Part 1 verification
+
+- Test database reset with a temporary guarded helper using `--env-file=.env.test`; helper deleted
+  after use. Test DB migration count **39**; dev intentionally untouched.
+- Backend typecheck/lint+secret+DB-write-guard check green; unit **54 suites / 370 tests**;
+  refund-cases **13/13**; settlement+advance regression **27/27**.
+- Full e2e slices: A **56**, B **83 passed / 2 skipped**, C **46**, D **62 passed / 1 skipped**;
+  total **29 suites / 247 passed / 3 skipped**.
+- Frontend Vitest **33 files / 122 tests**, encoding **1/1**, build and bundle green.
+- Playwright refund-part2 **4/4**, refund-workbench **4/4** at 1280/360 bn/en with axe/overflow.
+- `db:audit:holiday-dates` (test-only) completed with zero existing rows.
