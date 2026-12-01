@@ -116,15 +116,26 @@ expiry: the session lifetime. **The session ends when the refresh session ends**
 
 ### Session-expired UX
 
-- An auth-error refresh/rejected probe shows a modal at the current URL. The “expired” variant is
-  used for a real prior session; the “required” variant is used for a first-time guest action. Both
-  carry a primary link to the existing login page with the right `returnTo`/`reason`, a “Go to home”
-  link and a public-only dismiss. There is no email/password form; the dialog is focus-trapped and
-  axe-clean.
-- Checkout: a guest’s cart button opens “Login required” (login page carries `returnTo=/checkout`);
-  a previously authenticated customer gets “Your session has expired… continue with checkout”. The
-  guest cart is merged before the auth cache publishes the user, so the return to checkout already
-  sees the cart. No non-idempotent mutation is replayed automatically.
+- **Admin/seller:** the modal opens anywhere inside `/admin` or `/seller`. **Customer:** the modal
+  opens only at `/checkout` and `/checkout/payment/*`; public pages quietly show the logged-out
+  header, and protected customer pages redirect to the login page with
+  `reason=session-expired` and return to the same path after login. A first-time guest gets the
+  inline login-required notice, never an expiry modal.
+- The modal carries a primary link to the existing login page with the right `returnTo`/`reason`, a
+  "Go to home" link and a public-only dismiss. There is no email/password form; the dialog is
+  focus-trapped and axe-clean.
+- Checkout: a guest's cart action opens the login-required notice (`returnTo=/checkout`); a
+  previously authenticated customer gets the expiry dialog and resumes checkout. The guest cart is
+  merged before the auth cache publishes the user, so the return already sees the cart. No
+  non-idempotent mutation is replayed automatically.
+- **Root cause of the periodic popup:** realtime closes sockets with
+  `session:revoked { reason: "reauth" }` after `REALTIME_MAX_AGE_SECONDS` (default 900) and with
+  `connection_limit` when the cap trims a socket. The client previously treated both as a dead
+  refresh session and broadcast `session:expired`. It now reconnects for `reauth`/`connection_limit`
+  and only ends the session for a real revocation or suspension.
+- **Fail-soft refresh:** only `INVALID_REFRESH_TOKEN`, `SESSION_EXPIRED`, `REFRESH_TOKEN_REUSED` and
+  `ACCOUNT_SUSPENDED` end a session. Network errors, timeouts, 429, 5xx and 401/403 without a
+  definitive code keep cookies/state and retry with backoff.
 
 ## Settings keys (admin → Settings → Security & Sessions)
 
