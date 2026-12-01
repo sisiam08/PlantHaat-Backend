@@ -8,6 +8,7 @@ import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
 import type { CursorPaginatedResult, PaginatedResult } from "../../common/types/paginated";
 import { paginate } from "../../common/types/paginated";
+import { normalizeImageUrl } from "../../common/utils/image-url";
 import type { Prisma } from "../../generated/prisma/client";
 import type { CareDifficulty, LightRequirement } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -43,6 +44,10 @@ const LIST_ITEM_INCLUDE = {
     take: 1,
     select: { url: true, altText: true },
   },
+  variants: {
+    where: { isActive: true },
+    select: { price: true, compareAtPrice: true },
+  },
   shop: { select: { id: true, name: true, slug: true } },
   category: { select: { id: true, name: true, nameBn: true, slug: true } },
 } satisfies Prisma.ProductInclude;
@@ -64,6 +69,7 @@ interface ProductListRow {
   ratingCount: number;
   soldCount: number;
   images: { url: string; altText: string | null }[];
+  variants: { price: unknown; compareAtPrice: unknown }[];
   shop: { id: string; name: string; slug: string };
   category: { id: string; name: string; nameBn: string | null; slug: string };
 }
@@ -328,6 +334,21 @@ export class PublicProductsService {
   }
 
   private toListItem(product: ProductListRow): unknown {
+    // The card shows the struck-through price only for the cheapest variant's
+    // own compare-at price, so the two prices always describe the same item.
+    let cheapest: { price: number; compareAtPrice: number | null } | null = null;
+    for (const variant of product.variants ?? []) {
+      const price = Number(variant.price);
+      if (!Number.isFinite(price)) continue;
+      if (!cheapest || price < cheapest.price) {
+        const compare = variant.compareAtPrice === null ? null : Number(variant.compareAtPrice);
+        cheapest = {
+          price,
+          compareAtPrice:
+            compare !== null && Number.isFinite(compare) && compare > price ? compare : null,
+        };
+      }
+    }
     return {
       id: product.id,
       name: product.name,
@@ -337,11 +358,20 @@ export class PublicProductsService {
       slug: product.slug,
       minPrice: product.minPrice,
       maxPrice: product.maxPrice,
+      compareAtPrice:
+        cheapest?.compareAtPrice !== null && cheapest?.compareAtPrice !== undefined
+          ? String(cheapest.compareAtPrice)
+          : null,
       inStock: product.inStock,
       ratingAvg: product.ratingAvg,
       ratingCount: product.ratingCount,
       soldCount: product.soldCount,
-      image: product.images[0] ?? null,
+      image: (() => {
+        const image = product.images[0];
+        if (!image) return null;
+        const url = normalizeImageUrl(image.url);
+        return url ? { url, altText: image.altText } : null;
+      })(),
       shop: product.shop,
       category: product.category,
     };
@@ -381,11 +411,12 @@ export class PublicProductsService {
     const { sellerProfile, ...shop } = product.shop;
     return {
       ...product,
+      images: product.images.filter((image) => normalizeImageUrl(image.url) !== null),
       shop: {
         id: shop.id,
         name: shop.name,
         slug: shop.slug,
-        logoUrl: shop.logoUrl,
+        logoUrl: normalizeImageUrl(shop.logoUrl),
         district: shop.district,
         verified: sellerProfile.verifiedAt !== null,
         ratingAvg: shop.ratingAvg,
@@ -536,7 +567,11 @@ export class PublicProductsService {
       }),
       this.prisma.shop.count({ where }),
     ]);
-    const data = rows.map(({ _count, ...shop }) => ({ ...shop, productCount: _count.products }));
+    const data = rows.map(({ _count, ...shop }) => ({
+      ...shop,
+      logoUrl: normalizeImageUrl(shop.logoUrl),
+      productCount: _count.products,
+    }));
     return paginate(data, total, page, limit);
   }
 
@@ -563,7 +598,11 @@ export class PublicProductsService {
     if (!shop) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Shop not found");
     }
-    return shop;
+    return {
+      ...shop,
+      logoUrl: normalizeImageUrl(shop.logoUrl),
+      bannerUrl: normalizeImageUrl(shop.bannerUrl),
+    };
   }
 
   async listShopProducts(
@@ -613,22 +652,37 @@ export class PublicProductsService {
   private async resolveSectionItems(type: string, itemIds: string[]): Promise<unknown[]> {
     switch (type) {
       case "FEATURED_CATEGORIES":
-        return this.prisma.category.findMany({
-          where: { id: { in: itemIds }, isActive: true },
-          select: { id: true, name: true, nameBn: true, slug: true, imageUrl: true },
-        });
+        return this.prisma.category
+          .findMany({
+            where: { id: { in: itemIds }, isActive: true },
+            select: { id: true, name: true, nameBn: true, slug: true, imageUrl: true },
+          })
+          .then((rows) =>
+            rows.map((row) => ({ ...row, imageUrl: normalizeImageUrl(row.imageUrl) })),
+          );
       case "FEATURED_SHOPS":
-        return this.prisma.shop.findMany({
-          where: { id: { in: itemIds }, ...PUBLIC_SHOP_FILTER },
-          select: { id: true, name: true, slug: true, logoUrl: true, ratingAvg: true },
-        });
+        return this.prisma.shop
+          .findMany({
+            where: { id: { in: itemIds }, ...PUBLIC_SHOP_FILTER },
+            select: { id: true, name: true, slug: true, logoUrl: true, ratingAvg: true },
+          })
+          .then((rows) =>
+            rows.map((row) => ({ ...row, logoUrl: normalizeImageUrl(row.logoUrl) })),
+          );
       case "FEATURED_PRODUCTS":
       case "NEW_ARRIVALS":
-        return this.prisma.product.findMany({
-          where: { id: { in: itemIds }, status: "ACTIVE", deletedAt: null },
-          take: 20,
-          include: LIST_ITEM_INCLUDE,
-        });
+        return this.prisma.product
+          .findMany({
+            where: { id: { in: itemIds }, status: "ACTIVE", deletedAt: null },
+            take: 20,
+            include: LIST_ITEM_INCLUDE,
+          })
+          .then((rows) =>
+            rows.map((row) => ({
+              ...row,
+              images: row.images.filter((image) => normalizeImageUrl(image.url) !== null),
+            })),
+          );
       default:
         return [];
     }

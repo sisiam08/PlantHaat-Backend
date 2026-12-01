@@ -719,3 +719,15 @@
 - **"Soil & Fertilizer" is one category.** It is seeded as `SOIL` because growing media dominate the
   demo products; fertilizer products in it remain valid `SOIL` products with media type `OTHER`.
   Splitting the category is an owner decision and is reported, not done unasked.
+- **Compare-at is opt-in and strict.** An absent or zero compare-at price means "no discount". A
+  positive value must strictly exceed the selling price; equal/lower values are rejected, and a price
+  edit that would invalidate the existing compare-at is rejected too. Cards use the cheapest active
+  variant's own compare-at price so the two prices always describe one variant.
+- **Placeholders are static, not uploaded.** The storefront serves
+  `frontend/public/placeholders/plant-placeholder.webp`. Seeds stop uploading it to Cloudinary, and
+  API responses drop known legacy demo URLs so the UI falls back to the static file. Existing
+  Cloudinary objects and historical rows are left untouched.
+- **The cloud name is public by design.** `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` appears in every
+  `res.cloudinary.com/<cloud>/...` image URL and is needed by the browser loader and Next remote
+  patterns; the API key/secret remain server-only and are not in the client bundle or any API
+  response.

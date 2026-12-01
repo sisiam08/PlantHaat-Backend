@@ -5,6 +5,7 @@ import { resolvePagination } from "../../common/dto/pagination-query.dto";
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { paginate, type PaginatedResult } from "../../common/types/paginated";
+import { normaliseImageList } from "../../common/utils/image-url";
 import { toUniqueSlug } from "../../common/utils/slug";
 import type { Prisma } from "../../generated/prisma/client";
 import type {
@@ -51,6 +52,27 @@ interface PlantColumnPatch {
   isPetSafe?: boolean | null;
 }
 
+/**
+ * The compare-at ("original") price is optional. Zero/empty means "no
+ * discount"; a positive value must be strictly greater than the selling price
+ * so cards and the PDP never show an equal or lower struck-through price.
+ */
+function normalizeCompareAt(
+  compareAtPrice: number | null | undefined,
+  price: number,
+): number | null {
+  if (compareAtPrice === undefined || compareAtPrice === null || compareAtPrice <= 0) {
+    return null;
+  }
+  if (compareAtPrice <= price) {
+    throw AppException.badRequest(
+      ErrorCode.VALIDATION_FAILED,
+      "Original price must be greater than the selling price",
+    );
+  }
+  return compareAtPrice;
+}
+
 function plantColumns(attributes: Record<string, unknown>): PlantColumnPatch {
   const patch: PlantColumnPatch = {};
   if (typeof attributes.light === "string") patch.lightRequirement = attributes.light as LightRequirement;
@@ -94,7 +116,11 @@ export class SellerProductsService {
       },
     });
     const { page, limit } = resolvePagination({});
-    return paginate(products, products.length, page, limit);
+    const visible = products.map((product) => ({
+      ...product,
+      images: normaliseImageList(product.images),
+    }));
+    return paginate(visible, visible.length, page, limit);
   }
 
   async get(userId: string, productId: string) {
@@ -341,7 +367,7 @@ export class SellerProductsService {
           potSizeInch: dto.potSizeInch ?? null,
           attributes: attributes as Prisma.InputJsonValue,
           price: dto.price,
-          compareAtPrice: dto.compareAtPrice ?? null,
+          compareAtPrice: normalizeCompareAt(dto.compareAtPrice, dto.price),
           stockQty,
           lowStockThreshold: dto.lowStockThreshold ?? 3,
           weightGrams: dto.weightGrams ?? null,
@@ -390,6 +416,18 @@ export class SellerProductsService {
       }
     }
 
+    const effectivePrice = dto.price ?? Number(variant.price);
+    const effectiveCompareAt =
+      dto.compareAtPrice !== undefined
+        ? dto.compareAtPrice
+        : variant.compareAtPrice !== null
+          ? Number(variant.compareAtPrice)
+          : undefined;
+    const normalizedCompareAt =
+      dto.price !== undefined || dto.compareAtPrice !== undefined
+        ? normalizeCompareAt(effectiveCompareAt, effectivePrice)
+        : undefined;
+
     const data: Prisma.ProductVariantUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.sku !== undefined) data.sku = dto.sku;
@@ -398,7 +436,9 @@ export class SellerProductsService {
     if (dto.potType !== undefined) data.potType = dto.potType;
     if (dto.potSizeInch !== undefined) data.potSizeInch = dto.potSizeInch;
     if (dto.price !== undefined) data.price = dto.price;
-    if (dto.compareAtPrice !== undefined) data.compareAtPrice = dto.compareAtPrice;
+    if (dto.price !== undefined || dto.compareAtPrice !== undefined) {
+      data.compareAtPrice = normalizedCompareAt ?? null;
+    }
     if (attributes !== undefined) data.attributes = attributes as Prisma.InputJsonValue;
     if (dto.lowStockThreshold !== undefined) data.lowStockThreshold = dto.lowStockThreshold;
     if (dto.weightGrams !== undefined) data.weightGrams = dto.weightGrams;
@@ -742,7 +782,9 @@ export class SellerProductsService {
       createdAt: product.createdAt,
       category: product.category,
       variants: product.variants,
-      images: product.images,
+      images: Array.isArray(product.images)
+        ? normaliseImageList(product.images as { url: string }[])
+        : product.images,
     };
   }
 }

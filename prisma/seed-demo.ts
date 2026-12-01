@@ -1,19 +1,11 @@
 import "dotenv/config";
 
-import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-
 import argon2 from "argon2";
-import sharp from "sharp";
 
 import { generateOrderNumber } from "../src/common/utils/order-number";
 import { toSlug, toUniqueSlug } from "../src/common/utils/slug";
-import { AppConfigService } from "../src/config/app-config.service";
-import { validateEnv } from "../src/config/env.validation";
 import { Prisma, PrismaClient } from "../src/generated/prisma/client";
 import { createPrismaClient } from "../src/prisma/prisma-client";
-import { resolveStorageDriver } from "../src/modules/uploads/storage/storage.module";
-import type { StorageService } from "../src/modules/uploads/storage/storage.types";
 import { DISTRICTS } from "./data/bd-districts";
 import { DEFAULT_CATEGORIES } from "./data/categories";
 
@@ -258,55 +250,10 @@ const PRODUCTS: DemoProduct[] = [
   { name: "Spray Bottle 2L", categorySlug: "gardening-tools", price: 190 },
 ];
 
-const MULTI_IMAGE_DIMENSIONS = [
-  { width: 1600, height: 1200 },
-  { width: 1200, height: 1600 },
-  { width: 1500, height: 1000 },
-  { width: 1300, height: 1300 },
-  { width: 2000, height: 1500 },
-];
-const SINGLE_IMAGE_DIMENSIONS = { width: 1200, height: 900 };
-const CATEGORY_IMAGE_DIMENSIONS = { width: 800, height: 600 };
-
-/** Shared storefront placeholder, reused for demo products and categories. */
-const PLANT_PLACEHOLDER_FILE = new URL(
-  "../../frontend/public/placeholders/plant-placeholder.webp",
-  import.meta.url,
-);
-let plantPlaceholderBuffer: Buffer | undefined;
-
 function requireNonProduction(): void {
   if (process.env.NODE_ENV === "production") {
     throw new Error("Refusing to run the demo seed with NODE_ENV=production");
   }
-}
-
-function createStorage(): StorageService {
-  const config = new AppConfigService(validateEnv(process.env));
-  return resolveStorageDriver(config);
-}
-
-async function storePlaceholder(
-  storage: StorageService,
-  keyPrefix: string,
-  width: number,
-  height: number,
-): Promise<string> {
-  plantPlaceholderBuffer ??= await readFile(PLANT_PLACEHOLDER_FILE);
-  const buffer = await sharp(plantPlaceholderBuffer)
-    .resize(width, height, {
-      fit: "contain",
-      background: { r: 0, g: 0, b: 0, alpha: 0 },
-    })
-    .webp({ quality: 80 })
-    .toBuffer();
-  const stored = await storage.put({
-    key: `${keyPrefix}/${randomUUID()}.webp`,
-    buffer,
-    contentType: "image/webp",
-    visibility: "public",
-  });
-  return stored.url;
 }
 
 async function ensureReferenceData(prisma: PrismaClient): Promise<void> {
@@ -326,86 +273,9 @@ async function ensureReferenceData(prisma: PrismaClient): Promise<void> {
   }
 }
 
-/** Demo-generated images live under these folders; user uploads use another path. */
-function isDemoPlaceholderUrl(url: string | null, folder: string): boolean {
-  return Boolean(url && url.includes(`/images/${folder}/`));
-}
-
-/** Local demo assets that still need to be (re)generated into the active storage driver. */
-function isLocalUploadUrl(url: string | null): boolean {
-  return Boolean(url && (url.startsWith("/uploads/") || url.includes("/uploads/")));
-}
-
-async function ensureCategoryImages(prisma: PrismaClient, storage: StorageService): Promise<void> {
-  const categories = await prisma.category.findMany({
-    select: { id: true, slug: true, imageUrl: true },
-  });
-  for (const category of categories) {
-    if (
-      category.imageUrl &&
-      !(isDemoPlaceholderUrl(category.imageUrl, "category") && isLocalUploadUrl(category.imageUrl))
-    ) {
-      continue;
-    }
-    const url = await storePlaceholder(
-      storage,
-      `images/category/${category.slug}`,
-      CATEGORY_IMAGE_DIMENSIONS.width,
-      CATEGORY_IMAGE_DIMENSIONS.height,
-    );
-    await prisma.category.update({ where: { id: category.id }, data: { imageUrl: url } });
-  }
-}
-
 async function loadDistrictIds(prisma: PrismaClient): Promise<Map<string, number>> {
   const districts = await prisma.district.findMany({ select: { id: true, name: true } });
   return new Map(districts.map((district) => [district.name, district.id]));
-}
-
-async function ensureProductImages(
-  prisma: PrismaClient,
-  storage: StorageService,
-  productId: string,
-  product: DemoProduct,
-): Promise<void> {
-  const existing = await prisma.productImage.findMany({
-    where: { productId },
-    select: { url: true },
-  });
-  const needsRegeneration =
-    existing.length === 0 ||
-    existing.some((image) => image.url.includes("picsum.photos")) ||
-    existing.every(
-      (image) => isDemoPlaceholderUrl(image.url, "product") && isLocalUploadUrl(image.url),
-    );
-  if (!needsRegeneration) return;
-
-  if (existing.length > 0) {
-    await prisma.productImage.deleteMany({ where: { productId } });
-  }
-
-  const count = Math.min(Math.max(product.imageCount ?? 1, 1), 5);
-  for (let index = 0; index < count; index += 1) {
-    const dimensions =
-      count > 1
-        ? MULTI_IMAGE_DIMENSIONS[index % MULTI_IMAGE_DIMENSIONS.length]
-        : SINGLE_IMAGE_DIMENSIONS;
-    const url = await storePlaceholder(
-      storage,
-      `images/product/${productId}`,
-      dimensions.width,
-      dimensions.height,
-    );
-    await prisma.productImage.create({
-      data: {
-        productId,
-        url,
-        altText: product.name,
-        sortOrder: index,
-        isPrimary: index === 0,
-      },
-    });
-  }
 }
 
 function resolveVariants(product: DemoProduct): DemoVariant[] {
@@ -576,7 +446,6 @@ function demoVariantAttributes(kind: string, variantName: string): Record<string
 
 async function seedProduct(
   prisma: PrismaClient,
-  storage: StorageService,
   product: DemoProduct,
   shopId: string,
   categoryId: string,
@@ -661,8 +530,6 @@ async function seedProduct(
     }
   }
 
-  await ensureProductImages(prisma, storage, record.id, product);
-
   const storedVariants = await prisma.productVariant.findMany({
     where: { productId: record.id },
     select: { price: true, stockQty: true, compareAtPrice: true },
@@ -687,7 +554,6 @@ async function seedProduct(
 
 async function seedSellers(
   prisma: PrismaClient,
-  storage: StorageService,
   districtIds: Map<string, number>,
 ): Promise<void> {
   const passwordHash = await argon2.hash(SELLER_PASSWORD, { type: argon2.argon2id });
@@ -731,15 +597,12 @@ async function seedSellers(
           district: seller.district,
           status: "ACTIVE",
           approvedAt: new Date(),
-          logoUrl: await storePlaceholder(storage, `images/shop-logo/${profile.id}`, 256, 256),
         },
       });
     } else {
-      const logoUrl =
-        isDemoPlaceholderUrl(shop.logoUrl, "shop-logo") && isLocalUploadUrl(shop.logoUrl)
-          ? await storePlaceholder(storage, `images/shop-logo/${profile.id}`, 256, 256)
-          : shop.logoUrl;
-      await prisma.shop.update({ where: { id: shop.id }, data: { status: "ACTIVE", logoUrl } });
+      // Keep any real uploaded logo; the storefront shows the static placeholder
+      // when there is none, so a seed must not upload one to Cloudinary.
+      await prisma.shop.update({ where: { id: shop.id }, data: { status: "ACTIVE" } });
     }
 
     await ensureDeliveryZones(prisma, shop.id, seller.zone, districtIds);
@@ -748,7 +611,7 @@ async function seedSellers(
     for (const product of assigned) {
       const categoryId = categoryBySlug.get(product.categorySlug);
       if (!categoryId) continue;
-      await seedProduct(prisma, storage, product, shop.id, categoryId);
+      await seedProduct(prisma, product, shop.id, categoryId);
     }
   }
 }
@@ -898,12 +761,10 @@ async function seedOrders(prisma: PrismaClient, customerIds: string[], districtI
 async function main(): Promise<void> {
   requireNonProduction();
   const prisma = createPrismaClient();
-  const storage = createStorage();
   try {
     await ensureReferenceData(prisma);
-    await ensureCategoryImages(prisma, storage);
     const districtIds = await loadDistrictIds(prisma);
-    await seedSellers(prisma, storage, districtIds);
+    await seedSellers(prisma, districtIds);
 
     const dhaka = districtIds.get("Dhaka");
     if (dhaka === undefined) {

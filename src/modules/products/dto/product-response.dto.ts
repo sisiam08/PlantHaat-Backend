@@ -45,6 +45,13 @@ export class ProductListItemDto {
   minPrice!: string | null;
   @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
   maxPrice!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      "Compare-at price of the cheapest active variant, only when strictly greater than its price",
+  })
+  compareAtPrice!: string | null;
   @ApiProperty() inStock!: boolean;
   @ApiProperty({ type: String, description: "Decimal as string" }) ratingAvg!: string;
   @ApiProperty() ratingCount!: number;
@@ -80,6 +87,13 @@ export class ProductDetailDto {
   minPrice!: string | null;
   @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
   maxPrice!: string | null;
+  @ApiProperty({
+    nullable: true,
+    type: String,
+    description:
+      "Compare-at price of the cheapest active variant, only when strictly greater than its price",
+  })
+  compareAtPrice!: string | null;
   @ApiProperty() inStock!: boolean;
   @ApiProperty({ type: String, description: "Decimal as string" }) ratingAvg!: string;
   @ApiProperty() ratingCount!: number;

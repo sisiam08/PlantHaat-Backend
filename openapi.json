@@ -17074,6 +17074,11 @@
             "nullable": true,
             "description": "Decimal as string"
           },
+          "compareAtPrice": {
+            "type": "string",
+            "nullable": true,
+            "description": "Compare-at price of the cheapest active variant, only when strictly greater than its price"
+          },
           "inStock": {
             "type": "boolean"
           },
@@ -17112,6 +17117,7 @@
           "slug",
           "minPrice",
           "maxPrice",
+          "compareAtPrice",
           "inStock",
           "ratingAvg",
           "ratingCount",
@@ -17340,6 +17346,11 @@
             "nullable": true,
             "description": "Decimal as string"
           },
+          "compareAtPrice": {
+            "type": "string",
+            "nullable": true,
+            "description": "Compare-at price of the cheapest active variant, only when strictly greater than its price"
+          },
           "inStock": {
             "type": "boolean"
           },
@@ -17405,6 +17416,7 @@
           "status",
           "minPrice",
           "maxPrice",
+          "compareAtPrice",
           "inStock",
           "ratingAvg",
           "ratingCount",

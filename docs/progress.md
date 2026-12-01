@@ -1245,3 +1245,25 @@ not implemented in this pass.
 - Verification: backend typecheck, lint + secret + DB-write-guard checks green; registry unit spec
   **8/8**; product/category/admin unit specs **19/19**; `product-kinds.e2e-spec` **7/7** on the test
   database. Frontend typecheck, lint (0 errors), encoding and message-coverage tests green.
+
+### Compare price and static placeholder (Part 3, backend)
+
+- Compare-at ("original") price is optional. The server normalises `0`/empty to `null`, rejects a
+  value equal to or lower than the selling price with "Original price must be greater than the selling
+  price", and re-validates it on price updates so an existing discount can never become equal/lower.
+- Product list items now carry `compareAtPrice` for the **cheapest active variant's own** compare
+  price, only when strictly greater, so the card's selling and struck-through prices describe the same
+  variant. The PDP already returned per-variant `compareAtPrice`.
+- Demo/seed placeholder uploads stopped: `prisma/seed-demo.ts` no longer uploads the bundled
+  placeholder to Cloudinary for products, categories or shop logos, and creates no placeholder
+  `ProductImage` rows. The static asset is `frontend/public/placeholders/plant-placeholder.webp`.
+- `src/common/utils/image-url.ts` recognises legacy demo URLs (`/images/product/`,
+  `/images/category/`, `/images/shop-logo/`, `picsum.photos`) and the public/seller product responses
+  drop them (`image: null`, `images: []`), so the storefront uses the static file. Cloudinary objects
+  and historical rows are untouched.
+- Cloudinary public variable: only `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` is public (it is embedded in
+  every image URL); the key/secret stay server-side. The client `.next-test` bundle contains no
+  Cloudinary API key or secret.
+- Verification: `image-url` unit **3/3**; `product-display.e2e-spec` **5/5**; product suites
+  **23/23**; catalog suites **38 passed / 2 skipped** on the test database; backend typecheck + lint
+  + secret/guard checks green.

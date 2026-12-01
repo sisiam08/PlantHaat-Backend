@@ -209,9 +209,11 @@ async function main(): Promise<void> {
           },
         });
         const variantId = `00000000-0000-4000-8000-0000000000${String(index * 10 + productIndex).padStart(2, "0")}`;
+        const compareAtPrice =
+          product.name === "Test Monstera" ? Math.round(product.price * 1.25) : null;
         await prisma.productVariant.upsert({
           where: { id: variantId },
-          update: { price: product.price, stockQty: 25, isActive: true },
+          update: { price: product.price, compareAtPrice, stockQty: 25, isActive: true },
           create: {
             id: variantId,
             productId: row.id,
@@ -219,6 +221,7 @@ async function main(): Promise<void> {
             sku: `TESTSTACK-${index}-${productIndex}`,
             attributes: { sizeLabel: "MEDIUM", height: 40, heightUnit: "cm", heightCm: 40 },
             price: product.price,
+            compareAtPrice,
             stockQty: 25,
             isActive: true,
           },
