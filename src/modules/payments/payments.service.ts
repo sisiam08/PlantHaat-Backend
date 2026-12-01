@@ -729,6 +729,7 @@ export class PaymentsService {
     const rows = await this.prisma.refundObligation.findMany({
       where: {
         courierFailed: true,
+        refundCase: null,
         status: { in: ["REFUND_REQUIRED", "REFUND_PAYABLE"] },
         createdAt: { lte: cutoff },
       },

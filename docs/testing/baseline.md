@@ -311,3 +311,16 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
 - Frontend Vitest **33 files / 122 tests**, encoding **1/1**, build and bundle green.
 - Playwright refund-part2 **4/4**, refund-workbench **4/4** at 1280/360 bn/en with axe/overflow.
 - `db:audit:holiday-dates` (test-only) completed with zero existing rows.
+
+## 2026-11-30 refund Part 2 verification
+
+- Fresh test DB reset, then full e2e in four slices: A **61**, B **78 passed / 2 skipped**, C
+  **46**, D **69 passed / 1 skipped**; total **29 suites / 254 passed / 3 skipped**.
+- Backend typecheck green; lint + secret + DB-write-guard check green; unit **54 suites / 370
+  tests**; `refund-cases` e2e **20/20**; `refund-case-ledger` e2e **13/13**.
+- Frontend typecheck green; lint 0 errors / 12 warnings; Vitest **33 files / 122 tests**;
+  `.next-test` production build and bundle check green.
+- Test DB migration count **40**; dev intentionally untouched.
+- Real Chrome Playwright: `refund-workbench` **4/4**, `refund-part2` **5/5** at 1280/360 bn/en with
+  axe, overflow and console checks. The run exposed the realtime reauth/connection-limit false
+  logout; fixed in the client and rerun green.

@@ -574,8 +574,9 @@ approve/reject/process/complete actions return `409 REFUND_CASE_MANAGED`.
 
 ### `GET /admin/refund-cases?tab=call|overdue|awaiting_payment|paid|rejected&q=&page=&limit=`
 
-Lazily adopts existing `Refund` and `RefundObligation` rows, then returns a paginated case list. The
-customer phone is masked in the list. Each row includes source/status/cause/stage, `callDueBy`,
+Lazily adopts existing `Refund` and `RefundObligation` rows on the admin read, then returns a
+paginated case list. Customer reads never trigger global adoption; the hourly scheduler owns it.
+The customer phone is masked in the list. Each row includes source/status/cause/stage, `callDueBy`,
 `payDueBy`, `callAttempts`, the amount breakdown and the shop/order summary.
 
 ### `GET /admin/refund-cases/:id`
@@ -583,7 +584,8 @@ customer phone is masked in the list. Each row includes source/status/cause/stag
 Returns the case, call log, order/payment summary, courier tracking events, padded customer phone and
 `policyProposals` for `CUSTOMER`, `SELLER` and `COURIER` so the workbench can show the engine result
 live before confirmation. The case includes `pickedUpAt`, `pickedUpSource` (`COURIER_VERIFIED`,
-`SELLER_DECLARED` or `null` on historical rows) and the policy explanation text.
+`SELLER_DECLARED` or `null` on historical rows), the policy explanation text and any open
+`REFUND_CALL_OVERDUE`/`REFUND_PAYMENT_OVERDUE` issues.
 
 ### `POST /admin/refund-cases/:id/calls`
 
@@ -593,15 +595,17 @@ attempt, increments `callAttempts` and keeps the case pending. `REJECTED` needs 
 ### `POST /admin/refund-cases/:id/confirm`
 
 Body `{ cause: "CUSTOMER"|"SELLER"|"COURIER", note?, amountOverride?, reauthToken? }`. Requires at
-least one logged call. Computes the policy snapshot, sets `confirmedAt`/`payDueBy`, and moves the case
+least one call attempt whose outcome is `CONFIRMED`. Computes the policy snapshot, sets `confirmedAt`/`payDueBy`, and moves the case
 through `CONFIRMED` to `PAYABLE`. An override must be positive, no greater than the proposal, carry a
 note and a scoped `refund.override:<caseId>` re-auth token. A confirmation that creates a seller due
 requires a note; it becomes the seller-visible ledger reason at payment.
 
 ### `POST /admin/refund-cases/:id/pay`
 
-Body `{ trxId?, note?, reauthToken? }`. A positive refund requires a TrxID and a scoped
-`refund.pay:<caseId>` re-auth token; a zero-value case may close without either. The transaction
+Body `{ trxId?, note?, reauthToken?, trxIdOverride? }`. A positive refund requires a TrxID and a
+scoped `refund.pay:<caseId>` re-auth token; a zero-value case may close without either. A TrxID
+already attached to another refund is a `409`; `trxIdOverride: true` plus a note stores a
+case-scoped override key. A concurrent unique-key race returns the same conflict. The transaction
 locks the case, posts the deterministic `refund_case:<id>:paid` ledger batch, completes the source
 `Refund`/`RefundObligation` and `PaymentIntent`, and moves the case `PAYABLE -> PAID` once. Repeating
 a paid request returns the case; a concurrent loser gets `409 REFUND_INVALID_STATUS` and posts
@@ -612,6 +616,12 @@ nothing. COD customer refunds use `COD_REFUNDS_PAID`; advance refunds debit `PLA
 Body `{ reason }`. Moves an active case to `REJECTED`, stores the customer-visible reason and audits
 the change.
 
+### `POST /admin/refund-cases/:id/cancel`
+
+Body `{ reason }`. Cancels only a `REQUESTED`/`CALL_PENDING` case, stores `cancelledAt`,
+`cancelledBy` and `cancelReason`, resolves open deadline issues and audits the change. The customer
+response exposes `cancellationReason`.
+
 ### `GET /admin/calendar/settings`
 
 Returns `{ weeklyOffDays: number[], holidays: AdminHoliday[] }`. Holiday dates are Asia/Dhaka date
@@ -619,13 +629,15 @@ keys; the scheduler reads the same settings.
 
 ### `POST|PATCH|DELETE /admin/calendar/holidays[/:id]`
 
-Add, edit or delete a government holiday. A duplicate date returns `409 CONFLICT`; deleting a date
-only affects future deadline calculations.
+Add, edit or delete a government holiday. A duplicate date returns `409 CONFLICT`; names are
+trimmed and must be 1-50 characters; deleting a date only affects future deadline calculations.
 
 ### `POST /admin/calendar/holidays/import/preview` and `/import`
 
-Body `{ csv }` with `date,name,note` rows. Preview returns `{ rows, errors }` and never writes;
-import upserts valid rows only when the preview has no errors.
+Body `{ csv }` with `date,name,note` rows (maximum 200 KB / 1,000 rows). The parser accepts quoted
+commas and escaped quotes. Preview returns `{ rows, errors }` with create/update/unchanged,
+existing values and field-level changes, and never writes; import writes all valid rows in one
+transaction only when the preview has no errors.
 
 ## Customer refund cases (Part 2, 2026-11-30)
 

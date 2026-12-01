@@ -671,3 +671,33 @@
 - **Customer DTO is a whitelist.** Internal reason, seller due, fee, return loss, claim and admin
   notes never enter the customer response. `customerReasonCode/Text` preserve the customer's own
   request reason separately from the internal classification.
+
+## 2026-11-30 refund security remediation Part 2
+
+- **Reminder markers are claims, not timestamps.** An alert is emitted only after an atomic
+  `updateMany` from null. A failed notification clears the marker for the next scheduler pass.
+- **Deadline alerts become durable issues.** Each overdue type has one `CourierIssue` per refund
+  case, keyed `refund_case:<caseId>:<type>`. Terminal states resolve them instead of leaving stale
+  open alerts.
+- **Adopted cases own their refund SLA.** The legacy courier-refund SLA no longer alerts on an
+  obligation once it has a refund case.
+- **Ledger actuals are persisted.** The case stores the seller credit actually consumed and seller
+  due actually posted by the ledger, not the policy proposal.
+- **A transaction ID is a money identity.** Paid IDs are normalized and unique across refund cases,
+  legacy refunds and obligations. Reusing one requires an explicit audited override plus note.
+- **CSV import is bounded and atomic.** Imports have a body/row cap, support standard quoted fields,
+  show a create/update/unchanged diff, and write nothing unless the whole file validates.
+- **Courier claim amounts are order-bounded.** Claimed and recovered amounts must parse, be
+  non-negative and not exceed the order total; edits use optimistic concurrency.
+- **Confirmed means a confirmed call.** A case cannot be confirmed from a rejected or missing call.
+- **Cancel is narrow.** Admin cancellation is limited to cases still awaiting a call, requires a
+  reason and resolves their deadline issues.
+- **Legacy adoption is scheduled.** Customer reads no longer mutate the database; the hourly job
+  owns capped adoption. The locked per-order adoption on customer create stays to prevent a
+  parallel legacy case.
+- **Exports are audited.** Viewing the courier claim packet writes `courier.claim.packet.viewed`.
+- **Realtime disconnects are not logouts.** `session:revoked` with reason `reauth` (short ticket
+  age) or `connection_limit` is transport churn; the client reconnects. Only a real session
+  revocation or account suspension opens the session-expired handoff.
+- **Browser release helpers stay test-only.** The due-issue seeding helper is guarded by the test
+  database check and is used only by the isolated Playwright stack.

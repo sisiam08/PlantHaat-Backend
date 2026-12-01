@@ -161,7 +161,6 @@ export class RefundCaseService {
     customerId: string,
     query: { orderId?: string; shopOrderId?: string; page?: number; limit?: number },
   ) {
-    await this.adoptExisting();
     const { page, limit, skip } = resolvePagination(query);
     const where: Prisma.RefundCaseWhereInput = {
       shopOrder: {
@@ -379,6 +378,7 @@ export class RefundCaseService {
             }
           : null,
       rejectionReason: row.status === "REJECTED" ? row.confirmationNote : null,
+      cancellationReason: row.status === "CANCELLED" ? row.cancelReason : null,
       amountConfirmed,
       explanationKey: amountConfirmed
         ? row.customerRefund.lte(0)
@@ -454,7 +454,6 @@ export class RefundCaseService {
   }
 
   async detail(id: string) {
-    await this.adoptExisting();
     const row = await this.prisma.refundCase.findUnique({
       where: { id },
       include: {
@@ -476,6 +475,13 @@ export class RefundCaseService {
             courierTrackingEvents: {
               orderBy: [{ courierCreatedAt: "desc" }, { createdAt: "desc" }],
               take: 50,
+            },
+            courierIssues: {
+              where: {
+                type: { in: ["REFUND_CALL_OVERDUE", "REFUND_PAYMENT_OVERDUE"] },
+                status: "OPEN",
+              },
+              orderBy: { createdAt: "desc" },
             },
           },
         },
@@ -579,7 +585,7 @@ export class RefundCaseService {
     const row = await this.prisma.refundCase.findUnique({
       where: { id },
       include: {
-        calls: { take: 1 },
+        calls: { where: { outcome: "CONFIRMED" }, take: 1 },
         shopOrder: {
           include: {
             order: {
@@ -606,7 +612,10 @@ export class RefundCaseService {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Cause is required");
     }
     if (row.calls.length === 0) {
-      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "At least one call attempt is required");
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "At least one CONFIRMED call attempt is required",
+      );
     }
     const sellerProfileId = row.shopOrder.shop.sellerProfileId;
     const credit = await this.sellerCredit(sellerProfileId, row.shopOrderId);
@@ -684,7 +693,10 @@ export class RefundCaseService {
       await lockRefundShopOrder(tx, row.shopOrderId);
       const fresh = await tx.refundCase.findUnique({
         where: { id },
-        select: { status: true, calls: { take: 1, select: { id: true } } },
+        select: {
+          status: true,
+          calls: { where: { outcome: "CONFIRMED" }, take: 1, select: { id: true } },
+        },
       });
       if (
         !fresh ||
@@ -698,7 +710,7 @@ export class RefundCaseService {
       if (fresh.calls.length === 0) {
         throw AppException.badRequest(
           ErrorCode.VALIDATION_FAILED,
-          "At least one call attempt is required",
+          "At least one CONFIRMED call attempt is required",
         );
       }
       const confirmed = await tx.refundCase.updateMany({
@@ -787,7 +799,12 @@ export class RefundCaseService {
 
   async pay(
     id: string,
-    input: { trxId?: string; note?: string; reauthToken?: string },
+    input: {
+      trxId?: string;
+      note?: string;
+      reauthToken?: string;
+      trxIdOverride?: boolean;
+    },
     actor: AuthenticatedUser,
     meta: RequestMeta,
   ) {
@@ -806,7 +823,10 @@ export class RefundCaseService {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Transaction ID is required");
     }
 
-    const paid = await this.prisma.$transaction(async (tx) => {
+    let trxOverrideApplied = false;
+    let paid: boolean;
+    try {
+      paid = await this.prisma.$transaction(async (tx) => {
       await lockRefundShopOrder(tx, pre.shopOrderId);
       await tx.$queryRaw`SELECT "id" FROM "RefundCase" WHERE "id" = ${id} FOR UPDATE`;
       const row = await tx.refundCase.findUnique({
@@ -825,6 +845,46 @@ export class RefundCaseService {
       if (row.status !== "PAYABLE" && row.status !== "CONFIRMED") {
         throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case is not payable");
       }
+      let paidTrxKey: string | null = null;
+      if (trxId) {
+        const normalized = trxId.trim().toLowerCase();
+        const duplicate =
+          (await tx.refundCase.findFirst({
+            where: { paidTrxKey: normalized, id: { not: id } },
+            select: { id: true },
+          })) ??
+          (await tx.refund.findFirst({
+            where: {
+              reference: { equals: trxId, mode: "insensitive" },
+              ...(row.refundId ? { id: { not: row.refundId } } : {}),
+            },
+            select: { id: true },
+          })) ??
+          (await tx.refundObligation.findFirst({
+            where: {
+              refundTrxId: { equals: trxId, mode: "insensitive" },
+              ...(row.refundObligationId
+                ? { id: { not: row.refundObligationId } }
+                : {}),
+            },
+            select: { id: true },
+          }));
+        if (duplicate && !input.trxIdOverride) {
+          throw AppException.conflict(
+            ErrorCode.REFUND_INVALID_STATUS,
+            "This transaction ID is already attached to another refund",
+          );
+        }
+        if (duplicate && !input.note?.trim()) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "A duplicate transaction override needs a note",
+          );
+        }
+        const trxOverride = Boolean(duplicate);
+        trxOverrideApplied = trxOverride;
+        paidTrxKey = trxOverride ? `${normalized}:override:${id}` : normalized;
+      }
       const sellerProfileId = row.shopOrder.shop.sellerProfileId;
       const reasonCode = row.reasonCode ?? `REFUND_${row.cause}`;
       const reasonText = row.reasonText ?? row.confirmationNote ?? "Refund confirmed";
@@ -835,7 +895,7 @@ export class RefundCaseService {
             "Refund ledger effects require reasonCode and reasonText",
           );
         }
-        await this.ledger.postRefundCasePaid(tx, {
+        const ledgerEffect = await this.ledger.postRefundCasePaid(tx, {
           caseId: id,
           shopOrderId: row.shopOrderId,
           orderId: row.shopOrder.order.id,
@@ -851,6 +911,13 @@ export class RefundCaseService {
           reasonCode,
           reasonText,
           createdById: actor.id,
+        });
+        await tx.refundCase.update({
+          where: { id },
+          data: {
+            sellerDueAmount: ledgerEffect.sellerDueAmount,
+            sellerCreditAdjustment: ledgerEffect.sellerCreditAdjusted.negated(),
+          },
         });
       }
 
@@ -902,13 +969,29 @@ export class RefundCaseService {
 
       const updated = await tx.refundCase.updateMany({
         where: { id, status: { in: ["PAYABLE", "CONFIRMED"] } },
-        data: { status: "PAID", paidAt: new Date(), paidBy: actor.id },
+        data: {
+          status: "PAID",
+          paidAt: new Date(),
+          paidBy: actor.id,
+          paidTrxId: trxId,
+          paidTrxKey,
+        },
       });
       if (updated.count === 0) {
         throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case changed; reload it");
       }
+      await this.resolveDeadlineIssues(tx, row.shopOrderId);
       return true;
-    });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "This transaction ID is already attached to another refund",
+        );
+      }
+      throw error;
+    }
     if (!paid) return this.detail(id);
     await this.audit.record({
       actorId: actor.id,
@@ -919,6 +1002,7 @@ export class RefundCaseService {
       after: {
         amount: pre.customerRefund.toFixed(2),
         trxId: trxId ?? "NONE",
+        trxOverride: trxOverrideApplied,
         reauth: pre.customerRefund.gt(0),
         zeroRefund: pre.customerRefund.lte(0),
       },
@@ -991,10 +1075,14 @@ export class RefundCaseService {
           "Refund case cannot be rejected",
         );
       }
-      return tx.refundCase.updateMany({
+      const result = await tx.refundCase.updateMany({
         where: { id, status: { in: ACTIVE_STATUSES } },
         data: { status: "REJECTED", confirmationNote: input.reason.trim() },
       });
+      if (result.count > 0) {
+        await this.resolveDeadlineIssues(tx, row.shopOrderId);
+      }
+      return result;
     });
     if (updated.count === 0) {
       throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case changed; reload it");
@@ -1011,11 +1099,65 @@ export class RefundCaseService {
     return this.detail(id);
   }
 
+  async cancel(
+    id: string,
+    input: { reason: string },
+    actor: AuthenticatedUser,
+    meta: RequestMeta,
+  ) {
+    const reason = input.reason.trim();
+    if (!reason) {
+      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Cancel reason is required");
+    }
+    const row = await this.prisma.refundCase.findUnique({ where: { id } });
+    if (!row) throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund case not found");
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockRefundShopOrder(tx, row.shopOrderId);
+      const fresh = await tx.refundCase.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (!fresh || (fresh.status !== "REQUESTED" && fresh.status !== "CALL_PENDING")) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "Only a case awaiting a call can be cancelled",
+        );
+      }
+      const result = await tx.refundCase.updateMany({
+        where: { id, status: { in: ["REQUESTED", "CALL_PENDING"] } },
+        data: {
+          status: "CANCELLED",
+          cancelledAt: new Date(),
+          cancelledBy: actor.id,
+          cancelReason: reason,
+        },
+      });
+      if (result.count > 0) {
+        await this.resolveDeadlineIssues(tx, row.shopOrderId);
+      }
+      return result;
+    });
+    if (updated.count === 0) {
+      throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case changed; reload it");
+    }
+    await this.audit.record({
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: "refund.case.cancel",
+      entityType: "RefundCase",
+      entityId: id,
+      after: { reason },
+      ...meta,
+    });
+    return this.detail(id);
+  }
+
   @Cron(CronExpression.EVERY_HOUR)
   async alertDeadlines(): Promise<void> {
     if (this.alerting) return;
     this.alerting = true;
     try {
+      await this.adoptExisting();
       const now = new Date();
       const soon = new Date(now.getTime() + 24 * 3_600_000);
       const callSoon = await this.prisma.refundCase.findMany({
@@ -1027,11 +1169,13 @@ export class RefundCaseService {
         take: 100,
       });
       for (const row of callSoon) {
-        await this.prisma.refundCase.updateMany({
-          where: { id: row.id, callReminderSentAt: null },
-          data: { callReminderSentAt: now },
-        });
-        await this.notifyAdmins("Refund call due soon", row.id, "CALL_DUE_SOON");
+        await this.sendReminder(
+          row.id,
+          "callReminderSentAt",
+          now,
+          "Refund call due soon",
+          "CALL_DUE_SOON",
+        );
       }
       const callOverdue = await this.prisma.refundCase.findMany({
         where: {
@@ -1042,22 +1186,30 @@ export class RefundCaseService {
         take: 100,
       });
       for (const row of callOverdue) {
-        await this.prisma.refundCase.updateMany({
-          where: { id: row.id, callOverdueAlertedAt: null },
-          data: { callOverdueAlertedAt: now },
-        });
-        await this.notifyAdmins("Refund call overdue", row.id, "CALL_OVERDUE");
+        if (
+          await this.sendReminder(
+            row.id,
+            "callOverdueAlertedAt",
+            now,
+            "Refund call overdue",
+            "CALL_OVERDUE",
+          )
+        ) {
+          await this.createDeadlineIssue(row, "REFUND_CALL_OVERDUE");
+        }
       }
       const paySoon = await this.prisma.refundCase.findMany({
         where: { status: { in: ["CONFIRMED", "PAYABLE"] }, payDueBy: { lte: soon }, payReminderSentAt: null },
         take: 100,
       });
       for (const row of paySoon) {
-        await this.prisma.refundCase.updateMany({
-          where: { id: row.id, payReminderSentAt: null },
-          data: { payReminderSentAt: now },
-        });
-        await this.notifyAdmins("Refund payment due soon", row.id, "PAY_DUE_SOON");
+        await this.sendReminder(
+          row.id,
+          "payReminderSentAt",
+          now,
+          "Refund payment due soon",
+          "PAY_DUE_SOON",
+        );
       }
       const payOverdue = await this.prisma.refundCase.findMany({
         where: {
@@ -1068,11 +1220,17 @@ export class RefundCaseService {
         take: 100,
       });
       for (const row of payOverdue) {
-        await this.prisma.refundCase.updateMany({
-          where: { id: row.id, payOverdueAlertedAt: null },
-          data: { payOverdueAlertedAt: now },
-        });
-        await this.notifyAdmins("Refund payment overdue", row.id, "PAY_OVERDUE");
+        if (
+          await this.sendReminder(
+            row.id,
+            "payOverdueAlertedAt",
+            now,
+            "Refund payment overdue",
+            "PAY_OVERDUE",
+          )
+        ) {
+          await this.createDeadlineIssue(row, "REFUND_PAYMENT_OVERDUE");
+        }
       }
     } catch (error) {
       this.logger.warn(
@@ -1080,6 +1238,84 @@ export class RefundCaseService {
       );
     } finally {
       this.alerting = false;
+    }
+  }
+
+  private async sendReminder(
+    id: string,
+    field:
+      | "callReminderSentAt"
+      | "callOverdueAlertedAt"
+      | "payReminderSentAt"
+      | "payOverdueAlertedAt",
+    now: Date,
+    title: string,
+    status: string,
+  ): Promise<boolean> {
+    const data = { [field]: now } as Prisma.RefundCaseUpdateManyMutationInput;
+    const claimed = await this.prisma.refundCase.updateMany({
+      where: { id, [field]: null },
+      data,
+    });
+    if (claimed.count !== 1) return false;
+    try {
+      await this.notifyAdmins(title, id, status);
+      return true;
+    } catch (error) {
+      await this.prisma.refundCase.updateMany({
+        where: { id, [field]: now },
+        data: { [field]: null },
+      });
+      this.logger.warn(
+        `Refund reminder send failed for ${id}: ${
+          error instanceof Error ? error.message : "unknown"
+        }`,
+      );
+      return false;
+    }
+  }
+
+  private async resolveDeadlineIssues(
+    tx: Prisma.TransactionClient,
+    shopOrderId: string,
+  ): Promise<void> {
+    await tx.courierIssue.updateMany({
+      where: {
+        shopOrderId,
+        status: "OPEN",
+        type: { in: ["REFUND_CALL_OVERDUE", "REFUND_PAYMENT_OVERDUE"] },
+      },
+      data: { status: "RESOLVED", resolvedAt: new Date() },
+    });
+  }
+
+  private async createDeadlineIssue(
+    row: {
+      id: string;
+      shopOrderId: string;
+      callDueBy: Date | null;
+      payDueBy: Date | null;
+    },
+    type: "REFUND_CALL_OVERDUE" | "REFUND_PAYMENT_OVERDUE",
+  ): Promise<void> {
+    const dueAt = type === "REFUND_CALL_OVERDUE" ? row.callDueBy : row.payDueBy;
+    try {
+      await this.prisma.courierIssue.create({
+        data: {
+          shopOrderId: row.shopOrderId,
+          type,
+          dedupeKey: `refund_case:${row.id}:${type}`,
+          details: {
+            refundCaseId: row.id,
+            dueAt: dueAt?.toISOString() ?? null,
+          },
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return;
+      }
+      throw error;
     }
   }
 

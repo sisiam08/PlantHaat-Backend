@@ -12,6 +12,7 @@ import {
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -96,9 +97,19 @@ class PayCaseDto {
   @IsOptional()
   @IsString()
   reauthToken?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  trxIdOverride?: boolean;
 }
 
 class RejectCaseDto {
+  @IsString()
+  @MaxLength(1000)
+  reason!: string;
+}
+
+class CancelCaseDto {
   @IsString()
   @MaxLength(1000)
   reason!: string;
@@ -168,6 +179,18 @@ export class AdminRefundCaseController {
     @Req() request: Request,
   ) {
     return this.cases.reject(id, dto, actor, getRequestMeta(request));
+  }
+
+  @Post(":id/cancel")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Cancel an active refund case" })
+  cancel(
+    @Param("id") id: string,
+    @Body() dto: CancelCaseDto,
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() request: Request,
+  ) {
+    return this.cases.cancel(id, dto, actor, getRequestMeta(request));
   }
 }
 

@@ -44,8 +44,12 @@ export class AdminCourierClaimController {
 
   @Get(":id/packet")
   @ApiOperation({ summary: "Build the printable claim packet and English email" })
-  packet(@Param("id") id: string) {
-    return this.claims.packet(id);
+  packet(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param("id") id: string,
+    @Req() request: Request,
+  ) {
+    return this.claims.packet(id, actor, getRequestMeta(request));
   }
 
   @Patch(":id")

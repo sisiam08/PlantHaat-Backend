@@ -1163,3 +1163,56 @@ not implemented in this pass.
   English/Bengali, axe/overflow/console clean.
 - Migration `20261130120000_refund_part1_security_fixes` applied to the test database only (39
   migrations); dev was not touched and still requires owner-approved migration.
+
+## 2026-11-30 Refund security remediation Part 2 (M1-M9, L1-L4)
+
+- **M1:** auto-opened courier claims now use `shopOrder.total`, not the customer refund amount.
+- **M2:** call/payment reminders claim their marker with an atomic `updateMany` and clear it if the
+  admin notification fails, so the next scheduler run retries instead of silently losing the alert.
+- **M3:** overdue call/payment alerts also create durable `CourierIssue` rows with stable
+  `dedupeKey` values. The refund detail exposes open deadline issues, and a terminal
+  pay/reject/cancel resolves them.
+- **M4:** the legacy `alertCourierRefundSla` query skips obligations that already have a refund case.
+- **M5:** `postRefundCasePaid` returns the seller credit actually consumed and seller due actually
+  posted. The paid transaction persists those actuals on the case.
+- **M6:** paid bKash transaction IDs are normalized and unique. A duplicate is a conflict unless the
+  admin sets `trxIdOverride` and supplies a note; the override gets a case-scoped key and the unique
+  race is mapped to the same conflict.
+- **M7:** holiday CSV import caps the body at 200 KB / 1,000 rows, parses quoted commas and escaped
+  quotes, shows create/update/unchanged with before/after values in preview, and imports in one
+  transaction only when the whole file is valid.
+- **M8:** courier claim amounts reject invalid, negative and over-order values; updates use an
+  optimistic `updatedAt` compare-and-set and a stale edit returns a conflict.
+- **M9:** confirmation requires a call attempt whose outcome is `CONFIRMED`; the workbench disables
+  confirm until then.
+- **L1:** added `POST /admin/refund-cases/:id/cancel` for `REQUESTED`/`CALL_PENDING` cases with a
+  required reason, audit entry and resolved deadline issues. The customer panel and admin workbench
+  show the cancelled state and reason.
+- **L2:** customer GET no longer runs global legacy adoption. Adoption runs from the existing hourly
+  refund scheduler with its 200-shop-order cap; customer POST still performs the targeted locked
+  adoption needed to avoid a parallel legacy case.
+- **L3:** claim packet views/print/export data fetches now write a server audit entry.
+- **L4:** holiday names are trimmed and revalidated (non-empty, max 50) after trimming; CSV inherits
+  the same validation.
+- Migration `20261130140000_refund_part2_medium_low` adds the transaction/cancellation fields,
+  `CourierIssue.dedupeKey` and the two deadline issue types. Applied to the test database only;
+  test DB now reports **40** migrations. Dev was intentionally not touched.
+
+### Refund security remediation Part 2 verification
+
+- Full e2e on a freshly reset test database, run in four slices: A **61**, B **78 passed / 2
+  skipped**, C **46**, D **69 passed / 1 skipped**; total **29 suites / 254 passed / 3 skipped**.
+- Added missing coverage: direct call-log vs pay race, legacy process vs adoption race, customer
+  JSON after released-advance confirmation, and a real browser double-click customer request that
+  produces exactly one case.
+- Backend typecheck green; lint + secret check + DB-write-guard check green; unit **54 suites / 370
+  tests**; `refund-cases` e2e **20/20**; `refund-case-ledger` e2e **13/13**.
+- Frontend typecheck green; lint 0 errors / 12 pre-existing warnings; Vitest **33 files / 122
+  tests**; production `.next-test` build and bundle budget check green.
+- Playwright with real Chrome on the isolated stack: `refund-workbench` **4/4** (en/bn at 1280 and
+  360) covering call log, confirmed-call gate, duplicate TrxID rejection + audited override, cancel,
+  deadline issues, calendar diff and quoted CSV; `refund-part2` **5/5** including the double-click
+  guard, claim packet audit and seller card. Axe, overflow and console checks ran.
+- Browser check found and fixed a real client bug: a realtime `session:revoked` event with reason
+  `reauth` or `connection_limit` was treated as session expiry. The client now reconnects for those
+  transport events and only ends the session for a real revocation.

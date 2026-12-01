@@ -535,9 +535,19 @@ export class LedgerService {
       reasonText: string;
       createdById?: string | null;
     },
-  ): Promise<{ sellerDuePosted: boolean }> {
+  ): Promise<{
+    sellerDuePosted: boolean;
+    sellerCreditAdjusted: Prisma.Decimal;
+    sellerDueAmount: Prisma.Decimal;
+  }> {
     const refund = money(input.customerRefund);
-    if (refund.lte(0)) return { sellerDuePosted: false };
+    if (refund.lte(0)) {
+      return {
+        sellerDuePosted: false,
+        sellerCreditAdjusted: new Prisma.Decimal(0),
+        sellerDueAmount: new Prisma.Decimal(0),
+      };
+    }
     if (!input.reasonCode.trim() || !input.reasonText.trim()) {
       throw new Error("Refund case ledger effects require reasonCode and reasonText");
     }
@@ -556,6 +566,8 @@ export class LedgerService {
       },
     ];
     let sellerDuePosted = false;
+    let sellerCreditAdjusted = new Prisma.Decimal(0);
+    let sellerDueAmount = new Prisma.Decimal(0);
 
     if (input.paymentMethod === "ADVANCE") {
       if (input.stage !== "DELIVERED") {
@@ -652,6 +664,7 @@ export class LedgerService {
             createdById: input.createdById ?? null,
           });
           remaining = remaining.minus(take);
+          sellerCreditAdjusted = sellerCreditAdjusted.plus(take);
         }
         if (remaining.gt(0)) {
           entries.push({
@@ -667,6 +680,7 @@ export class LedgerService {
             createdById: input.createdById ?? null,
           });
           sellerDuePosted = true;
+          sellerDueAmount = remaining;
         }
         if (feeReversal.gt(0)) {
           entries.push({
@@ -712,10 +726,15 @@ export class LedgerService {
         });
       }
       sellerDuePosted = true;
+      sellerDueAmount = refund;
     }
 
     await this.postBatch(client, `refund_case:${input.caseId}:paid`, entries);
-    return { sellerDuePosted };
+    return {
+      sellerDuePosted,
+      sellerCreditAdjusted: money(sellerCreditAdjusted),
+      sellerDueAmount: money(sellerDueAmount),
+    };
   }
 
   /**

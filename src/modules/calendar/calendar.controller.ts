@@ -38,6 +38,7 @@ class HolidayDto {
 class CsvDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(200_000)
   csv!: string;
 }
 
@@ -67,7 +68,7 @@ export class CalendarController {
     const date = this.parseDate(dto.date);
     const row = await this.prisma.holiday
       .create({
-        data: { date, name: dto.name.trim(), note: dto.note?.trim() || null },
+        data: { date, name: this.holidayName(dto.name), note: dto.note?.trim() || null },
       })
       .catch((error: unknown) => {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -98,7 +99,7 @@ export class CalendarController {
       where: { id },
       data: {
         date: this.parseDate(dto.date),
-        name: dto.name.trim(),
+        name: this.holidayName(dto.name),
         note: dto.note?.trim() || null,
       },
     });
@@ -131,26 +132,51 @@ export class CalendarController {
 
   @Post("holidays/import/preview")
   @ApiOperation({ summary: "Preview a holiday CSV import" })
-  previewImport(@Body() dto: CsvDto) {
-    return this.parseCsv(dto.csv);
+  async previewImport(@Body() dto: CsvDto) {
+    const parsed = this.parseCsv(dto.csv);
+    const dates = parsed.rows.map((row) => this.parseDate(row.date));
+    const existing = await this.prisma.holiday.findMany({
+      where: { date: { in: dates } },
+      select: { date: true, name: true, note: true },
+    });
+    const byDate = new Map(
+      existing.map((row) => [row.date.toISOString().slice(0, 10), row]),
+    );
+    const rows = parsed.rows.map((row) => {
+      const before = byDate.get(row.date);
+      return {
+        ...row,
+        action: before ? "update" : "create",
+        existing: before ? { name: before.name, note: before.note } : null,
+        changes: before
+          ? {
+              name: before.name !== row.name,
+              note: (before.note ?? "") !== row.note,
+            }
+          : { name: true, note: Boolean(row.note) },
+      };
+    });
+    return { rows, errors: parsed.errors };
   }
 
   @Post("holidays/import")
   @ApiOperation({ summary: "Import holiday CSV rows" })
   async import(@CurrentUser("id") actorId: string, @Body() dto: CsvDto) {
-    const preview = this.parseCsv(dto.csv);
+    const preview = await this.previewImport(dto);
     if (preview.errors.length > 0) return preview;
-    for (const row of preview.rows) {
-      await this.prisma.holiday.upsert({
-        where: { date: this.parseDate(row.date) },
-        update: { name: row.name, note: row.note || null },
-        create: {
-          date: this.parseDate(row.date),
-          name: row.name,
-          note: row.note || null,
-        },
-      });
-    }
+    await this.prisma.$transaction(
+      preview.rows.map((row) =>
+        this.prisma.holiday.upsert({
+          where: { date: this.parseDate(row.date) },
+          update: { name: row.name, note: row.note || null },
+          create: {
+            date: this.parseDate(row.date),
+            name: row.name,
+            note: row.note || null,
+          },
+        }),
+      ),
+    );
     await this.audit.record({
       actorId,
       action: "calendar.holiday.import",
@@ -159,6 +185,20 @@ export class CalendarController {
       after: { imported: preview.rows.length },
     });
     return { imported: preview.rows.length, rows: preview.rows, errors: [] };
+  }
+
+  private holidayName(value: string): string {
+    const name = value.trim();
+    if (!name) {
+      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Holiday name is required");
+    }
+    if (name.length > 50) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Holiday name cannot exceed 50 characters",
+      );
+    }
+    return name;
   }
 
   private parseDate(value: string): Date {
@@ -176,31 +216,103 @@ export class CalendarController {
   }
 
   private parseCsv(csv: string) {
-    const lines = csv.split(/\r?\n/).filter((line) => line.trim().length > 0);
+    const input = csv.replace(/^\uFEFF/, "");
+    if (Buffer.byteLength(input, "utf8") > 200_000) {
+      return { rows: [], errors: [{ line: 0, message: "CSV is too large" }] };
+    }
+    const records: { fields: string[]; line: number }[] = [];
+    let fields: string[] = [];
+    let field = "";
+    let quoted = false;
+    let line = 1;
+    let recordLine = 1;
+    const pushField = () => {
+      fields.push(field.trim());
+      field = "";
+    };
+    const pushRecord = () => {
+      pushField();
+      if (fields.some((value) => value.length > 0)) {
+        records.push({ fields, line: recordLine });
+      }
+      fields = [];
+      recordLine = line;
+    };
+    for (let index = 0; index < input.length; index += 1) {
+      const char = input[index];
+      if (quoted) {
+        if (char === '"') {
+          if (input[index + 1] === '"') {
+            field += '"';
+            index += 1;
+          } else {
+            quoted = false;
+          }
+        } else {
+          field += char;
+          if (char === "\n") line += 1;
+        }
+        continue;
+      }
+      if (char === '"' && field.length === 0) {
+        quoted = true;
+      } else if (char === ",") {
+        pushField();
+      } else if (char === "\n") {
+        pushRecord();
+        line += 1;
+        recordLine = line;
+      } else if (char === "\r") {
+        if (input[index + 1] === "\n") index += 1;
+        pushRecord();
+        line += 1;
+        recordLine = line;
+      } else {
+        field += char;
+      }
+    }
+    if (quoted) {
+      return {
+        rows: [],
+        errors: [{ line: recordLine, message: "unterminated quoted field" }],
+      };
+    }
+    pushRecord();
+
     const rows: { date: string; name: string; note: string }[] = [];
     const errors: { line: number; message: string }[] = [];
     const seen = new Set<string>();
-    lines.forEach((line, index) => {
-      if (index === 0 && /^date\s*,/i.test(line)) return;
-      const cells = line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, ""));
-      const [date, name, note = ""] = cells;
+    let start = 0;
+    if (
+      records[0]?.fields[0]?.toLowerCase() === "date" &&
+      records[0]?.fields[1]?.toLowerCase() === "name"
+    ) {
+      start = 1;
+    }
+    for (let index = start; index < records.length; index += 1) {
+      if (rows.length >= 1000) {
+        errors.push({ line: records[index].line, message: "too many rows (maximum 1000)" });
+        break;
+      }
+      const record = records[index];
+      const [date = "", name = "", note = ""] = record.fields;
       if (!date || !name) {
-        errors.push({ line: index + 1, message: "date (YYYY-MM-DD) and name are required" });
-        return;
+        errors.push({ line: record.line, message: "date (YYYY-MM-DD) and name are required" });
+        continue;
       }
       try {
         this.parseDate(date);
       } catch {
-        errors.push({ line: index + 1, message: "invalid date" });
-        return;
+        errors.push({ line: record.line, message: "invalid date" });
+        continue;
       }
       if (seen.has(date)) {
-        errors.push({ line: index + 1, message: "duplicate date" });
-        return;
+        errors.push({ line: record.line, message: "duplicate date" });
+        continue;
       }
       seen.add(date);
       rows.push({ date, name, note });
-    });
+    }
     return { rows, errors };
   }
 }

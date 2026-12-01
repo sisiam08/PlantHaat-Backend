@@ -260,6 +260,8 @@ enum CourierIssueType {
   COURIER_JOB_EXHAUSTED
   WEBHOOK_PROCESSING_FAILED
   COURIER_CANCEL_APPROVAL_PENDING
+  REFUND_CALL_OVERDUE
+  REFUND_PAYMENT_OVERDUE
 }
 
 enum CourierIssueStatus {
@@ -1037,6 +1039,7 @@ model CourierIssue {
   connectionId   String?
   type           CourierIssueType
   status         CourierIssueStatus @default(OPEN)
+  dedupeKey      String?            @unique
   details        Json?
   createdAt      DateTime           @default(now())
   resolvedById   String?
@@ -1639,6 +1642,11 @@ model RefundCase {
   payDueBy               DateTime?
   paidAt                 DateTime?
   paidBy                 String?
+  paidTrxId              String?
+  paidTrxKey             String?          @unique
+  cancelledAt            DateTime?
+  cancelledBy            String?
+  cancelReason           String?
   customerRefund         Decimal          @default(0) @db.Decimal(12, 2)
   productRefund          Decimal          @default(0) @db.Decimal(12, 2)
   deliveryRefunded       Decimal          @default(0) @db.Decimal(12, 2)

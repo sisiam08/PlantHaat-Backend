@@ -100,6 +100,7 @@ export class CourierClaimService {
         shopOrderId: true,
         shopOrder: {
           select: {
+            total: true,
             shop: { select: { sellerProfile: { select: { userId: true } } } },
           },
         },
@@ -117,7 +118,7 @@ export class CourierClaimService {
           shopOrderId: refundCase.shopOrderId,
           refundCaseId: refundCase.id,
           type: "OTHER",
-          claimedAmount: refundCase.customerRefund,
+          claimedAmount: refundCase.shopOrder.total,
           createdById: actorId,
           updatedById: actorId,
         },
@@ -200,14 +201,14 @@ export class CourierClaimService {
   ) {
     const shopOrder = await this.prisma.shopOrder.findUnique({
       where: { id: input.shopOrderId },
-      select: { id: true },
+      select: { id: true, total: true },
     });
     if (!shopOrder) throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     const claim = await this.prisma.courierClaim.create({
       data: {
         shopOrderId: shopOrder.id,
         type: input.type,
-        claimedAmount: this.amount(input.claimedAmount),
+        claimedAmount: this.amount(input.claimedAmount, shopOrder.total),
         adminNote: input.adminNote?.trim() || null,
         sellerNote: input.sellerNote?.trim() || null,
         createdById: actor.id,
@@ -242,7 +243,7 @@ export class CourierClaimService {
   ) {
     const existing = await this.prisma.courierClaim.findUnique({
       where: { id },
-      include: { shopOrder: { select: { shop: { select: { sellerProfile: { select: { userId: true } } } } } } },
+      include: { shopOrder: { select: { total: true, shop: { select: { sellerProfile: { select: { userId: true } } } } } } },
     });
     if (!existing) throw AppException.notFound(ErrorCode.NOT_FOUND, "Courier claim not found");
     if (input.status && input.status !== existing.status) {
@@ -259,16 +260,16 @@ export class CourierClaimService {
         );
       }
     }
-    const claim = await this.prisma.courierClaim.update({
-      where: { id },
+    const updated = await this.prisma.courierClaim.updateMany({
+      where: { id, updatedAt: existing.updatedAt },
       data: {
         ...(input.type ? { type: input.type } : {}),
         ...(input.status ? { status: input.status } : {}),
         ...(input.claimedAmount !== undefined
-          ? { claimedAmount: this.amount(input.claimedAmount) }
+          ? { claimedAmount: this.amount(input.claimedAmount, existing.shopOrder.total) }
           : {}),
         ...(input.recoveredAmount !== undefined
-          ? { recoveredAmount: this.amount(input.recoveredAmount) }
+          ? { recoveredAmount: this.amount(input.recoveredAmount, existing.shopOrder.total) }
           : {}),
         ...(input.adminNote !== undefined
           ? { adminNote: input.adminNote.trim() || null }
@@ -280,6 +281,15 @@ export class CourierClaimService {
         ...(input.status === "SETTLED" ? { settledAt: new Date() } : {}),
         updatedById: actor.id,
       },
+    });
+    if (updated.count === 0) {
+      throw AppException.conflict(
+        ErrorCode.REFUND_INVALID_STATUS,
+        "Courier claim changed; reload it",
+      );
+    }
+    const claim = await this.prisma.courierClaim.findUniqueOrThrow({
+      where: { id },
       include: CLAIM_INCLUDE,
     });
     await this.audit.record({
@@ -309,13 +319,23 @@ export class CourierClaimService {
     return claim;
   }
 
-  async packet(id: string) {
+  async packet(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const claim = await this.prisma.courierClaim.findUnique({
       where: { id },
       include: PACKET_INCLUDE,
     });
     if (!claim) throw AppException.notFound(ErrorCode.NOT_FOUND, "Courier claim not found");
-    return this.buildPacket(claim);
+    const packet = this.buildPacket(claim);
+    await this.audit.record({
+      actorId: actor.id,
+      actorRole: actor.role,
+      action: "courier.claim.packet.viewed",
+      entityType: "CourierClaim",
+      entityId: id,
+      after: { claimedAmount: claim.claimedAmount.toFixed(2) },
+      ...meta,
+    });
+    return packet;
   }
 
   async listForSeller(sellerUserId: string) {
@@ -431,10 +451,21 @@ export class CourierClaimService {
     };
   }
 
-  private amount(value: string): Prisma.Decimal {
-    const amount = new Prisma.Decimal(value);
+  private amount(value: string, max?: Prisma.Decimal): Prisma.Decimal {
+    let amount: Prisma.Decimal;
+    try {
+      amount = new Prisma.Decimal(value);
+    } catch {
+      throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Invalid claim amount");
+    }
     if (amount.lt(0)) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Amount cannot be negative");
+    }
+    if (max && amount.gt(max)) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Claim amount cannot exceed the order value",
+      );
     }
     return amount;
   }
