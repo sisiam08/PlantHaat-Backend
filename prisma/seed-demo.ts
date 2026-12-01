@@ -320,7 +320,7 @@ async function ensureReferenceData(prisma: PrismaClient): Promise<void> {
   for (const [index, category] of DEFAULT_CATEGORIES.entries()) {
     await prisma.category.upsert({
       where: { slug: category.slug },
-      update: {},
+      update: { productKind: category.productKind },
       create: { ...category, sortOrder: index },
     });
   }
@@ -434,6 +434,146 @@ function hashString(value: string): number {
   return Math.abs(hash);
 }
 
+function kindForCategory(slug: string) {
+  return DEFAULT_CATEGORIES.find((category) => category.slug === slug)?.productKind ?? "GENERIC";
+}
+
+/** Valid, kind-appropriate demo attributes so PDP and filters have data. */
+function demoProductAttributes(
+  product: DemoProduct,
+  kind: string,
+  seed: number,
+): Record<string, unknown> {
+  const light = LIGHT_VALUES[seed % LIGHT_VALUES.length];
+  const difficulty = DIFFICULTY_VALUES[seed % DIFFICULTY_VALUES.length];
+  switch (kind) {
+    case "PLANT": {
+      const plantType =
+        product.categorySlug === "flowering-plants"
+          ? "FLOWERING"
+          : product.categorySlug === "fruit-plants"
+            ? "FRUIT_TREE"
+            : product.categorySlug === "herbs-medicinal"
+              ? "HERB"
+              : product.categorySlug === "succulents-cactus"
+                ? "SUCCULENT_CACTUS"
+                : product.categorySlug === "bonsai"
+                  ? "BONSAI"
+                  : "FOLIAGE";
+      return {
+        plantType,
+        light,
+        watering: seed % 2 === 0 ? "WEEKLY" : "EVERY_2_3_DAYS",
+        difficulty,
+        careInstructions: "Water when the top soil feels dry and keep it in bright, indirect light.",
+        petSafe: seed % 2 === 0 ? "YES" : "NO",
+        soldWithPot: false,
+        variety: product.name,
+      };
+    }
+    case "SEED": {
+      const seedType = /basil|mint|coriander/i.test(product.name)
+        ? "HERB"
+        : /tomato|chilli/i.test(product.name)
+          ? "VEGETABLE"
+          : "FLOWER";
+      return {
+        variety: product.name.replace(/\s+Seeds$/i, ""),
+        seedType,
+        type: "OPEN_POLLINATED",
+        sowingSeason: "Spring",
+        daysToGerminate: "7-14",
+        sunlight: "FULL_SUN",
+        sowingInstructions: "Sow 5 mm deep in a moist seed tray and keep it warm.",
+        petSafe: "UNKNOWN",
+      };
+    }
+    case "CONTAINER": {
+      const containerType = /hanging/i.test(product.name)
+        ? "HANGING_BASKET"
+        : /wall planter/i.test(product.name)
+          ? "PLANTER"
+          : /grow bag/i.test(product.name)
+            ? "OTHER"
+            : "POT";
+      return {
+        containerType,
+        shape: containerType === "PLANTER" ? "RECTANGULAR" : "ROUND",
+        drainageHoles: true,
+        saucerIncluded: false,
+      };
+    }
+    case "SOIL":
+      return {
+        mediaType: /coco/i.test(product.name)
+          ? "COCO_PEAT"
+          : /compost|vermicompost/i.test(product.name)
+            ? "COMPOST"
+            : "OTHER",
+        suitableFor: ["GENERAL"],
+        organic: true,
+        usageInstructions: "Mix into the top soil or use as a potting medium.",
+      };
+    case "FERTILIZER":
+      return {
+        type: /npk/i.test(product.name) ? "CHEMICAL" : "ORGANIC",
+        form: "POWDER",
+        suitableFor: ["ALL"],
+        applicationMethod: "SOIL",
+        frequencyDosage: "Apply a small handful once a month.",
+        petSafe: "UNKNOWN",
+      };
+    case "TOOL":
+      return {
+        toolType: /shears|pruner/i.test(product.name)
+          ? "PRUNER"
+          : /trowel/i.test(product.name)
+            ? "TROWEL"
+            : /watering/i.test(product.name)
+              ? "WATERING_CAN"
+              : /gloves/i.test(product.name)
+                ? "GLOVES"
+                : /spray/i.test(product.name)
+                  ? "SPRAYER"
+                  : "OTHER",
+        usageNotes: "Rinse and dry after use.",
+      };
+    default:
+      return { material: "Mixed", usageNotes: "General gardening accessory." };
+  }
+}
+
+function demoVariantAttributes(kind: string, variantName: string): Record<string, unknown> {
+  switch (kind) {
+    case "PLANT":
+      return { sizeLabel: "MEDIUM", height: 45, heightUnit: "cm", heightCm: 45 };
+    case "SEED":
+      return { packSize: 50, packSizeUnit: "SEEDS" };
+    case "CONTAINER": {
+      const size = Number(variantName.match(/\d+/)?.[0] ?? 20);
+      return {
+        material: "CLAY_TERRACOTTA",
+        colour: "Terracotta",
+        height: size,
+        heightUnit: "cm",
+        heightCm: size,
+        topDiameter: size,
+        topDiameterUnit: "cm",
+        topDiameterCm: size,
+      };
+    }
+    case "SOIL":
+    case "FERTILIZER": {
+      const kg = Number(variantName.match(/([\d.]+)\s*kg/i)?.[1] ?? 1);
+      return { netWeight: kg, netWeightUnit: "kg", netWeightGrams: kg * 1000 };
+    }
+    case "TOOL":
+      return { colour: "Black" };
+    default:
+      return {};
+  }
+}
+
 async function seedProduct(
   prisma: PrismaClient,
   storage: StorageService,
@@ -447,10 +587,12 @@ async function seedProduct(
   // light/difficulty spread across the enum values, indoor by category, and
   // ~1/3 of products carry a discount on their first variant.
   const seed = hashString(product.name);
-  const lightRequirement = LIGHT_VALUES[seed % LIGHT_VALUES.length];
-  const careDifficulty = DIFFICULTY_VALUES[seed % DIFFICULTY_VALUES.length];
-  const isIndoor = product.categorySlug === "indoor-plants";
-  const isPetSafe = seed % 2 === 0;
+  const kind = kindForCategory(product.categorySlug);
+  const attributes = demoProductAttributes(product, kind, seed);
+  const isPlant = kind === "PLANT";
+  const lightRequirement = isPlant ? (attributes.light as never) : null;
+  const careDifficulty = isPlant ? (attributes.difficulty as never) : null;
+  const isPetSafe = isPlant ? attributes.petSafe === "YES" : null;
   const discounted = seed % 3 === 0;
 
   let record = await prisma.product.findFirst({ where: { name: product.name }, select: { id: true } });
@@ -459,6 +601,8 @@ async function seedProduct(
       data: {
         shopId,
         categoryId,
+        kind,
+        attributes: attributes as Prisma.InputJsonValue,
         name: product.name,
         slug: toUniqueSlug(product.name),
         description: `${product.name} — healthy, nursery-grown and ready for delivery.`,
@@ -466,7 +610,6 @@ async function seedProduct(
         publishedAt: new Date(),
         lightRequirement,
         careDifficulty,
-        isIndoor,
         isPetSafe,
         minPrice: Math.min(...variants.map((variant) => variant.price)),
         maxPrice: Math.max(...variants.map((variant) => variant.price)),
@@ -478,7 +621,13 @@ async function seedProduct(
   } else {
     await prisma.product.update({
       where: { id: record.id },
-      data: { lightRequirement, careDifficulty, isIndoor, isPetSafe },
+      data: {
+        kind,
+        attributes: attributes as Prisma.InputJsonValue,
+        lightRequirement,
+        careDifficulty,
+        isPetSafe,
+      },
     });
   }
 
@@ -489,6 +638,7 @@ async function seedProduct(
         data: {
           productId: record.id,
           name: variant.name,
+          attributes: demoVariantAttributes(kind, variant.name) as Prisma.InputJsonValue,
           price: variant.price,
           compareAtPrice:
             discounted && index === 0 ? Math.round(variant.price * 1.25) : null,

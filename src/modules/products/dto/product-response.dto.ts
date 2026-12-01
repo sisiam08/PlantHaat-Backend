@@ -33,6 +33,11 @@ export class ImageSummaryDto {
 
 export class ProductListItemDto {
   @ApiProperty() id!: string;
+  @ApiProperty({
+    enum: ["PLANT", "SEED", "CONTAINER", "SOIL", "FERTILIZER", "TOOL", "GENERIC"],
+  })
+  kind!: string;
+  @ApiProperty({ type: Object, nullable: true }) attributes!: Record<string, unknown> | null;
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty() slug!: string;
@@ -51,6 +56,11 @@ export class ProductListItemDto {
 
 export class ProductDetailDto {
   @ApiProperty() id!: string;
+  @ApiProperty({
+    enum: ["PLANT", "SEED", "CONTAINER", "SOIL", "FERTILIZER", "TOOL", "GENERIC"],
+  })
+  kind!: string;
+  @ApiProperty({ type: Object, nullable: true }) attributes!: Record<string, unknown> | null;
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty({ nullable: true, type: String }) scientificName!: string | null;

@@ -1216,3 +1216,32 @@ not implemented in this pass.
 - Browser check found and fixed a real client bug: a realtime `session:revoked` event with reason
   `reauth` or `connection_limit` was treated as session expiry. The client now reconnects for those
   transport events and only ends the session for a real revocation.
+
+### Product kinds (Part 2)
+
+- Added the `ProductKind` enum (`PLANT`, `SEED`, `CONTAINER`, `SOIL`, `FERTILIZER`, `TOOL`,
+  `GENERIC`), `Category.productKind`, `Product.kind`, `Product.attributes` and
+  `ProductVariant.attributes`. Migration `20261201130000_product_kinds` is additive and was applied
+  to the **test database only** (test DB now reports 41 migrations); dev was not touched.
+- The typed registry in `src/modules/products/product-kinds/` is the single source of truth for
+  every kind's fields (type, required-on-activation, options, units, conditional visibility, legacy
+  column mirror). `GET /product-kinds` returns it with a one-hour cache header and is included in
+  the generated OpenAPI types.
+- Strict server validation rejects unknown keys and foreign-kind fields, checks option values and
+  ranges, requires pot fields only when a plant is sold with a pot, normalises length to cm and
+  weight/volume to grams/ml, and blocks activation until the kind's required product and variant
+  fields are present. Drafts may stay incomplete.
+- `Product.kind` is copied from the category on create/update. Changing to another kind clears the
+  old `attributes`, clears variant attributes and resets the legacy plant columns; subcategories
+  inherit the parent kind and an admin kind change propagates to descendants that still carry the
+  old kind.
+- `PLANT` keeps writing the existing `lightRequirement`, `wateringFrequency`, `careDifficulty`,
+  `careInstructions`, `scientificName` and `isPetSafe` columns so old catalog filters and the care
+  guide keep working. `isIndoor` is no longer written for new products but stays readable.
+- Seeds: `DEFAULT_CATEGORIES` now carries kinds (7 plant categories, seeds, pots, soil, tools). The
+  demo seed and the guarded test-stack seed write valid product/variant attributes. The combined
+  "Soil & Fertilizer" category is seeded as `SOIL`; the owner may want to split it into `SOIL` and
+  `FERTILIZER`.
+- Verification: backend typecheck, lint + secret + DB-write-guard checks green; registry unit spec
+  **8/8**; product/category/admin unit specs **19/19**; `product-kinds.e2e-spec` **7/7** on the test
+  database. Frontend typecheck, lint (0 errors), encoding and message-coverage tests green.

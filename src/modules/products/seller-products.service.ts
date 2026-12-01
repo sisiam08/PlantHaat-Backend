@@ -7,6 +7,11 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { paginate, type PaginatedResult } from "../../common/types/paginated";
 import { toUniqueSlug } from "../../common/utils/slug";
 import type { Prisma } from "../../generated/prisma/client";
+import type {
+  CareDifficulty,
+  LightRequirement,
+  WateringFrequency,
+} from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { SellerContextService } from "../sellers/seller-context.service";
@@ -19,14 +24,52 @@ import type { SetProductStatusDto } from "./dto/set-product-status.dto";
 import type { UpdateProductDto } from "./dto/update-product.dto";
 import type { UpdateVariantDto } from "./dto/update-variant.dto";
 import { recomputeProductAggregates } from "./product-aggregates";
+import type { ProductKind } from "./product-kinds/product-kind.types";
+import {
+  missingRequiredAttributes,
+  validateAttributes,
+} from "./product-kinds/product-kind.validation";
 
 const MAX_IMAGES = 8;
 
 const PRODUCT_DETAIL_INCLUDE = {
   variants: { orderBy: { sortOrder: "asc" } },
   images: { orderBy: { sortOrder: "asc" } },
-  category: { select: { id: true, name: true, nameBn: true, slug: true } },
+  category: { select: { id: true, name: true, nameBn: true, slug: true, productKind: true } },
 } satisfies Prisma.ProductInclude;
+
+function asAttributes(value: Prisma.JsonValue | null | undefined): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+interface PlantColumnPatch {
+  scientificName?: string;
+  lightRequirement?: LightRequirement;
+  wateringFrequency?: WateringFrequency;
+  careDifficulty?: CareDifficulty;
+  careInstructions?: string;
+  isPetSafe?: boolean | null;
+}
+
+function plantColumns(attributes: Record<string, unknown>): PlantColumnPatch {
+  const patch: PlantColumnPatch = {};
+  if (typeof attributes.light === "string") patch.lightRequirement = attributes.light as LightRequirement;
+  if (typeof attributes.watering === "string") {
+    patch.wateringFrequency = attributes.watering as WateringFrequency;
+  }
+  if (typeof attributes.difficulty === "string") {
+    patch.careDifficulty = attributes.difficulty as CareDifficulty;
+  }
+  if (typeof attributes.careInstructions === "string") {
+    patch.careInstructions = attributes.careInstructions;
+  }
+  if (typeof attributes.scientificName === "string") patch.scientificName = attributes.scientificName;
+  if (attributes.petSafe === "YES") patch.isPetSafe = true;
+  else if (attributes.petSafe === "NO") patch.isPetSafe = false;
+  else if (attributes.petSafe === "UNKNOWN") patch.isPetSafe = null;
+  return patch;
+}
+
 
 @Injectable()
 export class SellerProductsService {
@@ -47,7 +90,7 @@ export class SellerProductsService {
       include: {
         variants: { select: { id: true, price: true, stockQty: true, isActive: true } },
         images: { select: { id: true, url: true, isPrimary: true } },
-        category: { select: { id: true, name: true, slug: true } },
+        category: { select: { id: true, name: true, slug: true, productKind: true } },
       },
     });
     const { page, limit } = resolvePagination({});
@@ -60,12 +103,16 @@ export class SellerProductsService {
 
   async create(userId: string, dto: CreateProductDto) {
     const { shop } = await this.sellerContext.requireShop(userId);
-    await this.assertCategory(dto.categoryId);
+    const category = await this.assertCategory(dto.categoryId);
+    const kind = category.productKind;
+    const attributes = this.validateProductAttributes(kind, dto.attributes);
 
     const product = await this.prisma.product.create({
       data: {
         shopId: shop.id,
         categoryId: dto.categoryId,
+        kind,
+        attributes: attributes as Prisma.InputJsonValue,
         name: dto.name.trim(),
         nameBn: dto.nameBn ?? null,
         scientificName: dto.scientificName ?? null,
@@ -74,7 +121,6 @@ export class SellerProductsService {
         lightRequirement: dto.lightRequirement ?? null,
         wateringFrequency: dto.wateringFrequency ?? null,
         careDifficulty: dto.careDifficulty ?? null,
-        isIndoor: dto.isIndoor ?? null,
         isPetSafe: dto.isPetSafe ?? null,
         matureHeightCm: dto.matureHeightCm ?? null,
         tags: dto.tags ?? [],
@@ -84,6 +130,7 @@ export class SellerProductsService {
         extraChargePerUnit: dto.extraChargePerUnit ?? null,
         slug: await this.generateUniqueSlug(dto.name),
         status: "DRAFT",
+        ...(kind === "PLANT" ? plantColumns(attributes) : {}),
       },
       include: PRODUCT_DETAIL_INCLUDE,
     });
@@ -93,12 +140,24 @@ export class SellerProductsService {
 
   async update(userId: string, productId: string, dto: UpdateProductDto) {
     const product = await this.getOwned(userId, productId);
-    if (dto.categoryId !== undefined) {
-      await this.assertCategory(dto.categoryId);
+    const nextKind =
+      dto.categoryId !== undefined
+        ? (await this.assertCategory(dto.categoryId)).productKind
+        : product.kind;
+    const kindChanged = nextKind !== product.kind;
+
+    let attributes: Record<string, unknown> | undefined;
+    if (dto.attributes !== undefined) {
+      attributes = this.validateProductAttributes(nextKind, dto.attributes);
+    } else if (kindChanged) {
+      // Fields of the old kind no longer apply.
+      attributes = {};
     }
 
     const data: Prisma.ProductUpdateInput = {};
     if (dto.categoryId !== undefined) data.category = { connect: { id: dto.categoryId } };
+    if (kindChanged) data.kind = nextKind;
+    if (attributes !== undefined) data.attributes = attributes as Prisma.InputJsonValue;
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.nameBn !== undefined) data.nameBn = dto.nameBn;
     if (dto.scientificName !== undefined) data.scientificName = dto.scientificName;
@@ -107,7 +166,6 @@ export class SellerProductsService {
     if (dto.lightRequirement !== undefined) data.lightRequirement = dto.lightRequirement;
     if (dto.wateringFrequency !== undefined) data.wateringFrequency = dto.wateringFrequency;
     if (dto.careDifficulty !== undefined) data.careDifficulty = dto.careDifficulty;
-    if (dto.isIndoor !== undefined) data.isIndoor = dto.isIndoor;
     if (dto.isPetSafe !== undefined) data.isPetSafe = dto.isPetSafe;
     if (dto.matureHeightCm !== undefined) data.matureHeightCm = dto.matureHeightCm;
     if (dto.tags !== undefined) data.tags = dto.tags;
@@ -118,6 +176,17 @@ export class SellerProductsService {
       data.extraChargePerUnit = dto.extraChargePerUnit;
     if (dto.careDetails !== undefined) {
       data.careDetails = dto.careDetails as Prisma.InputJsonValue;
+    }
+    if (nextKind === "PLANT" && attributes !== undefined) {
+      Object.assign(data, plantColumns(attributes));
+    }
+    if (kindChanged && nextKind !== "PLANT") {
+      // Leave the legacy plant columns unused for non-plant kinds.
+      data.lightRequirement = null;
+      data.wateringFrequency = null;
+      data.careDifficulty = null;
+      data.careInstructions = null;
+      data.isPetSafe = null;
     }
 
     const contentChanged =
@@ -144,10 +213,11 @@ export class SellerProductsService {
       data.status = "PENDING_REVIEW";
     }
 
-    const updated = await this.prisma.product.update({
-      where: { id: productId },
-      data,
-      include: PRODUCT_DETAIL_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (kindChanged) {
+        await tx.productVariant.updateMany({ where: { productId }, data: { attributes: {} } });
+      }
+      return tx.product.update({ where: { id: productId }, data, include: PRODUCT_DETAIL_INCLUDE });
     });
     this.events.emit("product.changed");
     return this.toView(updated);
@@ -176,13 +246,41 @@ export class SellerProductsService {
     if (imageCount === 0) {
       throw AppException.badRequest(ErrorCode.IMAGE_REQUIRED, "Add at least one image first");
     }
-    const activeVariants = await this.prisma.productVariant.count({
+    const activeVariantRows = await this.prisma.productVariant.findMany({
       where: { productId, isActive: true },
+      select: { attributes: true },
     });
-    if (activeVariants === 0) {
+    if (activeVariantRows.length === 0) {
       throw AppException.badRequest(
         ErrorCode.VARIANT_UNAVAILABLE,
         "Add at least one active variant first",
+      );
+    }
+
+    const productAttributes = asAttributes(product.attributes);
+    const missingProduct = missingRequiredAttributes(
+      product.kind,
+      "product",
+      productAttributes,
+      productAttributes,
+    );
+    const missingVariant = Array.from(
+      new Set(
+        activeVariantRows.flatMap((variant) =>
+          missingRequiredAttributes(
+            product.kind,
+            "variant",
+            asAttributes(variant.attributes),
+            productAttributes,
+          ),
+        ),
+      ),
+    );
+    if (missingProduct.length > 0 || missingVariant.length > 0) {
+      const missing = [...missingProduct, ...missingVariant].join(", ");
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        `Complete the required ${product.kind.toLowerCase()} fields before activating: ${missing}`,
       );
     }
 
@@ -223,7 +321,12 @@ export class SellerProductsService {
   }
 
   async addVariant(userId: string, productId: string, dto: CreateVariantDto) {
-    await this.getOwned(userId, productId);
+    const product = await this.getOwned(userId, productId);
+    const attributes = this.validateVariantAttributes(
+      product.kind,
+      asAttributes(product.attributes),
+      dto.attributes,
+    );
     const stockQty = dto.stockQty ?? 0;
 
     await this.prisma.$transaction(async (tx) => {
@@ -236,6 +339,7 @@ export class SellerProductsService {
           heightCm: dto.heightCm ?? null,
           potType: dto.potType ?? null,
           potSizeInch: dto.potSizeInch ?? null,
+          attributes: attributes as Prisma.InputJsonValue,
           price: dto.price,
           compareAtPrice: dto.compareAtPrice ?? null,
           stockQty,
@@ -263,8 +367,16 @@ export class SellerProductsService {
   }
 
   async updateVariant(userId: string, productId: string, variantId: string, dto: UpdateVariantDto) {
-    await this.getOwned(userId, productId);
+    const product = await this.getOwned(userId, productId);
     const variant = await this.getVariant(productId, variantId);
+    const attributes =
+      dto.attributes !== undefined
+        ? this.validateVariantAttributes(
+            product.kind,
+            asAttributes(product.attributes),
+            dto.attributes,
+          )
+        : undefined;
 
     if (dto.isActive === false && variant.isActive) {
       const otherActive = await this.prisma.productVariant.count({
@@ -287,6 +399,7 @@ export class SellerProductsService {
     if (dto.potSizeInch !== undefined) data.potSizeInch = dto.potSizeInch;
     if (dto.price !== undefined) data.price = dto.price;
     if (dto.compareAtPrice !== undefined) data.compareAtPrice = dto.compareAtPrice;
+    if (attributes !== undefined) data.attributes = attributes as Prisma.InputJsonValue;
     if (dto.lowStockThreshold !== undefined) data.lowStockThreshold = dto.lowStockThreshold;
     if (dto.weightGrams !== undefined) data.weightGrams = dto.weightGrams;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
@@ -508,14 +621,41 @@ export class SellerProductsService {
     return image;
   }
 
-  private async assertCategory(categoryId: string): Promise<void> {
+  private async assertCategory(categoryId: string) {
     const category = await this.prisma.category.findUnique({
       where: { id: categoryId },
-      select: { id: true },
+      select: { id: true, productKind: true },
     });
     if (!category) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Unknown category");
     }
+    return category;
+  }
+
+  private validateProductAttributes(kind: ProductKind, input: unknown): Record<string, unknown> {
+    const { value, issues } = validateAttributes(kind, "product", input, {});
+    if (issues.length > 0) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        issues.map((issue) => `${issue.field}: ${issue.message}`).join("; "),
+      );
+    }
+    return value;
+  }
+
+  private validateVariantAttributes(
+    kind: ProductKind,
+    productAttributes: Record<string, unknown>,
+    input: unknown,
+  ): Record<string, unknown> {
+    const { value, issues } = validateAttributes(kind, "variant", input, productAttributes);
+    if (issues.length > 0) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        issues.map((issue) => `${issue.field}: ${issue.message}`).join("; "),
+      );
+    }
+    return value;
   }
 
   private async generateUniqueSlug(name: string): Promise<string> {
@@ -536,6 +676,8 @@ export class SellerProductsService {
     id: string;
     name: string;
     nameBn: string | null;
+    kind: string;
+    attributes: unknown;
     scientificName: string | null;
     slug: string;
     description: string;
@@ -570,6 +712,8 @@ export class SellerProductsService {
       id: product.id,
       name: product.name,
       nameBn: product.nameBn,
+      kind: product.kind,
+      attributes: product.attributes,
       scientificName: product.scientificName,
       slug: product.slug,
       description: product.description,

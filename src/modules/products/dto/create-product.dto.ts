@@ -103,6 +103,15 @@ export class CreateProductDto {
   careDetails?: Record<string, unknown>;
 
   @ApiPropertyOptional({
+    description:
+      "Kind-specific product fields from GET /product-kinds; validated against the category's kind",
+    type: Object,
+  })
+  @IsOptional()
+  @IsObject()
+  attributes?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
     example: 1.2,
     description: "Packed weight incl. pot and packaging, in kg",
   })

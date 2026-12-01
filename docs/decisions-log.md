@@ -701,3 +701,21 @@
   revocation or account suspension opens the session-expired handoff.
 - **Browser release helpers stay test-only.** The due-issue seeding helper is guarded by the test
   database check and is used only by the isolated Playwright stack.
+- **The kind registry is the contract.** `GET /product-kinds` is generated from the typed backend
+  registry and the seller form renders from it; the frontend keeps no second field list. Labels and
+  option names come from `productKinds.<kind>.<field>` with a humanised fallback.
+- **The category decides the kind.** `Product.kind` is copied from `Category.productKind` on create
+  and update; the client never sends a kind. Subcategories inherit the parent kind, and an admin
+  kind change propagates only to descendants that still carried the old kind.
+- **Attributes are additive JSONB, with plant columns mirrored.** `Product.attributes` and
+  `Variant.attributes` hold kind-specific data, while `PLANT` also writes the existing care columns
+  so old filters and the care guide keep working. No column was dropped or repurposed.
+- **Required is activation-time, not draft-time.** Type/option/conditional checks run on every save;
+  required kind fields are enforced only when a product is activated, so an incomplete draft is
+  still allowed.
+- **Units are normalised at the edge.** Length is also stored in cm and weight/volume in grams or
+  millilitres alongside the entered value and unit, so PDP display and comparisons do not depend on
+  which unit the seller picked.
+- **"Soil & Fertilizer" is one category.** It is seeded as `SOIL` because growing media dominate the
+  demo products; fertilizer products in it remain valid `SOIL` products with media type `OTHER`.
+  Splitting the category is an owner decision and is reported, not done unasked.

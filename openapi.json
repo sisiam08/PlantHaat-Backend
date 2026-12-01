@@ -3594,6 +3594,41 @@
         ]
       }
     },
+    "/api/v1/product-kinds": {
+      "get": {
+        "operationId": "ProductKindsController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProductKindsResponseDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Field registry for every product kind (cached for one hour)",
+        "tags": [
+          "Catalog"
+        ]
+      }
+    },
     "/api/v1/products/{slug}/questions": {
       "get": {
         "operationId": "QaPublicController_listQuestions",
@@ -5054,6 +5089,152 @@
         "summary": "Typo-tolerant suggestions for the header search box",
         "tags": [
           "Search"
+        ]
+      }
+    },
+    "/api/v1/admin/calendar/settings": {
+      "get": {
+        "operationId": "CalendarController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Working-day settings and holidays",
+        "tags": [
+          "Admin: calendar"
+        ]
+      }
+    },
+    "/api/v1/admin/calendar/holidays": {
+      "post": {
+        "operationId": "CalendarController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Add a government holiday",
+        "tags": [
+          "Admin: calendar"
+        ]
+      }
+    },
+    "/api/v1/admin/calendar/holidays/{id}": {
+      "patch": {
+        "operationId": "CalendarController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Edit a holiday",
+        "tags": [
+          "Admin: calendar"
+        ]
+      },
+      "delete": {
+        "operationId": "CalendarController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Delete a holiday",
+        "tags": [
+          "Admin: calendar"
+        ]
+      }
+    },
+    "/api/v1/admin/calendar/holidays/import/preview": {
+      "post": {
+        "operationId": "CalendarController_previewImport",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CsvDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Preview a holiday CSV import",
+        "tags": [
+          "Admin: calendar"
+        ]
+      }
+    },
+    "/api/v1/admin/calendar/holidays/import": {
+      "post": {
+        "operationId": "CalendarController_import",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CsvDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Import holiday CSV rows",
+        "tags": [
+          "Admin: calendar"
         ]
       }
     },
@@ -7099,6 +7280,21 @@
         ]
       }
     },
+    "/api/v1/seller/courier/claims": {
+      "get": {
+        "operationId": "SellerCourierController_claimsForSeller",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read-only courier claim status for this seller",
+        "tags": [
+          "Seller courier"
+        ]
+      }
+    },
     "/api/v1/seller/courier/connection": {
       "put": {
         "operationId": "SellerCourierController_save",
@@ -7751,6 +7947,124 @@
         "summary": "Replay a stored webhook through the mapping",
         "tags": [
           "Admin courier"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/claims": {
+      "get": {
+        "operationId": "AdminCourierClaimController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List Steadfast claims",
+        "tags": [
+          "Admin courier claims"
+        ]
+      },
+      "post": {
+        "operationId": "AdminCourierClaimController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCourierClaimDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Open a Steadfast claim manually",
+        "tags": [
+          "Admin courier claims"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/claims/{id}": {
+      "get": {
+        "operationId": "AdminCourierClaimController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read a Steadfast claim",
+        "tags": [
+          "Admin courier claims"
+        ]
+      },
+      "patch": {
+        "operationId": "AdminCourierClaimController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCourierClaimDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Update claim status, amounts and notes",
+        "tags": [
+          "Admin courier claims"
+        ]
+      }
+    },
+    "/api/v1/admin/courier/claims/{id}/packet": {
+      "get": {
+        "operationId": "AdminCourierClaimController_packet",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Build the printable claim packet and English email",
+        "tags": [
+          "Admin courier claims"
         ]
       }
     },
@@ -8481,6 +8795,277 @@
         "summary": "Process a refund and adjust the ledger",
         "tags": [
           "Admin: refunds"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases": {
+      "get": {
+        "operationId": "AdminRefundCaseController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List refund cases",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}": {
+      "get": {
+        "operationId": "AdminRefundCaseController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Refund case detail",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}/calls": {
+      "post": {
+        "operationId": "AdminRefundCaseController_addCall",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCallDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Log a customer call attempt",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}/confirm": {
+      "post": {
+        "operationId": "AdminRefundCaseController_confirm",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmCaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Classify cause and confirm the refund",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}/pay": {
+      "post": {
+        "operationId": "AdminRefundCaseController_pay",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayCaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Record the refund transaction ID",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}/reject": {
+      "post": {
+        "operationId": "AdminRefundCaseController_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectCaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Reject a refund case",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/admin/refund-cases/{id}/cancel": {
+      "post": {
+        "operationId": "AdminRefundCaseController_cancel",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelCaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Cancel an active refund case",
+        "tags": [
+          "Admin: refund cases"
+        ]
+      }
+    },
+    "/api/v1/refunds/cases": {
+      "get": {
+        "operationId": "CustomerRefundCaseController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List my refund cases, optionally for one order or shop order",
+        "tags": [
+          "Customer refunds"
+        ]
+      },
+      "post": {
+        "operationId": "CustomerRefundCaseController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomerRefundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Request a refund for an eligible order",
+        "tags": [
+          "Customer refunds"
+        ]
+      }
+    },
+    "/api/v1/refunds/cases/{id}": {
+      "get": {
+        "operationId": "CustomerRefundCaseController_detail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Read one of my refund cases",
+        "tags": [
+          "Customer refunds"
         ]
       }
     },
@@ -13904,6 +14489,19 @@
             "type": "string",
             "nullable": true
           },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ],
+            "description": "Product kind inherited from the category"
+          },
           "sortOrder": {
             "type": "number"
           },
@@ -13925,6 +14523,7 @@
           "slug",
           "imageUrl",
           "parentId",
+          "productKind",
           "sortOrder",
           "productCount",
           "children"
@@ -15327,12 +15926,25 @@
           },
           "slug": {
             "type": "string"
+          },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
           }
         },
         "required": [
           "id",
           "name",
-          "slug"
+          "slug",
+          "productKind"
         ]
       },
       "SellerProductListItemDto": {
@@ -15346,6 +15958,22 @@
           },
           "categoryId": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true
           },
           "name": {
             "type": "string"
@@ -15514,6 +16142,8 @@
           "id",
           "shopId",
           "categoryId",
+          "kind",
+          "attributes",
           "name",
           "nameBn",
           "slug",
@@ -15564,13 +16194,26 @@
           },
           "slug": {
             "type": "string"
+          },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
           }
         },
         "required": [
           "id",
           "name",
           "nameBn",
-          "slug"
+          "slug",
+          "productKind"
         ]
       },
       "SellerVariantDto": {
@@ -15605,6 +16248,10 @@
             "type": "string",
             "nullable": true,
             "description": "Decimal as string"
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true
           },
           "price": {
             "type": "string",
@@ -15649,6 +16296,7 @@
           "heightCm",
           "potType",
           "potSizeInch",
+          "attributes",
           "price",
           "compareAtPrice",
           "stockQty",
@@ -15702,6 +16350,22 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true
           },
           "name": {
             "type": "string"
@@ -15859,6 +16523,8 @@
         },
         "required": [
           "id",
+          "kind",
+          "attributes",
           "name",
           "nameBn",
           "scientificName",
@@ -15964,6 +16630,10 @@
           "careDetails": {
             "type": "object"
           },
+          "attributes": {
+            "type": "object",
+            "description": "Kind-specific product fields from GET /product-kinds; validated against the category's kind"
+          },
           "weightKg": {
             "type": "number",
             "example": 1.2,
@@ -16058,6 +16728,10 @@
           "careDetails": {
             "type": "object"
           },
+          "attributes": {
+            "type": "object",
+            "description": "Kind-specific product fields from GET /product-kinds; validated against the category's kind"
+          },
           "weightKg": {
             "type": "number",
             "example": 1.2,
@@ -16144,6 +16818,10 @@
           "sortOrder": {
             "type": "number",
             "default": 0
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Kind-specific variant fields from GET /product-kinds"
           }
         },
         "required": [
@@ -16205,6 +16883,10 @@
           "sortOrder": {
             "type": "number",
             "default": 0
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Kind-specific variant fields from GET /product-kinds"
           }
         }
       },
@@ -16355,6 +17037,22 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true
+          },
           "name": {
             "type": "string"
           },
@@ -16407,6 +17105,8 @@
         },
         "required": [
           "id",
+          "kind",
+          "attributes",
           "name",
           "nameBn",
           "slug",
@@ -16556,6 +17256,22 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "nullable": true
+          },
           "name": {
             "type": "string"
           },
@@ -16670,6 +17386,8 @@
         },
         "required": [
           "id",
+          "kind",
+          "attributes",
           "name",
           "nameBn",
           "scientificName",
@@ -16882,6 +17600,144 @@
         "required": [
           "banners",
           "sections"
+        ]
+      },
+      "ProductKindConditionDto": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "equals": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "equals"
+        ]
+      },
+      "ProductKindFieldDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "textarea",
+              "number",
+              "select",
+              "multiselect",
+              "boolean",
+              "date",
+              "colour"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "product",
+              "variant"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "length",
+              "weight",
+              "volume",
+              "pack"
+            ]
+          },
+          "maxLength": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "when": {
+            "$ref": "#/components/schemas/ProductKindConditionDto"
+          },
+          "legacyColumn": {
+            "type": "string",
+            "description": "Legacy Product column mirrored for plants"
+          },
+          "helpKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "type",
+          "scope"
+        ]
+      },
+      "ProductKindDefinitionDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ]
+          },
+          "careGuide": {
+            "type": "boolean",
+            "description": "Show the plant care guide instead of a Specifications table"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductKindFieldDto"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "careGuide",
+          "fields"
+        ]
+      },
+      "ProductKindsResponseDto": {
+        "type": "object",
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductKindDefinitionDto"
+            }
+          }
+        },
+        "required": [
+          "kinds"
         ]
       },
       "QaAuthorDto": {
@@ -17428,6 +18284,14 @@
           "categories",
           "shops"
         ]
+      },
+      "HolidayDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CsvDto": {
+        "type": "object",
+        "properties": {}
       },
       "CartShopInfoDto": {
         "type": "object",
@@ -19270,6 +20134,14 @@
           "note"
         ]
       },
+      "CreateCourierClaimDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "UpdateCourierClaimDto": {
+        "type": "object",
+        "properties": {}
+      },
       "SellerPayoutDto": {
         "type": "object",
         "properties": {
@@ -19793,6 +20665,30 @@
             "type": "string"
           }
         }
+      },
+      "AddCallDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ConfirmCaseDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PayCaseDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "RejectCaseDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CancelCaseDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateCustomerRefundDto": {
+        "type": "object",
+        "properties": {}
       },
       "PayoutProfileDto": {
         "type": "object",
@@ -24384,6 +25280,19 @@
           "imageUrl": {
             "type": "string"
           },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ],
+            "description": "What this category sells; inherited by new subcategories. Defaults to GENERIC."
+          },
           "sortOrder": {
             "type": "number"
           },
@@ -24412,6 +25321,19 @@
           },
           "imageUrl": {
             "type": "string"
+          },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ],
+            "description": "What this category sells; inherited by new subcategories. Defaults to GENERIC."
           },
           "sortOrder": {
             "type": "number"

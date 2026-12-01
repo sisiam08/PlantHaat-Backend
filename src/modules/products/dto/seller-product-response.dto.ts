@@ -1,8 +1,9 @@
-import { ApiProperty } from "@nestjs/swagger";
+﻿import { ApiProperty } from "@nestjs/swagger";
 
 import {
   CareDifficulty,
   LightRequirement,
+  ProductKind,
   ProductStatus,
   WateringFrequency,
 } from "../../../generated/prisma/enums";
@@ -11,6 +12,7 @@ export class SellerProductCategorySummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
   @ApiProperty() slug!: string;
+  @ApiProperty({ enum: Object.values(ProductKind) }) productKind!: ProductKind;
 }
 
 export class SellerProductCategoryDto {
@@ -18,6 +20,7 @@ export class SellerProductCategoryDto {
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty() slug!: string;
+  @ApiProperty({ enum: Object.values(ProductKind) }) productKind!: ProductKind;
 }
 
 export class SellerVariantSummaryDto {
@@ -53,6 +56,7 @@ export class SellerVariantDto {
   @ApiProperty({ nullable: true, type: String }) potType!: string | null;
   @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
   potSizeInch!: string | null;
+  @ApiProperty({ type: Object, nullable: true }) attributes!: Record<string, unknown> | null;
   @ApiProperty({ type: String, description: "Decimal as string" }) price!: string;
   @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
   compareAtPrice!: string | null;
@@ -69,6 +73,8 @@ export class SellerProductListItemDto {
   @ApiProperty() id!: string;
   @ApiProperty() shopId!: string;
   @ApiProperty() categoryId!: string;
+  @ApiProperty({ enum: Object.values(ProductKind) }) kind!: ProductKind;
+  @ApiProperty({ type: Object, nullable: true }) attributes!: Record<string, unknown> | null;
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty() slug!: string;
@@ -115,6 +121,8 @@ export class SellerProductListItemDto {
 
 export class SellerProductDetailDto {
   @ApiProperty() id!: string;
+  @ApiProperty({ enum: Object.values(ProductKind) }) kind!: ProductKind;
+  @ApiProperty({ type: Object, nullable: true }) attributes!: Record<string, unknown> | null;
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty({ nullable: true, type: String }) scientificName!: string | null;

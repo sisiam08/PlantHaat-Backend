@@ -71,6 +71,17 @@ enum ProductStatus {
   REMOVED
 }
 
+/// What a category sells; decides the seller form, stored attributes and PDP.
+enum ProductKind {
+  PLANT
+  SEED
+  CONTAINER
+  SOIL
+  FERTILIZER
+  TOOL
+  GENERIC
+}
+
 enum LightRequirement {
   FULL_SUN
   PARTIAL_SHADE
@@ -1078,6 +1089,8 @@ model Category {
   slug      String   @unique
   parentId  String?
   imageUrl  String?
+  // Kind inherited by subcategories; decides the product form and PDP fields.
+  productKind ProductKind @default(GENERIC)
   sortOrder Int      @default(0)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
@@ -1098,6 +1111,10 @@ model Product {
   name                String
   nameBn              String?
   slug                String             @unique
+  // Copied from the category at create/update; drives validation and the PDP.
+  kind                ProductKind        @default(GENERIC)
+  // Kind-specific product-level fields (see the product-kind registry).
+  attributes          Json?
   scientificName      String?
   description         String             @db.Text
   careInstructions    String?            @db.Text
@@ -1158,6 +1175,8 @@ model ProductVariant {
   potSizeInch       Decimal? @db.Decimal(5, 1)
   price             Decimal  @db.Decimal(12, 2)
   compareAtPrice    Decimal? @db.Decimal(12, 2)
+  // Kind-specific variant fields (material, colour, dimensions, pack size…).
+  attributes        Json?
   stockQty          Int      @default(0)
   lowStockThreshold Int      @default(3)
   weightGrams       Int?

@@ -24,9 +24,8 @@ export class AdminCategoriesService {
   }
 
   async create(dto: CreateCategoryDto) {
-    if (dto.parentId) {
-      await this.assertParent(dto.parentId);
-    }
+    const parent = dto.parentId ? await this.assertParent(dto.parentId) : null;
+    const productKind = dto.productKind ?? parent?.productKind ?? "GENERIC";
     const slug = dto.slug
       ? await this.ensureUniqueSlug(toSlug(dto.slug))
       : await this.ensureUniqueSlug(toUniqueSlug(dto.name));
@@ -38,6 +37,7 @@ export class AdminCategoriesService {
           slug,
           parentId: dto.parentId ?? null,
           imageUrl: dto.imageUrl ?? null,
+          productKind,
           sortOrder: dto.sortOrder ?? 0,
           isActive: dto.isActive ?? true,
         },
@@ -69,10 +69,32 @@ export class AdminCategoriesService {
           ...(dto.slug !== undefined ? { slug: toSlug(dto.slug) } : {}),
           ...(dto.parentId !== undefined ? { parentId: dto.parentId } : {}),
           ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl } : {}),
+          ...(dto.productKind !== undefined ? { productKind: dto.productKind } : {}),
           ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         },
       });
+      // Inherit the new kind to descendants that still carry the old parent kind;
+      // a child that was deliberately given another kind is left alone.
+      if (dto.productKind !== undefined && dto.productKind !== existing.productKind) {
+        let frontier = [id];
+        while (frontier.length > 0) {
+          const children = await tx.category.findMany({
+            where: { parentId: { in: frontier } },
+            select: { id: true, productKind: true },
+          });
+          const inheriting = children
+            .filter((child) => child.productKind === existing.productKind)
+            .map((child) => child.id);
+          if (inheriting.length > 0) {
+            await tx.category.updateMany({
+              where: { id: { in: inheriting } },
+              data: { productKind: dto.productKind },
+            });
+          }
+          frontier = inheriting;
+        }
+      }
       await this.uploads.attachAssetsInTransaction(tx, [category.imageUrl]);
       return category;
     });
@@ -104,14 +126,15 @@ export class AdminCategoriesService {
     this.events.emit("category.changed");
   }
 
-  private async assertParent(parentId: string): Promise<void> {
+  private async assertParent(parentId: string) {
     const parent = await this.prisma.category.findUnique({
       where: { id: parentId },
-      select: { id: true },
+      select: { id: true, productKind: true },
     });
     if (!parent) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Unknown parent category");
     }
+    return parent;
   }
 
   private async ensureUniqueSlug(slug: string): Promise<string> {
@@ -131,7 +154,7 @@ export class AdminCategoriesService {
   private async getOrThrow(id: string) {
     const category = await this.prisma.category.findUnique({
       where: { id },
-      select: { id: true, imageUrl: true },
+      select: { id: true, imageUrl: true, productKind: true },
     });
     if (!category) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Category not found");

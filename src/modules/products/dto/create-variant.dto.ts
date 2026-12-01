@@ -4,6 +4,7 @@ import {
   IsBoolean,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -98,4 +99,12 @@ export class CreateVariantDto {
   @IsInt()
   @Min(0)
   sortOrder?: number;
+
+  @ApiPropertyOptional({
+    description: "Kind-specific variant fields from GET /product-kinds",
+    type: Object,
+  })
+  @IsOptional()
+  @IsObject()
+  attributes?: Record<string, unknown>;
 }

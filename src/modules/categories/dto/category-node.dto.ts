@@ -7,6 +7,11 @@ export class CategoryNodeDto {
   @ApiProperty() slug!: string;
   @ApiProperty({ nullable: true, type: String }) imageUrl!: string | null;
   @ApiProperty({ nullable: true, type: String }) parentId!: string | null;
+  @ApiProperty({
+    enum: ["PLANT", "SEED", "CONTAINER", "SOIL", "FERTILIZER", "TOOL", "GENERIC"],
+    description: "Product kind inherited from the category",
+  })
+  productKind!: string;
   @ApiProperty() sortOrder!: number;
   @ApiProperty({
     description: "Visible, in-stock products; child categories are counted into the parent",

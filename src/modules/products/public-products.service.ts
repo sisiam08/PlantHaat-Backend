@@ -54,6 +54,8 @@ interface ProductListRow {
   id: string;
   name: string;
   nameBn: string | null;
+  kind: string;
+  attributes: unknown;
   slug: string;
   minPrice: unknown;
   maxPrice: unknown;
@@ -330,6 +332,8 @@ export class PublicProductsService {
       id: product.id,
       name: product.name,
       nameBn: product.nameBn,
+      kind: product.kind,
+      attributes: product.attributes,
       slug: product.slug,
       minPrice: product.minPrice,
       maxPrice: product.maxPrice,

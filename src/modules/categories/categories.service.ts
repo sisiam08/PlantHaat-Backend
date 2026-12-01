@@ -12,6 +12,7 @@ export interface CategoryTreeNode {
   slug: string;
   imageUrl: string | null;
   parentId: string | null;
+  productKind: string;
   sortOrder: number;
   productCount: number;
   children: CategoryTreeNode[];
@@ -77,6 +78,7 @@ export class CategoriesService {
           slug: true,
           imageUrl: true,
           parentId: true,
+          productKind: true,
           sortOrder: true,
         },
       }),
