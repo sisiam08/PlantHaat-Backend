@@ -80,6 +80,7 @@ export class AdminCategoriesController {
       action: "category.update",
       entityType: "Category",
       entityId: id,
+      after: { productKind: category.productKind },
       ...getRequestMeta(request),
     });
     return category;

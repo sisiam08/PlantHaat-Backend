@@ -1090,7 +1090,8 @@ model Category {
   parentId  String?
   imageUrl  String?
   // Kind inherited by subcategories; decides the product form and PDP fields.
-  productKind ProductKind @default(GENERIC)
+  // Null means "not set yet"; explicit GENERIC is a deliberate choice.
+  productKind ProductKind?
   sortOrder Int      @default(0)
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())

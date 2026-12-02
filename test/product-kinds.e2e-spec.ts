@@ -5,6 +5,7 @@ import request from "supertest";
 
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
+import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
@@ -294,5 +295,88 @@ describe("Product kinds (e2e)", () => {
       colour: "Terracotta",
       heightCm: 20,
     });
+  });
+
+  async function adminAgent() {
+    const email = `admin_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
+    await prisma.user.create({
+      data: {
+        email,
+        name: "Admin",
+        passwordHash: await hashPassword("AdminPass1!"),
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const agent = request.agent(server);
+    await agent.post(`${API}/auth/login`).send({ email, password: "AdminPass1!" }).expect(200);
+    return agent;
+  }
+
+  it("treats a null category kind as unset and propagates an admin kind to products", async () => {
+    const { agent } = await approvedSeller();
+    const category = await prisma.category.create({
+      data: { name: "Unset Category", slug: `unset-${Date.now()}`, isActive: true },
+    });
+    expect(category.productKind).toBeNull();
+
+    const rejected = await agent
+      .post(`${API}/seller/products`)
+      .set("Origin", ORIGIN)
+      .send({
+        categoryId: category.id,
+        name: "Minimal Product",
+        description: "No kind-specific fields yet.",
+        attributes: { material: "Plastic" },
+      })
+      .expect(400);
+    expect(String(rejected.body.error.message)).toContain("no product type");
+
+    const created = await agent
+      .post(`${API}/seller/products`)
+      .set("Origin", ORIGIN)
+      .send({
+        categoryId: category.id,
+        name: "Minimal Product",
+        description: "No kind-specific fields yet.",
+      })
+      .expect(201);
+    const productId = created.body.data.id as string;
+    expect(created.body.data.kind).toBe("GENERIC");
+    await agent
+      .post(`${API}/seller/products/${productId}/variants`)
+      .set("Origin", ORIGIN)
+      .send({ name: "Standard", price: 100, stockQty: 1, lowStockThreshold: 3, isActive: true })
+      .expect(201);
+
+    const admin = await adminAgent();
+    const updated = await admin
+      .patch(`${API}/admin/categories/${category.id}`)
+      .set("Origin", ORIGIN)
+      .send({ productKind: "PLANT" })
+      .expect(200);
+    expect(updated.body.data.productKind).toBe("PLANT");
+    expect(
+      (await prisma.product.findUniqueOrThrow({ where: { id: productId }, select: { kind: true } }))
+        .kind,
+    ).toBe("PLANT");
+
+    const tree = await request(server).get(`${API}/categories`).expect(200);
+    const node = (tree.body.data as { slug: string; productKind: string | null }[]).find(
+      (entry) => entry.slug === category.slug,
+    );
+    expect(node?.productKind).toBe("PLANT");
+
+    const cleared = await admin
+      .patch(`${API}/admin/categories/${category.id}`)
+      .set("Origin", ORIGIN)
+      .send({ productKind: null })
+      .expect(200);
+    expect(cleared.body.data.productKind).toBeNull();
+    // Clearing the category does not rewrite the product's explicit kind.
+    expect(
+      (await prisma.product.findUniqueOrThrow({ where: { id: productId }, select: { kind: true } }))
+        .kind,
+    ).toBe("PLANT");
   });
 });

@@ -47,12 +47,13 @@ export class CreateCategoryDto {
 
   @ApiPropertyOptional({
     enum: ProductKind,
+    nullable: true,
     description:
-      "What this category sells; inherited by new subcategories. Defaults to GENERIC.",
+      "What this category sells; inherited by new subcategories. Omit or null means not set; GENERIC is an explicit choice.",
   })
   @IsOptional()
   @IsEnum(ProductKind)
-  productKind?: ProductKind;
+  productKind?: ProductKind | null;
 
   @ApiPropertyOptional()
   @IsOptional()

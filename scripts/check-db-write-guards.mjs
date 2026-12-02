@@ -39,6 +39,7 @@ const writeCommands = [
   "db:seed:demo:reviews",
   "db:seed:demo:reviews:cleanup",
   "db:seed:test-stack",
+  "db:set-category-kinds",
   "db:seed:delivery-test-stack",
   "db:seed:dashboard-kit",
   "db:seed:dashboard-kit:cleanup",

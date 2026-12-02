@@ -1,4 +1,4 @@
-﻿import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty } from "@nestjs/swagger";
 
 import {
   CareDifficulty,
@@ -12,7 +12,7 @@ export class SellerProductCategorySummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
   @ApiProperty() slug!: string;
-  @ApiProperty({ enum: Object.values(ProductKind) }) productKind!: ProductKind;
+  @ApiProperty({ enum: Object.values(ProductKind), nullable: true }) productKind!: ProductKind | null;
 }
 
 export class SellerProductCategoryDto {
@@ -20,7 +20,7 @@ export class SellerProductCategoryDto {
   @ApiProperty() name!: string;
   @ApiProperty({ nullable: true, type: String }) nameBn!: string | null;
   @ApiProperty() slug!: string;
-  @ApiProperty({ enum: Object.values(ProductKind) }) productKind!: ProductKind;
+  @ApiProperty({ enum: Object.values(ProductKind), nullable: true }) productKind!: ProductKind | null;
 }
 
 export class SellerVariantSummaryDto {

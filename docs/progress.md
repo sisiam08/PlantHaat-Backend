@@ -1288,3 +1288,36 @@ not implemented in this pass.
 - Accelerated real-Chrome soak: `REALTIME_MAX_AGE_SECONDS=60`, two tabs, **10 minutes** → **0**
   dialogs, **0** login redirects, **0** auth-refresh failures and **0** page errors (9 navigations,
   49 API calls). The default-lifetime 35-minute soak was **not run** in this pass.
+
+### Unset category kind, admin suggestions and dialog/required follow-up
+
+- `Category.productKind` is now nullable: **null means not set**, explicit `GENERIC` remains a
+  deliberate choice. Migration `20261202120000_category_kind_unset` drops the default/NOT NULL and
+  converts every existing `GENERIC` row to NULL. **This also clears a previously explicit Generic**
+  (rare) — the admin re-selects it from the category dialog. Applied to the test DB only (42
+  migrations); **dev is not migrated** (the owner must apply it).
+- Admin categories: a warning banner and a per-row "No product type" badge for unset rows, plus a
+  "Suggest kinds" dialog (en/bn keyword matching) that lets the admin review/change each suggestion
+  and applies it through `PATCH /admin/categories/:id` (audit-logged, descendants inherit, products
+  that still had the default GENERIC kind follow the category; explicit product kinds are left).
+- Seller product dialog: an unset category shows "This category has no product type yet; ask the
+  admin" with a minimal name/description/price/images form and **no** kind fields; explicit GENERIC
+  keeps only the generic fields. The server rejects kind attributes for an unset category and stores
+  the minimal product as GENERIC. Fixed a race where loading the category list wiped the product's
+  saved kind attributes (the form only clears on a real kind change).
+- Guarded script `db:set-category-kinds` (test env by default, idempotent) applies the slug mapping;
+  dev requires the explicit override pair (commands in the report). Test DB mapping verified.
+- Verification: full backend e2e **31 suites / 268 passed / 3 skipped** in four slices; backend unit
+  **56 suites / 381**; `product-kinds.e2e-spec` **8/8**. Frontend Vitest **37 files / 142 tests**
+  (two slices); typecheck/lint/secret/DB-write-guard, `.next-test` build and bundle budget green.
+  Real-Chrome `product-kinds` **11/11**, `product-display` **6/6**.
+- Dialog performance: sticky header/close/footer with only the body scrolling, immediate local open
+  with a deferred URL push, skeleton then lazy heavy sections, prefetch on hover/focus, reduced
+  motion. Measured open **415 ms** after the fix (was **2.8 s**) under 4x CPU; the **150 ms target is
+  not met** — the remaining cost is the seller-list re-render; the timing test is `fixme` and the
+  close-button-visible tests pass at 1280 and 360.
+- Required markers: shared `FormField` star + sr-only "required" + `aria-required` and a per-form
+  legend; applied to the product (including kind-registry fields) and category forms. Other forms
+  and the global "field outside FormField" guard test are **not done** (reported).
+- Remaining dialog conversions (commission rules, announcements, holidays, banners/highlights,
+  delivery-zone conditions, courier claim notes) are **not done**; large workflows stay pages.

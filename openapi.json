@@ -14500,7 +14500,8 @@
               "TOOL",
               "GENERIC"
             ],
-            "description": "Product kind inherited from the category"
+            "nullable": true,
+            "description": "Product kind inherited from the category; null means not set"
           },
           "sortOrder": {
             "type": "number"
@@ -15937,7 +15938,8 @@
               "FERTILIZER",
               "TOOL",
               "GENERIC"
-            ]
+            ],
+            "nullable": true
           }
         },
         "required": [
@@ -16205,7 +16207,8 @@
               "FERTILIZER",
               "TOOL",
               "GENERIC"
-            ]
+            ],
+            "nullable": true
           }
         },
         "required": [
@@ -25236,6 +25239,19 @@
             "type": "string",
             "nullable": true
           },
+          "productKind": {
+            "type": "string",
+            "enum": [
+              "PLANT",
+              "SEED",
+              "CONTAINER",
+              "SOIL",
+              "FERTILIZER",
+              "TOOL",
+              "GENERIC"
+            ],
+            "nullable": true
+          },
           "sortOrder": {
             "type": "number"
           },
@@ -25266,6 +25282,7 @@
           "slug",
           "parentId",
           "imageUrl",
+          "productKind",
           "sortOrder",
           "isActive",
           "createdAt",
@@ -25303,7 +25320,8 @@
               "TOOL",
               "GENERIC"
             ],
-            "description": "What this category sells; inherited by new subcategories. Defaults to GENERIC."
+            "nullable": true,
+            "description": "What this category sells; inherited by new subcategories. Omit or null means not set; GENERIC is an explicit choice."
           },
           "sortOrder": {
             "type": "number"
@@ -25345,7 +25363,8 @@
               "TOOL",
               "GENERIC"
             ],
-            "description": "What this category sells; inherited by new subcategories. Defaults to GENERIC."
+            "nullable": true,
+            "description": "What this category sells; inherited by new subcategories. Omit or null means not set; GENERIC is an explicit choice."
           },
           "sortOrder": {
             "type": "number"

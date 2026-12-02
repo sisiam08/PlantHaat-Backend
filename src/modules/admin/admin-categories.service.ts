@@ -25,7 +25,8 @@ export class AdminCategoriesService {
 
   async create(dto: CreateCategoryDto) {
     const parent = dto.parentId ? await this.assertParent(dto.parentId) : null;
-    const productKind = dto.productKind ?? parent?.productKind ?? "GENERIC";
+    const productKind =
+      dto.productKind !== undefined ? dto.productKind : (parent?.productKind ?? null);
     const slug = dto.slug
       ? await this.ensureUniqueSlug(toSlug(dto.slug))
       : await this.ensureUniqueSlug(toUniqueSlug(dto.name));
@@ -77,6 +78,7 @@ export class AdminCategoriesService {
       // Inherit the new kind to descendants that still carry the old parent kind;
       // a child that was deliberately given another kind is left alone.
       if (dto.productKind !== undefined && dto.productKind !== existing.productKind) {
+        const affected = [id];
         let frontier = [id];
         while (frontier.length > 0) {
           const children = await tx.category.findMany({
@@ -92,7 +94,16 @@ export class AdminCategoriesService {
               data: { productKind: dto.productKind },
             });
           }
+          affected.push(...inheriting);
           frontier = inheriting;
+        }
+        // Products that only had the old default (GENERIC) follow the category.
+        // Products with an explicit kind are left for the seller to align.
+        if (dto.productKind !== null) {
+          await tx.product.updateMany({
+            where: { categoryId: { in: affected }, kind: "GENERIC" },
+            data: { kind: dto.productKind },
+          });
         }
       }
       await this.uploads.attachAssetsInTransaction(tx, [category.imageUrl]);

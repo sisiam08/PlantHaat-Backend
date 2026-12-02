@@ -12,7 +12,7 @@ export interface CategoryTreeNode {
   slug: string;
   imageUrl: string | null;
   parentId: string | null;
-  productKind: string;
+  productKind: string | null;
   sortOrder: number;
   productCount: number;
   children: CategoryTreeNode[];

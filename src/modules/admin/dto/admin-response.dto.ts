@@ -2,6 +2,7 @@ import { ApiProperty } from "@nestjs/swagger";
 
 import {
   PayoutMethod,
+  ProductKind,
   Role,
   SellerDocumentType,
   SellerStatus,
@@ -60,6 +61,8 @@ export class AdminCategoryDto {
   @ApiProperty() slug!: string;
   @ApiProperty({ nullable: true, type: String }) parentId!: string | null;
   @ApiProperty({ nullable: true, type: String }) imageUrl!: string | null;
+  @ApiProperty({ enum: Object.values(ProductKind), nullable: true })
+  productKind!: ProductKind | null;
   @ApiProperty() sortOrder!: number;
   @ApiProperty() isActive!: boolean;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;

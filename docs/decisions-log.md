@@ -740,3 +740,13 @@
 - **Every JSON column is registered for upload-reference sweeps.** `Product.attributes` and
   `ProductVariant.attributes` are registered even though they do not hold asset URLs, so a future
   URL-bearing JSON field cannot be forgotten; the sweep simply finds no references in them.
+- **Null category kind means "not set".** The migration converts the old default-derived GENERIC
+  rows to NULL; an explicit Generic is now a deliberate admin choice and must be re-selected after
+  the migration. The seller form refuses kind fields for an unset category and the admin gets a
+  warning plus a reviewed suggestion flow.
+- **Admin kind changes propagate conservatively.** Descendants inheriting the old kind are updated;
+  only products still carrying the default GENERIC kind follow the category. Products with an
+  explicit kind are left for their seller to align, avoiding bulk data loss.
+- **`db:set-category-kinds` is test-first.** It uses the shared write guard and runs against the
+  test database by default; dev requires `--allow-dev` plus `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`
+  and `CATEGORY_KINDS_ENV=.env`, and the exact commands are printed in the report.

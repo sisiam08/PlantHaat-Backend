@@ -130,8 +130,19 @@ export class SellerProductsService {
   async create(userId: string, dto: CreateProductDto) {
     const { shop } = await this.sellerContext.requireShop(userId);
     const category = await this.assertCategory(dto.categoryId);
-    const kind = category.productKind;
-    const attributes = this.validateProductAttributes(kind, dto.attributes);
+    const categoryKind = category.productKind;
+    const kind = categoryKind ?? "GENERIC";
+    const suppliedAttributes = dto.attributes ?? {};
+    if (categoryKind === null && Object.keys(suppliedAttributes).length > 0) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "This category has no product type yet; ask the admin",
+      );
+    }
+    const attributes =
+      categoryKind === null
+        ? {}
+        : this.validateProductAttributes(categoryKind, dto.attributes);
 
     const product = await this.prisma.product.create({
       data: {
@@ -166,15 +177,27 @@ export class SellerProductsService {
 
   async update(userId: string, productId: string, dto: UpdateProductDto) {
     const product = await this.getOwned(userId, productId);
-    const nextKind =
+    const categoryKind =
       dto.categoryId !== undefined
         ? (await this.assertCategory(dto.categoryId)).productKind
         : product.kind;
+    // A category without a kind keeps the product's stored kind; the seller form
+    // shows only the minimal fields in that case.
+    const nextKind = categoryKind ?? product.kind;
     const kindChanged = nextKind !== product.kind;
+    const categoryUnset = dto.categoryId !== undefined && categoryKind === null;
 
     let attributes: Record<string, unknown> | undefined;
     if (dto.attributes !== undefined) {
-      attributes = this.validateProductAttributes(nextKind, dto.attributes);
+      if (categoryUnset && Object.keys(dto.attributes).length > 0) {
+        throw AppException.badRequest(
+          ErrorCode.VALIDATION_FAILED,
+          "This category has no product type yet; ask the admin",
+        );
+      }
+      attributes = categoryUnset
+        ? {}
+        : this.validateProductAttributes(nextKind, dto.attributes);
     } else if (kindChanged) {
       // Fields of the old kind no longer apply.
       attributes = {};
