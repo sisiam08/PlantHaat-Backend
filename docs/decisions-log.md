@@ -750,3 +750,30 @@
 - **`db:set-category-kinds` is test-first.** It uses the shared write guard and runs against the
   test database by default; dev requires `--allow-dev` plus `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`
   and `CATEGORY_KINDS_ENV=.env`, and the exact commands are printed in the report.
+- **The aggregate product save is the editor contract; granular endpoints stay.** `POST/PATCH
+  /seller/products` treats the presence of `variants`/`images` as a complete one-form save and
+  writes everything in one transaction. Basics-only requests keep the old draft behaviour for
+  compatibility. Variant/image diffing is by id; a missing variant with order items is deactivated,
+  never deleted.
+- **Optimistic concurrency uses `Product.updatedAt`.** The editor sends `expectedUpdatedAt`; a
+  mismatch returns `409 PRODUCT_CHANGED` so two tabs cannot silently overwrite each other. No new
+  column/migration was needed.
+- **Create idempotency uses the audit log.** `Idempotency-Key` is recorded as an audit entry
+  (`ProductCreate`/key) and a repeat returns the original product. This avoids a new table/column on
+  a database the session must not migrate.
+- **Stock edits from the form use `ADJUSTMENT` + `PRODUCT_EDIT` reference.** The inventory log keeps
+  delta, stock-after, actor and `referenceType=PRODUCT_EDIT`/`referenceId=<product>`; the enum is not
+  changed, so no migration is required on dev.
+- **Only publishing requires an image.** New/draft/rejected products must have a cover; editing an
+  already-active product (including legacy seed rows with no image) may save price/stock without
+  being blocked. The server enforces the same rule.
+- **Hidden conditional attributes are stripped on save.** Turning off "sold with a pot" or changing a
+  container shape drops the now-invisible variant attributes before validation, so the aggregate save
+  does not fail on stale values.
+- **Draft uploads are owned and PENDING-only.** The discard endpoint checks `ownerId` and
+  `status=PENDING`; attached product images or another user's uploads can never be deleted through it.
+- **Error envelopes carry a request id.** Errors include `requestId` and `X-Request-Id`, and the
+  frontend keeps the safe server reason for unknown codes instead of showing "Something went wrong".
+- **Local upload CORP for the isolated stack.** The static `/uploads` route sets
+  `Cross-Origin-Resource-Policy: cross-origin`; the production CSP only adds localhost image origins
+  when the configured realtime origin is itself local, so deployed policies stay strict.

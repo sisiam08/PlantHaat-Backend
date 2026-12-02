@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -10,7 +11,7 @@ import {
   Post,
   UseGuards,
 } from "@nestjs/common";
-import { ApiNoContentResponse, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { ApiHeader, ApiNoContentResponse, ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
@@ -49,10 +50,22 @@ export class SellerProductsController {
   }
 
   @Post("products")
-  @ApiOperation({ summary: "Create a product (starts as DRAFT)" })
+  @ApiOperation({
+    summary:
+      "Create a product atomically with its variants and images (legacy basics-only calls still create a draft)",
+  })
+  @ApiHeader({
+    name: "Idempotency-Key",
+    required: false,
+    description: "Retrying with the same key returns the originally created product",
+  })
   @ApiEnvelopeResponse(SellerProductDetailDto, { status: 201 })
-  create(@CurrentUser("id") userId: string, @Body() dto: CreateProductDto) {
-    return this.productsService.create(userId, dto);
+  create(
+    @CurrentUser("id") userId: string,
+    @Body() dto: CreateProductDto,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+  ) {
+    return this.productsService.create(userId, dto, idempotencyKey);
   }
 
   @Get("products/:id")

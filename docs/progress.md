@@ -1321,3 +1321,52 @@ not implemented in this pass.
   and the global "field outside FormField" guard test are **not done** (reported).
 - Remaining dialog conversions (commission rules, announcements, holidays, banners/highlights,
   delivery-zone conditions, courier claim notes) are **not done**; large workflows stay pages.
+
+### Product editor Part 1: one form, one Save (2026-12-02)
+
+Section A of `PLANTHAAT_PRODUCT_EDITOR_UX_PROMPT.md` was implemented in this session; Parts 2 and 3
+(sections B-E) were not part of this session.
+
+- **A8 atomic aggregate API (done).** `POST /seller/products` and `PATCH /seller/products/:id` accept
+  `variants[]` and ordered `images[]` and write the product, variants, images, stock logs, aggregates
+  and upload attachment in one transaction. Create publishes (`ACTIVE`, or `PENDING_REVIEW` when
+  `product.autoApprove` is off); the legacy basics-only create still returns a `DRAFT`. PATCH diffs by
+  id (update / create / delete) and deactivates a removed variant that has order items. The DTO adds
+  `expectedUpdatedAt` and throws `409 PRODUCT_CHANGED` on a stale save. Create accepts an
+  `Idempotency-Key`; a repeat returns the original product (audit-log ledger). Compare-at and
+  per-kind attribute rules still run. New error codes `PRODUCT_IMAGE_REQUIRED`,
+  `PRODUCT_VARIANT_REQUIRED`, `PRODUCT_CHANGED`; publish validation returns field paths such as
+  `variants[1].price`. `updatedAt` and `hasOrders` were added to the seller product response and the
+  OpenAPI document/frontend types were regenerated.
+- **A4 draft uploads (done).** `POST /uploads/drafts/discard` deletes only the caller's PENDING
+  uploads. The editor uploads on selection, reports progress, drag/arrow reorders, explicit cover,
+  max 8, and discards unsaved drafts on cancel. The existing orphan cron is the safety net; its
+  default grace is now the minimum 1 day (24 h).
+- **A1/A2/A3/A5/A6 frontend (done).** The seller dialog is one scrolling form with a single sticky
+  Save/Cancel, section shortcuts, a read-only status badge and no per-section saves or activation
+  buttons. Simple products show only price/original price/stock/low-stock alert (required boolean
+  switches are stored as an explicit false). Options mode is an inline table with kind columns, add /
+  duplicate / remove / bulk apply, required variant fields and order-protected variants. Images and
+  kind details are in the same form. A publish checklist is shown at the top, fields get inline
+  errors and the first invalid field is focused. The product list keeps per-row Activate/Deactivate
+  with a confirm dialog.
+- **A9 unsaved guard (done).** Escape, X, outside click, Cancel and browser Back on a dirty form open
+  a "Discard unsaved changes?" confirm; discarding also removes draft uploads.
+- **A7 error messages (done).** Error envelopes now carry `requestId` (and `X-Request-Id`). The
+  shared `toastApiError`/`apiErrorMessage` maps every known code to its localized message and an
+  unknown code to "We couldn't save this. <reason> … (ref: <request id>)"; the generic fallback was
+  replaced in the cart, catalog/wishlist, seller payout/wallet and admin courier/settings/withdrawal
+  surfaces. Added en/bn messages for the new product codes and request-id copy.
+- **Tests actually run.** Backend unit **56 suites / 381 passed**. Backend e2e: new
+  `product-aggregate.e2e-spec` + `products.e2e-spec` **21 passed**; then the product/catalog slice
+  (`product-kinds`, `product-display`, `catalog`, `catalog-feed`, `catalog-filters`,
+  `catalog-cursor`) **52 passed / 2 skipped**. Frontend Vitest **38 files / 145 passed**. Real Chrome
+  (desktop 1280 + 360/Bangla checks): `product-editor.spec` **7 passed**, `product-kinds.spec`
+  **12 passed** (19 total), after `db:seed:test-stack`. Typecheck/lint/secret check/DB-write guard
+  green on both repos; `.next-test` production build green; bundle budgets unchanged (home 333 KB,
+  catalog 348, PDP 362, seller products 352, all under budget). `db:status:all` shows the test stack
+  migrated and dev still has the owner-pending `20261202120000_category_kind_unset`.
+- **Not run / gaps.** The full backend e2e suite in slices was **not** run in this session (only the
+  product/catalog suites above); Parts 2-3 sections B-E are untouched; the Playwright timing/close
+  suite for section C stays `fixme`. The port-5001 test API and port-3002 test frontend were rebuilt
+  and restarted for the checks; the dev API/frontend were not touched.

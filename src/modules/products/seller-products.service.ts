@@ -21,6 +21,7 @@ import { UploadsService } from "../uploads/uploads.service";
 import type { AdjustStockDto } from "./dto/adjust-stock.dto";
 import type { CreateProductDto } from "./dto/create-product.dto";
 import type { CreateVariantDto } from "./dto/create-variant.dto";
+import type { AggregateImageDto, AggregateVariantDto } from "./dto/product-aggregate.dto";
 import type { SetProductStatusDto } from "./dto/set-product-status.dto";
 import type { UpdateProductDto } from "./dto/update-product.dto";
 import type { UpdateVariantDto } from "./dto/update-variant.dto";
@@ -33,11 +34,36 @@ import {
 
 const MAX_IMAGES = 8;
 
+/** Audit marker for stock changed through the product editor rather than a stock action. */
+const PRODUCT_EDIT_REFERENCE = "PRODUCT_EDIT";
+const PRODUCT_CREATE_ENTITY = "ProductCreate";
+
 const PRODUCT_DETAIL_INCLUDE = {
-  variants: { orderBy: { sortOrder: "asc" } },
+  variants: {
+    orderBy: { sortOrder: "asc" },
+    include: { _count: { select: { orderItems: true } } },
+  },
   images: { orderBy: { sortOrder: "asc" } },
   category: { select: { id: true, name: true, nameBn: true, slug: true, productKind: true } },
 } satisfies Prisma.ProductInclude;
+
+interface PlannedVariant {
+  id?: string;
+  name: string;
+  sku?: string | null;
+  sizeLabel?: string | null;
+  heightCm?: number | null;
+  potType?: string | null;
+  potSizeInch?: number | null;
+  attributes: Record<string, unknown>;
+  price: number;
+  compareAtPrice: number | null;
+  stockQty?: number;
+  lowStockThreshold: number;
+  weightGrams?: number | null;
+  isActive: boolean;
+  sortOrder: number;
+}
 
 function asAttributes(value: Prisma.JsonValue | null | undefined): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -127,7 +153,13 @@ export class SellerProductsService {
     return this.toView(await this.getOwned(userId, productId));
   }
 
-  async create(userId: string, dto: CreateProductDto) {
+  async create(userId: string, dto: CreateProductDto, idempotencyKey?: string) {
+    const key = idempotencyKey?.trim() || undefined;
+    if (key) {
+      const previous = await this.findIdempotentCreate(userId, key);
+      if (previous) return this.get(userId, previous);
+    }
+
     const { shop } = await this.sellerContext.requireShop(userId);
     const category = await this.assertCategory(dto.categoryId);
     const categoryKind = category.productKind;
@@ -144,32 +176,89 @@ export class SellerProductsService {
         ? {}
         : this.validateProductAttributes(categoryKind, dto.attributes);
 
-    const product = await this.prisma.product.create({
-      data: {
-        shopId: shop.id,
-        categoryId: dto.categoryId,
-        kind,
-        attributes: attributes as Prisma.InputJsonValue,
-        name: dto.name.trim(),
-        nameBn: dto.nameBn ?? null,
-        scientificName: dto.scientificName ?? null,
-        description: dto.description,
-        careInstructions: dto.careInstructions ?? null,
-        lightRequirement: dto.lightRequirement ?? null,
-        wateringFrequency: dto.wateringFrequency ?? null,
-        careDifficulty: dto.careDifficulty ?? null,
-        isPetSafe: dto.isPetSafe ?? null,
-        matureHeightCm: dto.matureHeightCm ?? null,
-        tags: dto.tags ?? [],
-        careDetails: (dto.careDetails ?? undefined) as Prisma.InputJsonValue | undefined,
-        weightKg: dto.weightKg ?? null,
-        extraChargeAfterQty: dto.extraChargeAfterQty ?? null,
-        extraChargePerUnit: dto.extraChargePerUnit ?? null,
-        slug: await this.generateUniqueSlug(dto.name),
-        status: "DRAFT",
-        ...(kind === "PLANT" ? plantColumns(attributes) : {}),
-      },
-      include: PRODUCT_DETAIL_INCLUDE,
+    // The one-form editor sends variants and images in the same request and
+    // expects the product to be complete afterwards. The legacy granular path
+    // (basics only) still creates a draft for compatibility.
+    const aggregate = dto.variants !== undefined || dto.images !== undefined;
+    const images = dto.images ?? [];
+    const plannedVariants = (dto.variants ?? []).map((variant, index) =>
+      this.buildPlannedVariant(kind, attributes, variant, index, "create"),
+    );
+
+    if (aggregate) {
+      this.validateImageList(images);
+      if (plannedVariants.length === 0) {
+        this.throwProductVariantRequired("variants");
+      }
+      this.assertPublishable(kind, attributes, plannedVariants, images.length);
+    }
+
+    const autoApprove = aggregate
+      ? await this.settings.getBoolean("product.autoApprove")
+      : false;
+    if (aggregate && (await this.settings.getBoolean("courier.steadfast.required"))) {
+      await this.assertCourierConnected(shop.id);
+    }
+    const status = aggregate ? (autoApprove ? "ACTIVE" : "PENDING_REVIEW") : "DRAFT";
+    const slug = await this.generateUniqueSlug(dto.name);
+
+    const product = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: {
+          shopId: shop.id,
+          categoryId: dto.categoryId,
+          kind,
+          attributes: attributes as Prisma.InputJsonValue,
+          name: dto.name.trim(),
+          nameBn: dto.nameBn ?? null,
+          scientificName: dto.scientificName ?? null,
+          description: dto.description,
+          careInstructions: dto.careInstructions ?? null,
+          lightRequirement: dto.lightRequirement ?? null,
+          wateringFrequency: dto.wateringFrequency ?? null,
+          careDifficulty: dto.careDifficulty ?? null,
+          isPetSafe: dto.isPetSafe ?? null,
+          matureHeightCm: dto.matureHeightCm ?? null,
+          tags: dto.tags ?? [],
+          careDetails: (dto.careDetails ?? undefined) as Prisma.InputJsonValue | undefined,
+          weightKg: dto.weightKg ?? null,
+          extraChargeAfterQty: dto.extraChargeAfterQty ?? null,
+          extraChargePerUnit: dto.extraChargePerUnit ?? null,
+          slug,
+          status,
+          publishedAt: status === "ACTIVE" ? new Date() : null,
+          ...(kind === "PLANT" ? plantColumns(attributes) : {}),
+        },
+      });
+
+      for (const planned of plannedVariants) {
+        await this.createVariantRow(tx, created.id, planned);
+      }
+      if (images.length > 0) {
+        await this.applyImageDiff(tx, created.id, images, []);
+        await this.uploads.attachAssetsInTransaction(
+          tx,
+          images.map((image) => image.url),
+        );
+      }
+      await recomputeProductAggregates(tx, created.id);
+
+      if (key) {
+        await tx.auditLog.create({
+          data: {
+            actorId: userId,
+            action: "CREATE",
+            entityType: PRODUCT_CREATE_ENTITY,
+            entityId: key,
+            after: { productId: created.id },
+          },
+        });
+      }
+
+      return tx.product.findUniqueOrThrow({
+        where: { id: created.id },
+        include: PRODUCT_DETAIL_INCLUDE,
+      });
     });
     this.events.emit("product.changed");
     return this.toView(product);
@@ -177,6 +266,21 @@ export class SellerProductsService {
 
   async update(userId: string, productId: string, dto: UpdateProductDto) {
     const product = await this.getOwned(userId, productId);
+
+    if (dto.expectedUpdatedAt !== undefined) {
+      const expected = new Date(dto.expectedUpdatedAt);
+      if (
+        Number.isNaN(expected.getTime()) ||
+        expected.getTime() !== product.updatedAt.getTime()
+      ) {
+        throw AppException.conflict(
+          ErrorCode.PRODUCT_CHANGED,
+          "This product was changed in another tab. Reload it and try again.",
+          { path: "product" },
+        );
+      }
+    }
+
     const categoryKind =
       dto.categoryId !== undefined
         ? (await this.assertCategory(dto.categoryId)).productKind
@@ -201,6 +305,43 @@ export class SellerProductsService {
     } else if (kindChanged) {
       // Fields of the old kind no longer apply.
       attributes = {};
+    }
+    const effectiveAttributes = attributes ?? asAttributes(product.attributes);
+
+    const aggregate = dto.variants !== undefined || dto.images !== undefined;
+    let plannedVariants: PlannedVariant[] | undefined;
+    if (dto.variants !== undefined) {
+      if (dto.variants.length === 0) {
+        this.throwProductVariantRequired("variants");
+      }
+      plannedVariants = dto.variants.map((variant, index) =>
+        this.buildPlannedVariant(nextKind, effectiveAttributes, variant, index, "update"),
+      );
+    }
+    if (dto.images !== undefined) {
+      this.validateImageList(dto.images);
+    }
+
+    const autoApprove = await this.settings.getBoolean("product.autoApprove");
+
+    // A legacy draft becomes complete and visible on its first aggregate save.
+    // An intentionally inactive or already-active product keeps its status;
+    // active products with content changes still respect moderation.
+    const shouldPublish = aggregate && product.status === "DRAFT";
+    if (shouldPublish) {
+      this.assertPublishable(
+        nextKind,
+        effectiveAttributes,
+        plannedVariants ??
+          product.variants.map((variant) => ({
+            attributes: asAttributes(variant.attributes),
+            isActive: variant.isActive,
+          })),
+        dto.images !== undefined ? dto.images.length : product.images.length,
+      );
+      if (await this.settings.getBoolean("courier.steadfast.required")) {
+        await this.assertCourierConnected(product.shopId);
+      }
     }
 
     const data: Prisma.ProductUpdateInput = {};
@@ -244,32 +385,396 @@ export class SellerProductsService {
       dto.scientificName !== undefined ||
       dto.description !== undefined;
 
-    if (await this.settings.getBoolean("courier.steadfast.required")) {
-      const connection = await this.prisma.courierConnection.findFirst({
-        where: { shopId: product.shopId, status: "ACTIVE" },
-        select: { id: true },
-      });
-      if (!connection) {
-        throw AppException.badRequest(
-          ErrorCode.COURIER_CONNECTION_REQUIRED,
-          "Connect a Steadfast account before publishing products",
-        );
-      }
-    }
-
-    const autoApprove = await this.settings.getBoolean("product.autoApprove");
-    if (!autoApprove && contentChanged && product.status === "ACTIVE") {
+    if (shouldPublish) {
+      data.status = autoApprove ? "ACTIVE" : "PENDING_REVIEW";
+      data.publishedAt = autoApprove ? new Date() : null;
+    } else if (!autoApprove && contentChanged && product.status === "ACTIVE") {
       data.status = "PENDING_REVIEW";
     }
 
+    const removedImageUrls: string[] = [];
     const updated = await this.prisma.$transaction(async (tx) => {
       if (kindChanged) {
         await tx.productVariant.updateMany({ where: { productId }, data: { attributes: {} } });
       }
-      return tx.product.update({ where: { id: productId }, data, include: PRODUCT_DETAIL_INCLUDE });
+      if (plannedVariants) {
+        await this.applyVariantDiff(tx, productId, userId, plannedVariants, product.variants);
+      }
+      if (dto.images !== undefined) {
+        await this.applyImageDiff(tx, productId, dto.images, product.images, removedImageUrls);
+        await this.uploads.attachAssetsInTransaction(
+          tx,
+          dto.images.map((image) => image.url),
+        );
+      }
+      await recomputeProductAggregates(tx, productId);
+      return tx.product.update({
+        where: { id: productId },
+        data,
+        include: PRODUCT_DETAIL_INCLUDE,
+      });
     });
+
+    await this.cleanupRemovedImages(removedImageUrls);
     this.events.emit("product.changed");
     return this.toView(updated);
+  }
+
+  private buildPlannedVariant(
+    kind: ProductKind,
+    productAttributes: Record<string, unknown>,
+    input: AggregateVariantDto,
+    index: number,
+    mode: "create" | "update",
+  ): PlannedVariant {
+    if (input.price === undefined || input.price === null) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Enter a price for every option",
+        [{ path: `variants[${index}].price`, code: "PRODUCT_VARIANT_PRICE_REQUIRED", message: "Enter a price" }],
+      );
+    }
+    const price = Number(input.price);
+    if (!Number.isFinite(price) || price < 0) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Enter a valid price for every option",
+        [{ path: `variants[${index}].price`, code: "PRODUCT_VARIANT_PRICE_REQUIRED", message: "Enter a valid price" }],
+      );
+    }
+    const attributes = this.validateVariantAttributes(
+      kind,
+      productAttributes,
+      input.attributes ?? {},
+    );
+    const name =
+      input.name?.trim() || this.composeVariantName(attributes) || `Option ${index + 1}`;
+
+    return {
+      id: input.id,
+      name,
+      sku: input.sku ?? null,
+      sizeLabel: input.sizeLabel ?? null,
+      heightCm: input.heightCm ?? null,
+      potType: input.potType ?? null,
+      potSizeInch: input.potSizeInch ?? null,
+      attributes,
+      price,
+      compareAtPrice: normalizeCompareAt(input.compareAtPrice, price),
+      stockQty: mode === "create" ? (input.stockQty ?? 0) : input.stockQty,
+      lowStockThreshold: input.lowStockThreshold ?? 3,
+      weightGrams: input.weightGrams ?? null,
+      isActive: input.isActive ?? true,
+      sortOrder: input.sortOrder ?? index,
+    };
+  }
+
+  private composeVariantName(attributes: Record<string, unknown>): string {
+    const values = Object.entries(attributes)
+      .filter(([key, value]) =>
+        typeof value === "string" &&
+        value.trim() !== "" &&
+        !/(Unit|Cm|Grams|Ml)$/.test(key),
+      )
+      .map(([, value]) => String(value));
+    return values.join(" · ");
+  }
+
+  private throwProductVariantRequired(path: string): never {
+    throw AppException.badRequest(
+      ErrorCode.PRODUCT_VARIANT_REQUIRED,
+      "Add at least one active option",
+      [{ path, code: ErrorCode.PRODUCT_VARIANT_REQUIRED, message: "Add at least one active option" }],
+    );
+  }
+
+  private throwProductImageRequired(path: string): never {
+    throw AppException.badRequest(
+      ErrorCode.PRODUCT_IMAGE_REQUIRED,
+      "Add at least one image",
+      [{ path, code: ErrorCode.PRODUCT_IMAGE_REQUIRED, message: "Add at least one image" }],
+    );
+  }
+
+  private validateImageList(images: AggregateImageDto[]): void {
+    if (images.length > MAX_IMAGES) {
+      throw AppException.badRequest(ErrorCode.TOO_MANY_IMAGES, `Maximum ${MAX_IMAGES} images`);
+    }
+  }
+
+  private assertPublishable(
+    kind: ProductKind,
+    productAttributes: Record<string, unknown>,
+    variants: Array<{ attributes: Record<string, unknown>; isActive: boolean }>,
+    imageCount: number,
+  ): void {
+    if (imageCount < 1) {
+      this.throwProductImageRequired("images");
+    }
+    if (!variants.some((variant) => variant.isActive)) {
+      this.throwProductVariantRequired("variants");
+    }
+
+    const details: Array<{ path: string; code: string; message: string }> = [];
+    for (const field of missingRequiredAttributes(
+      kind,
+      "product",
+      productAttributes,
+      productAttributes,
+    )) {
+      details.push({
+        path: field,
+        code: "PRODUCT_FIELD_REQUIRED",
+        message: "This field is required to publish",
+      });
+    }
+    variants.forEach((variant, index) => {
+      for (const field of missingRequiredAttributes(
+        kind,
+        "variant",
+        variant.attributes,
+        productAttributes,
+      )) {
+        details.push({
+          path: `variants[${index}].${field}`,
+          code: "PRODUCT_FIELD_REQUIRED",
+          message: "This field is required to publish",
+        });
+      }
+    });
+    if (details.length > 0) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Complete the required fields before publishing",
+        details,
+      );
+    }
+  }
+
+  private async assertCourierConnected(shopId: string): Promise<void> {
+    const connection = await this.prisma.courierConnection.findFirst({
+      where: { shopId, status: "ACTIVE" },
+      select: { id: true },
+    });
+    if (!connection) {
+      throw AppException.badRequest(
+        ErrorCode.COURIER_CONNECTION_REQUIRED,
+        "Connect a Steadfast account before publishing products",
+      );
+    }
+  }
+
+  private async findIdempotentCreate(userId: string, key: string): Promise<string | undefined> {
+    const entry = await this.prisma.auditLog.findFirst({
+      where: {
+        actorId: userId,
+        action: "CREATE",
+        entityType: PRODUCT_CREATE_ENTITY,
+        entityId: key,
+      },
+      select: { after: true },
+    });
+    const productId =
+      entry?.after && typeof entry.after === "object" && !Array.isArray(entry.after)
+        ? (entry.after as { productId?: unknown }).productId
+        : undefined;
+    if (typeof productId !== "string") return undefined;
+    const exists = await this.prisma.product.findFirst({
+      where: { id: productId, deletedAt: null, shop: { sellerProfile: { userId } } },
+      select: { id: true },
+    });
+    return exists?.id;
+  }
+
+  private async createVariantRow(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    planned: PlannedVariant,
+  ) {
+    const stockQty = planned.stockQty ?? 0;
+    const variant = await tx.productVariant.create({
+      data: {
+        productId,
+        name: planned.name,
+        sku: planned.sku ?? null,
+        sizeLabel: planned.sizeLabel ?? null,
+        heightCm: planned.heightCm ?? null,
+        potType: planned.potType ?? null,
+        potSizeInch: planned.potSizeInch ?? null,
+        attributes: planned.attributes as Prisma.InputJsonValue,
+        price: planned.price,
+        compareAtPrice: planned.compareAtPrice,
+        stockQty,
+        lowStockThreshold: planned.lowStockThreshold,
+        weightGrams: planned.weightGrams ?? null,
+        isActive: planned.isActive,
+        sortOrder: planned.sortOrder,
+      },
+    });
+    if (stockQty > 0) {
+      await tx.inventoryLog.create({
+        data: {
+          variantId: variant.id,
+          delta: stockQty,
+          stockAfter: stockQty,
+          reason: "INITIAL",
+        },
+      });
+    }
+    return variant;
+  }
+
+  private async applyVariantDiff(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    userId: string,
+    planned: PlannedVariant[],
+    existing: Array<{
+      id: string;
+      stockQty: number;
+      isActive: boolean;
+      attributes: Prisma.JsonValue | null;
+      _count?: { orderItems: number };
+    }>,
+  ): Promise<void> {
+    const existingMap = new Map(existing.map((variant) => [variant.id, variant]));
+    const seen = new Set<string>();
+
+    for (const [index, variant] of planned.entries()) {
+      if (variant.id) {
+        const current = existingMap.get(variant.id);
+        if (!current) {
+          throw AppException.notFound(ErrorCode.NOT_FOUND, "Variant not found");
+        }
+        seen.add(variant.id);
+        await tx.productVariant.update({
+          where: { id: variant.id },
+          data: {
+            name: variant.name,
+            sku: variant.sku ?? null,
+            sizeLabel: variant.sizeLabel ?? null,
+            heightCm: variant.heightCm ?? null,
+            potType: variant.potType ?? null,
+            potSizeInch: variant.potSizeInch ?? null,
+            attributes: variant.attributes as Prisma.InputJsonValue,
+            price: variant.price,
+            compareAtPrice: variant.compareAtPrice,
+            lowStockThreshold: variant.lowStockThreshold,
+            weightGrams: variant.weightGrams ?? null,
+            isActive: variant.isActive,
+            sortOrder: variant.sortOrder ?? index,
+            ...(variant.stockQty !== undefined ? { stockQty: variant.stockQty } : {}),
+          },
+        });
+        if (variant.stockQty !== undefined && variant.stockQty !== current.stockQty) {
+          await tx.inventoryLog.create({
+            data: {
+              variantId: variant.id,
+              delta: variant.stockQty - current.stockQty,
+              stockAfter: variant.stockQty,
+              reason: "ADJUSTMENT",
+              referenceType: PRODUCT_EDIT_REFERENCE,
+              referenceId: productId,
+              createdById: userId,
+            },
+          });
+        }
+      } else {
+        const created = await this.createVariantRow(tx, productId, variant);
+        seen.add(created.id);
+      }
+    }
+
+    for (const current of existing) {
+      if (seen.has(current.id)) continue;
+      const orderCount =
+        current._count?.orderItems ??
+        (await tx.orderItem.count({ where: { variantId: current.id } }));
+      if (orderCount > 0) {
+        // Order history keeps the variant; the seller can only deactivate it.
+        await tx.productVariant.update({
+          where: { id: current.id },
+          data: { isActive: false },
+        });
+      } else {
+        await tx.productVariant.delete({ where: { id: current.id } });
+      }
+    }
+  }
+
+  private async applyImageDiff(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    images: AggregateImageDto[],
+    existing: Array<{ id: string; url: string }>,
+    removedUrls: string[] = [],
+  ): Promise<void> {
+    const existingMap = new Map(existing.map((image) => [image.id, image]));
+    const seen = new Set<string>();
+    let primaryId: string | null = null;
+
+    for (const [index, image] of images.entries()) {
+      const makePrimary = image.isPrimary ?? index === 0;
+      if (image.id) {
+        const current = existingMap.get(image.id);
+        if (!current) {
+          throw AppException.notFound(ErrorCode.NOT_FOUND, "Image not found");
+        }
+        seen.add(image.id);
+        await tx.productImage.update({
+          where: { id: image.id },
+          data: {
+            url: image.url,
+            altText: image.altText ?? null,
+            sortOrder: image.sortOrder ?? index,
+          },
+        });
+        if (makePrimary) primaryId = image.id;
+      } else {
+        const created = await tx.productImage.create({
+          data: {
+            productId,
+            url: image.url,
+            altText: image.altText ?? null,
+            sortOrder: image.sortOrder ?? index,
+            isPrimary: false,
+          },
+        });
+        seen.add(created.id);
+        if (makePrimary) primaryId = created.id;
+      }
+    }
+
+    for (const current of existing) {
+      if (seen.has(current.id)) continue;
+      await tx.productImage.delete({ where: { id: current.id } });
+      removedUrls.push(current.url);
+    }
+
+    if (!primaryId && images.length > 0) {
+      const first = await tx.productImage.findFirst({
+        where: { productId },
+        orderBy: { sortOrder: "asc" },
+        select: { id: true },
+      });
+      primaryId = first?.id ?? null;
+    }
+    await tx.productImage.updateMany({ where: { productId }, data: { isPrimary: false } });
+    if (primaryId) {
+      await tx.productImage.update({ where: { id: primaryId }, data: { isPrimary: true } });
+    }
+  }
+
+  private async cleanupRemovedImages(urls: string[]): Promise<void> {
+    for (const url of new Set(urls)) {
+      const [orderRefs, imageRefs] = await Promise.all([
+        this.prisma.orderItem.count({ where: { imageUrl: url } }),
+        this.prisma.productImage.count({ where: { url } }),
+      ]);
+      if (orderRefs === 0 && imageRefs === 0) {
+        await this.uploads.deleteByUrl(url);
+      }
+    }
   }
 
   async setStatus(userId: string, productId: string, dto: SetProductStatusDto) {
@@ -767,6 +1272,7 @@ export class SellerProductsService {
     viewCount: number;
     publishedAt: Date | null;
     createdAt: Date;
+    updatedAt: Date;
     category: unknown;
     variants: unknown;
     images: unknown;
@@ -803,8 +1309,16 @@ export class SellerProductsService {
       viewCount: product.viewCount,
       publishedAt: product.publishedAt,
       createdAt: product.createdAt,
+      updatedAt: product.updatedAt,
       category: product.category,
-      variants: product.variants,
+      variants: Array.isArray(product.variants)
+        ? (product.variants as Array<Record<string, unknown> & { _count?: { orderItems?: number } }>).map(
+            ({ _count, ...variant }) => ({
+              ...variant,
+              hasOrders: (_count?.orderItems ?? 0) > 0,
+            }),
+          )
+        : product.variants,
       images: Array.isArray(product.images)
         ? normaliseImageList(product.images as { url: string }[])
         : product.images,

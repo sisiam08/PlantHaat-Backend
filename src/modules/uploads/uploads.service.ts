@@ -195,6 +195,37 @@ export class UploadsService {
     await this.attachAssets([url]);
   }
 
+  /**
+   * Discards uploads the seller started but never saved. Only the owner's
+   * PENDING assets are touched, so a crafted URL cannot delete an attached
+   * product image or another user's upload.
+   */
+  async discardDrafts(
+    ownerId: string,
+    urls: Iterable<string | null | undefined>,
+  ): Promise<{ deleted: number }> {
+    const values = [...new Set([...urls].filter((value): value is string => Boolean(value)))];
+    if (values.length === 0) return { deleted: 0 };
+    const assets = await this.prisma.uploadedAsset.findMany({
+      where: { ownerId, status: "PENDING", url: { in: values } },
+      select: { id: true, publicId: true },
+    });
+    let deleted = 0;
+    for (const asset of assets) {
+      try {
+        await this.storage.delete(asset.publicId, "public");
+      } catch (error) {
+        this.logger.debug(
+          `Draft upload delete failed for ${asset.publicId}: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+        continue;
+      }
+      await this.prisma.uploadedAsset.deleteMany({ where: { id: asset.id } });
+      deleted += 1;
+    }
+    return { deleted };
+  }
+
   /** Best-effort deletion of replaced/removed assets (never throws). */
   async deleteAssets(urls: Iterable<string | null | undefined>): Promise<void> {
     const values = [...new Set([...urls].filter((url): url is string => Boolean(url)))];

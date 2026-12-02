@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import {
   type ArgumentsHost,
   Catch,
@@ -27,6 +29,7 @@ interface ErrorResponseBody {
   error: { code: string; message: string; details?: unknown };
   path: string;
   timestamp: string;
+  requestId: string;
 }
 
 const STATUS_DEFAULT_CODE: Record<number, string> = {
@@ -61,6 +64,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
+    const headerRequestId = request.headers["x-request-id"];
+    const requestId =
+      typeof headerRequestId === "string" && headerRequestId.trim() !== ""
+        ? headerRequestId.trim().slice(0, 128)
+        : randomUUID();
+    response.setHeader("X-Request-Id", requestId);
 
     const resolved = this.resolve(exception);
     if (request.url.includes("/admin/settings") && resolved.status >= 400) {
@@ -87,6 +96,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       },
       path: request.url,
       timestamp: new Date().toISOString(),
+      requestId,
     };
 
     response.status(resolved.status).json(body);

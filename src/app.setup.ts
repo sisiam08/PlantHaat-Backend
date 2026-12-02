@@ -55,6 +55,10 @@ export function configureApp(
         maxAge: "365d",
         setHeaders: (res) => {
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          // Local-driver uploads are served from the API origin while the
+          // storefront runs on another port; helmet's same-origin CORP would
+          // otherwise block every product image in the isolated browser stack.
+          res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
         },
       }),
     );

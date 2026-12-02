@@ -65,6 +65,10 @@ export class SellerVariantDto {
   @ApiProperty({ nullable: true, type: Number }) weightGrams!: number | null;
   @ApiProperty() isActive!: boolean;
   @ApiProperty() sortOrder!: number;
+  @ApiProperty({
+    description: "True when an order references this variant; it can be deactivated but not deleted.",
+  })
+  hasOrders!: boolean;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
   @ApiProperty({ type: String, format: "date-time" }) updatedAt!: string;
 }
@@ -158,6 +162,12 @@ export class SellerProductDetailDto {
   @ApiProperty() viewCount!: number;
   @ApiProperty({ nullable: true, type: String, format: "date-time" }) publishedAt!: string | null;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    description: "Optimistic concurrency token for the next save.",
+  })
+  updatedAt!: string;
   @ApiProperty({ type: SellerProductCategoryDto }) category!: SellerProductCategoryDto;
   @ApiProperty({ type: [SellerVariantDto] }) variants!: SellerVariantDto[];
   @ApiProperty({ type: [SellerProductImageDto] }) images!: SellerProductImageDto[];

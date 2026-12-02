@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from "class-validator";
 
 import {
@@ -21,6 +22,7 @@ import {
   LightRequirement,
   WateringFrequency,
 } from "../../../generated/prisma/enums";
+import { AggregateImageDto, AggregateVariantDto } from "./product-aggregate.dto";
 
 export class CreateProductDto {
   @ApiProperty()
@@ -143,5 +145,26 @@ export class CreateProductDto {
   @Min(0)
   @Max(100000)
   extraChargePerUnit?: number;
+
+  @ApiPropertyOptional({
+    type: [AggregateVariantDto],
+    description:
+      "Ordered variants saved atomically with the product. Sending this array (or images) turns the save into the full aggregate editor contract.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AggregateVariantDto)
+  variants?: AggregateVariantDto[];
+
+  @ApiPropertyOptional({
+    type: [AggregateImageDto],
+    description: "Ordered images saved atomically with the product; the first is the cover.",
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AggregateImageDto)
+  images?: AggregateImageDto[];
 }
 
