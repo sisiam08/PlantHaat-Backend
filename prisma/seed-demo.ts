@@ -224,10 +224,10 @@ const PRODUCTS: DemoProduct[] = [
   { name: "Grow Bag", categorySlug: "pots-planters", price: 120, outOfStock: true },
   { name: "Wall Planter", categorySlug: "pots-planters", price: 480 },
 
-  // Soil & Fertilizer
+  // Soil & Growing Media
   {
     name: "Organic Compost 5kg",
-    categorySlug: "soil-fertilizer",
+    categorySlug: "soil-growing-media",
     price: 180,
     variants: [
       { name: "2 kg", price: 90, stockQty: 30 },
@@ -235,11 +235,13 @@ const PRODUCTS: DemoProduct[] = [
       { name: "10 kg", price: 320, stockQty: 12 },
     ],
   },
-  { name: "Vermicompost 2kg", categorySlug: "soil-fertilizer", price: 150 },
-  { name: "NPK Fertilizer 1kg", categorySlug: "soil-fertilizer", price: 320 },
-  { name: "Bone Meal 1kg", categorySlug: "soil-fertilizer", price: 260 },
-  { name: "Coco Peat Block", categorySlug: "soil-fertilizer", price: 400 },
-  { name: "Neem Cake 1kg", categorySlug: "soil-fertilizer", price: 210 },
+  { name: "Vermicompost 2kg", categorySlug: "soil-growing-media", price: 150 },
+  { name: "Coco Peat Block", categorySlug: "soil-growing-media", price: 400 },
+
+  // Fertilizers
+  { name: "NPK Fertilizer 1kg", categorySlug: "fertilizers", price: 320 },
+  { name: "Bone Meal 1kg", categorySlug: "fertilizers", price: 260 },
+  { name: "Neem Cake 1kg", categorySlug: "fertilizers", price: 210 },
 
   // Gardening Tools
   { name: "Pruning Shears", categorySlug: "gardening-tools", price: 450 },

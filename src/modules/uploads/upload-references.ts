@@ -35,6 +35,8 @@ export const UPLOAD_SCALAR_REFERENCES: readonly UploadReference[] = [
 export const UPLOAD_JSON_REFERENCES: readonly UploadReference[] = [
   { model: "user", table: "User", column: "notificationPrefs" },
   { model: "product", table: "Product", column: "careDetails" },
+  { model: "product", table: "Product", column: "attributes" },
+  { model: "productVariant", table: "ProductVariant", column: "attributes" },
   { model: "payment", table: "Payment", column: "providerPayload" },
   { model: "paymentIntent", table: "PaymentIntent", column: "providerSnapshot" },
   { model: "paymentWebhookEvent", table: "PaymentWebhookEvent", column: "payload" },

@@ -1267,3 +1267,24 @@ not implemented in this pass.
 - Verification: `image-url` unit **3/3**; `product-display.e2e-spec` **5/5**; product suites
   **23/23**; catalog suites **38 passed / 2 skipped** on the test database; backend typecheck + lint
   + secret/guard checks green.
+
+### Closing pass: category split, full regression and browser verification
+
+- Split the seeded "Soil & Fertilizer" category into **"Soil & Growing Media"** (`soil-growing-media`,
+  kind `SOIL`) and **"Fertilizers"** (`fertilizers`, kind `FERTILIZER`) with bn/en names in
+  `prisma/data/categories.ts`, the demo seed and the guarded test-stack seed. The demo products were
+  reassigned accordingly. No Cloudinary uploads: categories use the static placeholder fallback.
+  Historical `soil-fertilizer` rows are untouched; a seller must edit those products, pick one of the
+  new categories, accept the kind-change warning and re-enter the new kind's fields.
+- The full unit suite caught a registry gap: `Product.attributes` and `ProductVariant.attributes`
+  were added to `UPLOAD_JSON_REFERENCES`.
+- Verification: full backend e2e in four slices on a freshly reset test database — A **49 passed /
+  1 skipped (9 suites)**, B **65 passed / 2 skipped (8 suites)**, C **59 passed (8 suites)**, D **94
+  passed (6 suites)**: total **31 suites / 268 passed / 2 skipped**. Full backend unit **56 suites /
+  381 passed**. Typecheck, lint, secret check and DB-write-guard check green.
+- The test env had `AUTH_TEST_ACCESS_TTL_SECONDS=10` for the session specs; long e2e suites
+  (settlement) exceeded that, so the full e2e ran with it set to 900 and it was restored to 10 for
+  the session/browser stack.
+- Accelerated real-Chrome soak: `REALTIME_MAX_AGE_SECONDS=60`, two tabs, **10 minutes** → **0**
+  dialogs, **0** login redirects, **0** auth-refresh failures and **0** page errors (9 navigations,
+  49 API calls). The default-lifetime 35-minute soak was **not run** in this pass.

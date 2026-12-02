@@ -88,18 +88,18 @@ async function main(): Promise<void> {
       },
     });
     const kindCategories: Record<string, string> = {};
-    for (const [slug, name, productKind] of [
-      ["test-seeds", "Test Seeds", "SEED"],
-      ["test-pots", "Test Pots", "CONTAINER"],
-      ["test-soil", "Test Soil", "SOIL"],
-      ["test-fertilizer", "Test Fertilizer", "FERTILIZER"],
-      ["test-tools", "Test Tools", "TOOL"],
-      ["test-generic", "Test Generic", "GENERIC"],
+    for (const [slug, name, nameBn, productKind] of [
+      ["test-seeds", "Test Seeds", "টেস্ট বীজ", "SEED"],
+      ["test-pots", "Test Pots", "টেস্ট টব", "CONTAINER"],
+      ["test-soil", "Test Soil & Growing Media", "টেস্ট মাটি ও গ্রোয়িং মিডিয়া", "SOIL"],
+      ["test-fertilizer", "Test Fertilizers", "টেস্ট সার", "FERTILIZER"],
+      ["test-tools", "Test Tools", "টেস্ট সরঞ্জাম", "TOOL"],
+      ["test-generic", "Test Generic", "টেস্ট সাধারণ", "GENERIC"],
     ] as const) {
       const row = await prisma.category.upsert({
         where: { slug },
-        update: { productKind },
-        create: { name, slug, isActive: true, productKind },
+        update: { name, nameBn, productKind },
+        create: { name, nameBn, slug, isActive: true, productKind },
       });
       kindCategories[slug] = row.id;
     }

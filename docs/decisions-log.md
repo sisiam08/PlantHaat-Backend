@@ -731,3 +731,12 @@
   `res.cloudinary.com/<cloud>/...` image URL and is needed by the browser loader and Next remote
   patterns; the API key/secret remain server-only and are not in the client bundle or any API
   response.
+- **Soil and fertilizer are separate categories.** The seed now creates `soil-growing-media` (SOIL)
+  and `fertilizers` (FERTILIZER) instead of `soil-fertilizer`. The old category and its products are
+  historical rows and are not rewritten. To move them, a seller edits each product, selects the new
+  category, accepts the kind-change warning (the server clears the old kind's attributes), fills the
+  new kind's required fields (media type/weight vs fertilizer type/form/N-P-K) and saves; the server
+  validates the new kind. This keeps the historical data intact until the owner chooses to move it.
+- **Every JSON column is registered for upload-reference sweeps.** `Product.attributes` and
+  `ProductVariant.attributes` are registered even though they do not hold asset URLs, so a future
+  URL-bearing JSON field cannot be forgotten; the sweep simply finds no references in them.

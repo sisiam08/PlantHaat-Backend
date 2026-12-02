@@ -17,9 +17,7 @@ export const DEFAULT_CATEGORIES: CategorySeed[] = [
   { name: "Bonsai", nameBn: "বনসাই", slug: "bonsai", productKind: "PLANT" },
   { name: "Seeds", nameBn: "বীজ", slug: "seeds", productKind: "SEED" },
   { name: "Pots & Planters", nameBn: "পট ও প্লান্টার", slug: "pots-planters", productKind: "CONTAINER" },
-  // Note for the owner: this category mixes soil and fertilizer. It is seeded as
-  // SOIL; split it into separate SOIL and FERTILIZER categories if both need
-  // their own forms.
-  { name: "Soil & Fertilizer", nameBn: "মাটি ও সার", slug: "soil-fertilizer", productKind: "SOIL" },
+  { name: "Soil & Growing Media", nameBn: "মাটি ও গ্রোয়িং মিডিয়া", slug: "soil-growing-media", productKind: "SOIL" },
+  { name: "Fertilizers", nameBn: "সার", slug: "fertilizers", productKind: "FERTILIZER" },
   { name: "Gardening Tools", nameBn: "বাগান সরঞ্জাম", slug: "gardening-tools", productKind: "TOOL" },
 ];
