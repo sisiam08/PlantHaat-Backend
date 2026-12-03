@@ -1498,8 +1498,8 @@ was not touched.
 - **Admin dialog timing.** Announcements, banners, holidays and commission dialogs paint the shell
   first and mount the form after one animation frame; `useUrlDialog` now defers the history push by
   50 ms so the local paint is off the critical path. The timing suite measures the product/category
-  dialogs plus the four admin dialogs at 1280 and 360 with 4x CPU throttling; all are under 150 ms
-  to visible and to closed.
+  dialogs plus the four admin add dialogs and the courier claim dialog at 1280 and 360 with 4x CPU
+  throttling; all are under 150 ms to visible and to closed.
 - **Required markers on the remaining mini-forms.** The seller and admin order-transition panels,
   customer and admin complaint reply forms, the review reply form and the courier claim notes now
   show `RequiredLegend` and mark required controls with `RequiredMark` (the claim type/status/amount
@@ -1524,8 +1524,8 @@ was not touched.
   full Vitest in two slices **41 files / 154 tests passed**; `.next-test` build green; bundle budgets
   green (home 332, products 347, PDP 366, cart 335, checkout 369 KB; seller/admin unchanged).
   Real Chrome (installed Chrome, 360/1280, bn/en where covered, axe/overflow/console guards):
-  `dialog-performance` **4/4** (product/category + announcement/banner/holiday/commission at 1280
-  and 360), `navigation-dialogs` **9/9** (including commission edit reload/Back and courier claim
+  `dialog-performance` **6/6** (product/category, announcement/banner/holiday/commission and
+  courier claim at 1280 and 360), `navigation-dialogs` **9/9** (including commission edit reload/Back and courier claim
   reload), `courier` **2/2**, `required-forms` **1/1**, `cls` **4/4**, `refund-workbench` **4/4**
   (all four locale/width runs, calendar included), `seller-panel` **5/5** (delivery-zones included,
   axe at bn/en 360/1280), `product-editor` **8/8**, `product-kinds` **15/15**, `product-specs`
