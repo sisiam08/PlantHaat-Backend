@@ -1,10 +1,11 @@
-import { Module, ValidationPipe } from "@nestjs/common";
+﻿import { Module } from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { ScheduleModule } from "@nestjs/schedule";
 import { ThrottlerModule } from "@nestjs/throttler";
 
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
+import { AppValidationPipe } from "./common/pipes/app-validation.pipe";
 import { AppThrottlerGuard } from "./common/guards/app-throttler.guard";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { OriginGuard } from "./common/guards/origin.guard";
@@ -113,7 +114,7 @@ import { PrismaModule } from "./prisma/prisma.module";
   providers: [
     {
       provide: APP_PIPE,
-      useValue: new ValidationPipe({
+      useValue: new AppValidationPipe({
         whitelist: true,
         forbidNonWhitelisted: true,
         transform: true,
@@ -130,3 +131,4 @@ import { PrismaModule } from "./prisma/prisma.module";
   ],
 })
 export class AppModule {}
+

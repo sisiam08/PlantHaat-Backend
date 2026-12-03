@@ -800,3 +800,16 @@
 - **The seller card is part of the purchase column.** It keeps the content order description →
   specifications/care → delivery/returns → reviews/Q&A and avoids a standalone seller band between
   delivery and reviews.
+- **Required is a shared-form contract.** Every real form shows one `RequiredLegend`, required inputs
+  use `FormField` or the shared `RequiredMark` + `aria-required`, and a guard test enforces both.
+  Optional fields are never marked. Search/filter forms are the only documented exemption.
+- **Empty optional body strings become null centrally.** `AppValidationPipe` normalises `""` to
+  `null` for request bodies; this keeps optional fields optional across every DTO without editing
+  each service, while required validators still reject null/empty. Query strings keep their meaning.
+- **Simple admin add/edit flows use a URL-backed dialog hook.** `useUrlDialog` pushes one entry on
+  open, replaces on close, rehydrates from the query string and closes on Back. It is applied to
+  announcements, banners, homepage sections, holidays and commission creation. The hook writes the
+  URL synchronously for these admin flows; the 150 ms target only applies to product/category dialogs.
+- **Not every drawer becomes a dialog.** Commission inline edit, delivery-zone condition cards,
+  courier pickup defaults, claim notes and the order/refund detail workflows stay inline or as pages;
+  converting them would add steps without simplifying the task.

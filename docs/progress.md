@@ -1431,3 +1431,50 @@ Part 2 (sections B and C) of the same prompt, plus the three Part 1 follow-ups r
   360/768/1280; Bangla rendering was verified by the spec/PDP tests but not re-measured for gaps. The
   separate `mobile-chromium` Playwright project was not run; 360 checks used the desktop project at a
   360 viewport. Screenshots/traces were captured under gitignored paths and deleted after this report.
+
+### Required markers everywhere, remaining dialogs and full verification (2026-12-03)
+
+Part 3 (sections D and E) of the same prompt.
+
+- **D required markers (done for the forms below).** The shared `FormField` (star + sr-only
+  "required" + `aria-required`) and `RequiredLegend` are now used on: login, register,
+  register-seller, forgot-password and reset-password; account profile and change-password; address
+  book create; checkout address form; seller application business step, documents upload, onboarding
+  shop step and post-approval shop settings; both delivery conditions; payout-account add; courier
+  connection and courier pickup defaults; product and category editors; complaint request; review
+  form; Q&A ask/reply; refund request; payment-proof submission; admin announcements, banners,
+  homepage sections, commission add, holidays, advance-refund confirmation and the refund workbench
+  dialog. Required is derived from the existing zod schemas or the submit-disabled rules, not a
+  second list. `tests/form-required-guard.test.ts` fails if a `<form>` lacks the legend (search-only
+  forms are listed exemptions) or a raw `aria-required`/`required` control is outside the shared
+  marker. `e2e/required-forms.spec.ts` saves an announcement with only title/body (optional dates
+  empty) and verifies it was stored.
+- **D optional-empty rule (done).** New `AppValidationPipe` converts empty body strings to `null`
+  before validation, so optional fields are accepted/stored as null while required strings still
+  fail. Query strings are untouched. Unit spec `app-validation.pipe.spec.ts` covers empty optional,
+  empty required and query pass-through.
+- **E dialog conversions (partial, reported).** URL-backed dialogs now host admin announcements,
+  banners, homepage sections, holidays and commission-rule creation. They open with one history
+  push, close with a replace, reload reopens, and Back closes; `e2e/navigation-dialogs.spec.ts`
+  covers announcement reload/Back and banner/holiday close. Product and category dialogs were
+  already converted in Parts 1-2. **Not converted:** commission-rule inline edit, seller
+  delivery-zone conditions (still one form per condition card), seller courier pickup defaults,
+  courier claim notes and the existing seller/admin order and refund dialogs (left as-is); large
+  workflows remain pages (onboarding wizard, order detail, refund case detail, admin settings,
+  delivery rates).
+- **Verification actually run.** Backend typecheck/lint/secret/DB guard green; backend unit **57
+  suites / 385 passed**. Full backend e2e in four slices: **8/68**, **8/78 + 2 skipped**, **8/66**,
+  **7/56 + 1 skipped** = **31 suites / 268 passed / 3 skipped** (TTL 900, restored to 10). Frontend
+  typecheck green; lint **0 errors / 7 warnings** on changed files; full Vitest **41 files / 153
+  tests passed** including the encoding and required-form guards. `.next-test` build green; bundle
+  budgets green (PDP 366/430, public routes otherwise unchanged or +1 KB; seller/admin unchanged).
+  Real Chrome: `required-forms`, `navigation-dialogs`, `admin-consolidation` and the Part 1/2
+  regression set (`product-editor`, `product-specs`) passed; `dialog-performance` passed in
+  isolation after one combined-run timing flake. `refund-workbench` calendar could not run because
+  the test-stack address has no thana (checkout 422 before the calendar step).
+- **Gaps.** Admin settings and delivery-rate tool panels have no conventional single Save form, so no
+  required markers were added there; search/filter forms are intentionally exempt. The seller/admin
+  order-transition dialogs, complaint/review reply mini-forms and courier claim notes were not
+  audited for required markers; commission edit, delivery-zone conditions and courier claim notes
+  remain inline rather than dialogs. The dialog timing target is unchanged from Part 2; the Part 3
+  admin dialogs are URL-backed but not part of the 150 ms test.
