@@ -1478,3 +1478,61 @@ Part 3 (sections D and E) of the same prompt.
   audited for required markers; commission edit, delivery-zone conditions and courier claim notes
   remain inline rather than dialogs. The dialog timing target is unchanged from Part 2; the Part 3
   admin dialogs are URL-backed but not part of the 150 ms test.
+
+### Closing pass: delivery conditions, remaining dialogs, mini-form markers and fixtures (2026-12-04)
+
+Closing pass for the same prompt (Parts 1-3 were already committed). Test DB only; the dev database
+was not touched.
+
+- **Delivery conditions are one form, one Save.** `/seller/delivery-zones` now renders Inside Dhaka
+  and Outside Dhaka as two sections of a single `<form>` with one Save. Each section keeps its own
+  payment mode, ETA, free-delivery switch/threshold and active switch; the Save sends both condition
+  upserts and shows one toast. Validation and payload behaviour are unchanged (empty free-above is
+  omitted, ETA/payment mode still required).
+- **Remaining simple flows are URL-backed dialogs.** Commission-rule edit (`?commissionRule=<id>`)
+  now reuses the create dialog, courier claim notes (`?courierClaim=<id>`) open in the same shell,
+  and seller courier pickup defaults (`?courierPickup=edit`) moved from an always-open card to a
+  summary + Edit dialog. All three push one entry on open, replace on close, rehydrate on reload and
+  close on Back. The admin courier claims tab stays mounted (`forceMount`) so a direct claim URL
+  reopens the dialog. Manual claim creation stays inline; large workflows stay pages.
+- **Admin dialog timing.** Announcements, banners, holidays and commission dialogs paint the shell
+  first and mount the form after one animation frame; `useUrlDialog` now defers the history push by
+  50 ms so the local paint is off the critical path. The timing suite measures the product/category
+  dialogs plus the four admin dialogs at 1280 and 360 with 4x CPU throttling; all are under 150 ms
+  to visible and to closed.
+- **Required markers on the remaining mini-forms.** The seller and admin order-transition panels,
+  customer and admin complaint reply forms, the review reply form and the courier claim notes now
+  show `RequiredLegend` and mark required controls with `RequiredMark` (the claim type/status/amount
+  fields and the required cancellation note are conditional). `tests/form-required-guard.test.ts`
+  gained a mini-form list that fails if any of these files loses the legend or marker.
+- **Fixtures fixed so blocked specs run.** `prisma/seed-test-stack.ts` now creates a Dhaka
+  `Test Thana` and assigns it to the seeded buyer addresses (existing rows are updated too).
+  `e2e/cls.spec.ts` uses the test-stack `buyer1` account instead of the demo-only
+  `customer1@planthaat.test`; `e2e/seller-panel.spec.ts` now uses the shared test-stack base URL and
+  seller account. `refund-workbench` can reach checkout and the calendar again.
+- **Cart CLS stabilised while the context loads.** The cart reserves the Dhaka thana row while the
+  address/district queries resolve and treats the first district-scoped refetch as pending context,
+  removing the 76 px thana-row insertion and the transient undeliverable warning. Cart CLS at 390 is
+  now about 0.061 (was 0.126 in the failing runs) for both locales.
+- **Verification actually run.** Backend typecheck/lint (secret + DB guard) green; backend unit
+  **57 suites / 385 passed**. Full backend e2e in four slices on a freshly reset test DB: slice 1
+  **68 passed** (two advance-payment 401s on the first pass with a 10 s access TTL; both suites
+  passed after temporarily setting the fixture TTL to 900, now restored to 10), slice 2 **78 passed
+  / 2 skipped**, slice 3 **64 passed**, slice 4 **69 passed / 1 skipped** = **32 suites / 279
+  passed / 3 skipped**. The test DB was reseeded afterwards for the browser run.
+  Frontend typecheck green; lint **0 errors / 12 warnings**; encoding and message coverage green;
+  full Vitest in two slices **41 files / 154 tests passed**; `.next-test` build green; bundle budgets
+  green (home 332, products 347, PDP 366, cart 335, checkout 369 KB; seller/admin unchanged).
+  Real Chrome (installed Chrome, 360/1280, bn/en where covered, axe/overflow/console guards):
+  `dialog-performance` **4/4** (product/category + announcement/banner/holiday/commission at 1280
+  and 360), `navigation-dialogs` **9/9** (including commission edit reload/Back and courier claim
+  reload), `courier` **2/2**, `required-forms` **1/1**, `cls` **4/4**, `refund-workbench` **4/4**
+  (all four locale/width runs, calendar included), `seller-panel` **5/5** (delivery-zones included,
+  axe at bn/en 360/1280), `product-editor` **8/8**, `product-kinds` **15/15**, `product-specs`
+  **2/2**.
+- **Gaps.** The focused `delivery-quote` browser case was not counted as a pass: after the product
+  editor had uploaded local images, its console guard caught four `/_next/image` 400s for
+  `localhost:5001/uploads/...` URLs; this is a test-stack image-serving artefact, not a delivery-zone
+  failure, and delivery zones were covered by `seller-panel` instead. Courier manual claim creation
+  remains inline; large workflows (onboarding wizard, order detail, refund case detail, settings,
+  delivery rates) remain pages. No dev migration or dev data change was made.

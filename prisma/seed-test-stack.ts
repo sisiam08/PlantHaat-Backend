@@ -76,6 +76,19 @@ async function main(): Promise<void> {
       update: { insideDhaka: true, nameBn: "ঢাকা" },
       create: { name: "Dhaka", nameBn: "ঢাকা", division: "Dhaka" },
     });
+    const thana =
+      (await prisma.thana.findFirst({
+        where: { districtId: district.id, name: "Test Thana" },
+      })) ??
+      (await prisma.thana.create({
+        data: {
+          districtId: district.id,
+          name: "Test Thana",
+          nameBn: "টেস্ট থানা",
+          dhakaZone: "CITY",
+          selectableByCustomer: true,
+        },
+      }));
     const category = await prisma.category.upsert({
       where: { slug: "test-plants" },
       update: { productKind: "PLANT" },
@@ -108,13 +121,22 @@ async function main(): Promise<void> {
     for (const buyer of BUYERS) {
       const user = await upsertUser(prisma, buyer.email, buyer.name, "CUSTOMER", buyer.password);
       const address = await prisma.address.findFirst({ where: { userId: user.id } });
-      if (!address) {
+      if (address) {
+        if (address.thanaId !== thana.id) {
+          await prisma.address.update({
+            where: { id: address.id },
+            data: { districtId: district.id, thanaId: thana.id, cityScope: "CITY" },
+          });
+        }
+      } else {
         await prisma.address.create({
           data: {
             userId: user.id,
             recipientName: buyer.name,
             phone: "01711111111",
             districtId: district.id,
+            thanaId: thana.id,
+            cityScope: "CITY",
             area: "Test Area",
             addressLine: "House 1, Test Road",
             isDefault: true,

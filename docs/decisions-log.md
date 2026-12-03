@@ -813,3 +813,17 @@
 - **Not every drawer becomes a dialog.** Commission inline edit, delivery-zone condition cards,
   courier pickup defaults, claim notes and the order/refund detail workflows stay inline or as pages;
   converting them would add steps without simplifying the task.
+- **Superseded (2026-12-04): simple edit/notes flows are dialogs.** Commission rule edit, courier
+  claim notes and courier pickup defaults now use the URL-backed dialog shell too; only the manual
+  claim creation stays inline and large workflows stay pages. `useUrlDialog` defers the push by 50 ms
+  so the local dialog paints first, and the admin dialogs mount their form one frame later.
+- **Delivery conditions are one form with one Save.** Inside Dhaka and Outside Dhaka are sections of
+  the same form; each keeps its own payment mode, ETA, free-delivery and active controls, and one
+  Save upserts both. This removes the two separate Save buttons without changing the API contract.
+- **Mini-forms follow the shared required contract.** Order-transition panels, complaint/review
+  reply forms and courier claim notes show the legend and use `RequiredMark`; the guard test keeps a
+  dedicated list for these non-`<form>` surfaces.
+- **Test-stack accounts are self-contained.** Seeded buyer addresses carry a Dhaka thana, and
+  browser specs use `@teststack.local` accounts (or the shared part4 helpers) instead of demo-only
+  users. The cart reserves the thana row and hides a transient undeliverable warning while the
+  district-scoped cart request is in flight, keeping CLS at about 0.061.
