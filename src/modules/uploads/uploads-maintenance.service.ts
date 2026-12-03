@@ -4,16 +4,25 @@ import { Cron, CronExpression } from "@nestjs/schedule";
 import { AppConfigService } from "../../config/app-config.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { SettingsService } from "../settings/settings.service";
+import { UploadPurpose } from "./dto/upload-image.dto";
 import { STORAGE_SERVICE, type StorageService } from "./storage/storage.types";
 import { currentFolderPrefix } from "./upload-references";
 import { UploadReferencesService } from "./upload-references.service";
 
 const BATCH_SIZE = 200;
 const MIN_GRACE_DAYS = 1;
+/**
+ * Product draft uploads are discarded on cancel and are safe to sweep after a
+ * day. Multi-step flows (seller onboarding documents, shop branding, review
+ * and complaint photos, banners/highlights) can legitimately take days to
+ * attach, so they keep the configurable (default 7-day) grace.
+ */
+const PRODUCT_GRACE_DAYS = 1;
 
 export interface PurgeSummary {
   dryRun: boolean;
   graceDays: number;
+  productGraceDays: number;
   scanned: number;
   deleted: number;
   wouldDelete: number;
@@ -52,13 +61,16 @@ export class UploadsMaintenanceService {
       MIN_GRACE_DAYS,
       await this.settings.getNumber("upload.orphanGraceDays"),
     );
-    const cutoff = new Date(Date.now() - graceDays * 24 * 60 * 60 * 1000);
+    const now = Date.now();
+    const generalCutoff = new Date(now - graceDays * 24 * 60 * 60 * 1000);
+    const productCutoff = new Date(now - PRODUCT_GRACE_DAYS * 24 * 60 * 60 * 1000);
     const prefix = currentFolderPrefix(this.config.values);
     const usePrefixGuard = this.config.values.STORAGE_DRIVER !== "local";
 
     const summary: PurgeSummary = {
       dryRun,
       graceDays,
+      productGraceDays: PRODUCT_GRACE_DAYS,
       scanned: 0,
       deleted: 0,
       wouldDelete: 0,
@@ -68,7 +80,16 @@ export class UploadsMaintenanceService {
     };
 
     const rows = await this.prisma.uploadedAsset.findMany({
-      where: { status: "PENDING", createdAt: { lt: cutoff } },
+      where: {
+        status: "PENDING",
+        OR: [
+          { purpose: UploadPurpose.PRODUCT, createdAt: { lt: productCutoff } },
+          {
+            purpose: { not: UploadPurpose.PRODUCT },
+            createdAt: { lt: generalCutoff },
+          },
+        ],
+      },
       take: BATCH_SIZE,
       orderBy: { createdAt: "asc" },
     });
@@ -120,7 +141,7 @@ export class UploadsMaintenanceService {
     }
 
     this.logger.log(
-      `Upload orphan sweep${dryRun ? " (dry-run)" : ""}: scanned=${summary.scanned} deleted=${summary.deleted} wouldDelete=${summary.wouldDelete} relinked=${summary.relinked} skippedPrivate=${summary.skippedPrivate} skippedForeignPrefix=${summary.skippedForeignPrefix} graceDays=${summary.graceDays}`,
+      `Upload orphan sweep${dryRun ? " (dry-run)" : ""}: scanned=${summary.scanned} deleted=${summary.deleted} wouldDelete=${summary.wouldDelete} relinked=${summary.relinked} skippedPrivate=${summary.skippedPrivate} skippedForeignPrefix=${summary.skippedForeignPrefix} graceDays=${summary.graceDays} productGraceDays=${summary.productGraceDays}`,
     );
     return summary;
   }

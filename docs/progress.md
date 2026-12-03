@@ -1370,3 +1370,64 @@ Section A of `PLANTHAAT_PRODUCT_EDITOR_UX_PROMPT.md` was implemented in this ses
   product/catalog suites above); Parts 2-3 sections B-E are untouched; the Playwright timing/close
   suite for section C stays `fixme`. The port-5001 test API and port-3002 test frontend were rebuilt
   and restarted for the checks; the dev API/frontend were not touched.
+
+### Product page/specifications, dialog speed and Part 1 follow-ups (2026-12-03)
+
+Part 2 (sections B and C) of the same prompt, plus the three Part 1 follow-ups requested by the owner.
+
+- **B1 specifications (done).** The PDP now reads field metadata from `GET /product-kinds` and formats
+  values by type (localized options, comma-separated multi-selects, Yes/No booleans, unit numbers,
+  `7 to 14 days` ranges, localized dates, wrapped text). It renders grouped `<dl>` sections
+  (Details/Dimensions/Pack) with a `minmax(8rem, 14rem)` label column on desktop, label-above-value at
+  360, and hides empty fields. Raw JSON, `[object Object]`, i18n keys and enum codes are never drawn.
+  Variant names on PDP/cart/checkout/order lines are composed from the registry or sanitized (option
+  codes translated, JSON/keys rejected). Unit tests: `tests/product-specs.test.ts` (every registry
+  field of every kind) and `tests/product-line-variant-name.test.tsx` (checkout/order line). Playwright
+  `e2e/product-specs.spec.ts` covers grouped/adjacent specs at 1280/360 in en/bn, raw-text rejection,
+  and PDP/cart variant names.
+- **B2 dead-space audit (done for the measured pages).** Before → after (full document height):
+  home 1280 **4346→3502 px** (-844), 768 **5499→4706** (-793), 360 **6126→5426** (-700). The two
+  empty lazy rails ("Low light", "Pet safe") were rendering 432/416/360 px skeleton bands before the
+  sentinel was reached; they now render nothing until the sentinel approaches. PDP spec label→value
+  gap was **502 px at 1280** (label 42 px, value x=585) and **246 px at 768**; it is now a 16 px grid
+  gap with the label column capped at 14 rem. At 360 the value sat 190 px to the right of a 99 px
+  label; it now sits directly below the label. The seller card moved into the purchase column, so the
+  content order is description → care/specs → delivery/returns → reviews/Q&A. Catalog, cart, checkout,
+  seller and admin lists were measured and showed no new dead bands (cart/checkout main height is
+  content; their extra scroll height is the shared footer). Home CLS check passes at 390/1440 in en/bn.
+- **B3 hierarchy (done).** Desktop keeps the sticky purchase panel; the mobile fixed action bar
+  remains and the page reserves `flowbar-h` bottom space; comparison price still renders only when
+  `discountPercent` is valid. Empty spec groups are not rendered.
+- **C dialog speed (done).** The product dialog now lives in `ProductDialogHost` outside the list and
+  the category dialog in `CategoryDialogHost`; both use external stores, shallow `history.pushState`
+  after the dialog paints (250 ms), local-close-first + URL replace, deferred form mount, no blur
+  overlay, no open/close animation on these two dialogs, and focus moved on the next frame. CDP
+  traces/profiles before showed the full list/page re-render + focus trap dominating: product open
+  **215 ms**, close **297 ms** (tracing run); category open **1226 ms**, close **501 ms**, with
+  thousands of RunTasks, 675 FunctionCalls, 23 layout-tree updates and heavy `focus`/layout cost.
+  After: Playwright medians at 4x CPU (3 runs, real Chrome) — 1280 product **35.4/30.3 ms**
+  (open/close), category **40.4/29.1 ms**; 360 product **36.6/23.9 ms**, category **36.7/35.7 ms**.
+  `dialog-performance.spec.ts` is un-`fixme`d and asserts <150 ms for both dialogs at both widths,
+  plus the close button staying visible after scrolling the product form.
+- **Follow-up 1: orphan grace (done).** The 1-day grace now applies only to `PRODUCT` draft uploads;
+  every other purpose (seller documents, shop branding, reviews, complaints, banners/highlights)
+  keeps the configurable 7-day default. `uploads-maintenance.service.spec.ts` has 7 passing tests,
+  including product-1-day vs other-7-day cutoff assertions.
+- **Follow-up 2: browser Back guard (done).** `e2e/product-editor.spec.ts` now opens the editor through
+  the list (shallow pushState), edits, presses Back, and asserts the discard confirm while keeping the
+  dialog and `?product=` URL.
+- **Follow-up 3: full backend e2e (done in slices).** Slice 1: 8 suites / 68 passed. Slice 2: 8
+  suites / 77 passed, 2 skipped, 1 flaky courier case that passed on isolated retry. Slice 3: 8
+  suites / 66 passed. Slice 4: 7 suites / 56 passed, 1 skipped. Total **31 suites / 268 passed / 3
+  skipped** (the courier retry is included in the 268). Run with `AUTH_TEST_ACCESS_TTL_SECONDS=900`
+  and restored to 10 afterwards.
+- **Final browser pass after reseeding:** `dialog-performance`, `navigation-dialogs`,
+  `product-editor`, `product-kinds`, `product-specs` = **32/32 passed** (real Chrome, 1280 + 360,
+  en/bn checks, axe/overflow/console clean where covered). Vitest rendering/format tests pass.
+- **Not run / gaps.** The `cls.spec.ts` cart/checkout case uses the hardcoded
+  `customer1@planthaat.test` account, which is not in the test stack (401), so only home CLS ran; the
+  `home-consistency` category-tile count expects the demo seed's 11 categories and the test stack has
+  different test data (count mismatch). Dead-space measurements were taken with the English locale at
+  360/768/1280; Bangla rendering was verified by the spec/PDP tests but not re-measured for gaps. The
+  separate `mobile-chromium` Playwright project was not run; 360 checks used the desktop project at a
+  360 viewport. Screenshots/traces were captured under gitignored paths and deleted after this report.

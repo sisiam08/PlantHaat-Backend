@@ -777,3 +777,26 @@
 - **Local upload CORP for the isolated stack.** The static `/uploads` route sets
   `Cross-Origin-Resource-Policy: cross-origin`; the production CSP only adds localhost image origins
   when the configured realtime origin is itself local, so deployed policies stay strict.
+- **The orphan sweep has two graces.** `PRODUCT` drafts are disposable and use the 24 h grace;
+  multi-step uploads (seller docs, shop logo/banner, reviews, complaints, banners/highlights) keep
+  `upload.orphanGraceDays` (default 7) so a slow form is never stripped before it attaches. The query
+  is one `OR` with separate cutoffs; tests assert both.
+- **The PDP formatter is registry-driven.** Field metadata comes from `GET /product-kinds`, so the
+  spec groups, option labels, units and empty-field hiding cannot drift from the seller form. Raw
+  JSON/object/enum/i18n-key output is guarded by unit and browser tests; the same formatter sanitizes
+  variant names on cards, cart, checkout and orders.
+- **No reserved skeleton rail below the fold.** Home lazy rails render nothing until their sentinel
+  is near the viewport. A skeleton band for a rail the user has not reached is treated as dead space;
+  CLS only shifts once the user is already there. Sparse rails still hide entirely below
+  `HOME_RAIL_MIN`.
+- **Dirty Back is captured before the router.** The product dialog's popstate listener is registered
+  in the capture phase and stops the App Router navigation while a dirty form is open, then pushes the
+  product URL back and asks to discard. This keeps a browser Back from silently losing edits.
+- **Dialog URL writes are post-paint and shallow.** Product/category open state lives in external
+  stores outside their list components; URL writes happen 250 ms after paint (open) or after local
+  close (replace), and all writes are sequenced so a close cannot be overwritten by a pending open.
+  Dialog focus is moved on the next frame; the modal overlay no longer uses backdrop blur and these
+  two dialogs skip open/close animation to make the 150 ms target.
+- **The seller card is part of the purchase column.** It keeps the content order description →
+  specifications/care → delivery/returns → reviews/Q&A and avoids a standalone seller band between
+  delivery and reviews.

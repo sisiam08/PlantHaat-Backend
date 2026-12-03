@@ -110,14 +110,40 @@ describe("UploadsMaintenanceService", () => {
     expect(prisma.uploadedAsset.update).not.toHaveBeenCalled();
   });
 
-  it("uses the configurable grace period with a 24h minimum", async () => {
+  it("uses the configurable grace period with a 24h minimum for non-product uploads", async () => {
     const { service, settings, prisma } = setup({ rows: [] });
     (settings.getNumber as unknown as MockFn).mockResolvedValue(0);
     const summary = await service.purgeOrphans();
     expect(summary.graceDays).toBe(1);
+    expect(summary.productGraceDays).toBe(1);
     const query = (prisma.uploadedAsset.findMany as unknown as MockFn).mock.calls[0][0] as {
-      where: { createdAt: { lt: Date } };
+      where: {
+        OR: Array<{ purpose: unknown; createdAt: { lt: Date } }>;
+      };
     };
-    expect(query.where.createdAt.lt).toBeInstanceOf(Date);
+    expect(query.where.OR[0].purpose).toBe("product");
+    expect(query.where.OR[1].purpose).toEqual({ not: "product" });
+    expect(query.where.OR[0].createdAt.lt).toBeInstanceOf(Date);
+    expect(query.where.OR[1].createdAt.lt).toBeInstanceOf(Date);
+  });
+
+  it("sweeps product drafts after one day but keeps other flows on the general grace", async () => {
+    const { service, prisma } = setup({ rows: [] });
+    const summary = await service.purgeOrphans();
+    expect(summary.productGraceDays).toBe(1);
+    expect(summary.graceDays).toBe(7);
+    const query = (prisma.uploadedAsset.findMany as unknown as MockFn).mock.calls[0][0] as {
+      where: {
+        OR: Array<{ purpose: unknown; createdAt: { lt: Date } }>;
+      };
+    };
+    const productAgeDays =
+      (Date.now() - query.where.OR[0].createdAt.lt.getTime()) / (24 * 60 * 60 * 1000);
+    const generalAgeDays =
+      (Date.now() - query.where.OR[1].createdAt.lt.getTime()) / (24 * 60 * 60 * 1000);
+    expect(productAgeDays).toBeGreaterThan(0.99);
+    expect(productAgeDays).toBeLessThan(1.01);
+    expect(generalAgeDays).toBeGreaterThan(6.99);
+    expect(generalAgeDays).toBeLessThan(7.01);
   });
 });
