@@ -20,7 +20,18 @@ const OPEN_ORDER_STATUSES = ["PENDING", "CONFIRMED", "PACKED", "SHIPPED", "FAILE
 
 const SELLER_LIST_INCLUDE = {
   user: { select: { id: true, email: true, name: true, status: true } },
-  shops: { select: { id: true, name: true, slug: true, status: true } },
+  shops: {
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      status: true,
+      phone: true,
+      district: true,
+      address: true,
+      pickupThanaId: true,
+    },
+  },
 } satisfies Prisma.SellerProfileInclude;
 
 @Injectable()

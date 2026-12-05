@@ -1665,3 +1665,29 @@ database change.
   Rocket/Upay (profile acceptance for all four is covered; existing withdrawal flows remain BKASH).
   The add-account endpoint does not itself consult `payout.methods`; the wallet profile/withdrawal
   paths do.
+
+### 2026-12-05 Seller onboarding closing pass (shared uploads, atomic Save, admin review, payout enforcement)
+
+- **Shared upload.** Frontend now has one `FileUpload`/`FileInput` control in
+  `src/components/forms/file-upload.tsx`; all 17 raw file inputs (wizard, shop, products, review,
+  complaints, payments, banners, categories, highlights, delivery rates, settings) use it. A guard
+  test fails if `type="file"` reappears outside the shared component.
+- **Atomic You step.** `PATCH /api/v1/seller/application/you` saves personal and shop fields in one
+  transaction, validates Dhaka pickup thana, creates or updates the shop, and attaches logo/banner
+  uploads. The seller wizard now uses one aggregate Save; legacy endpoints remain.
+- **Admin review.** The admin seller detail response and UI include shop phone, district and address.
+- **Admin preview.** Added `AdminWriteNotice` and applied it to review, complaint and Q&A write
+  surfaces; server-side admin purchase blocking remains authoritative.
+- **Payout enforcement.** `SellersService.createPayoutAccount` now rejects providers disabled in
+  `payout.methods` with `PAYOUT_METHOD_NOT_ALLOWED`; legacy BANK still returns the existing
+  no-longer-supported validation before the setting check.
+- **Tests actually run.** Backend typecheck/lint/secret/DB guard green; unit **57 suites / 385
+  passed**; settlement e2e **16/16** (new provider-disabled case); seller-onboarding e2e **6 passed /
+  1 skipped** (new atomic Save case); e2e slice 1 **8 suites / 68 passed**. Frontend typecheck green;
+  lint **0 errors / 24 warnings**; full Vitest **44 files / 160 tests passed**; encoding, message
+  coverage and upload-guard tests pass; `.next-test` build and bundle budgets green.
+- **Gaps.** Full backend e2e was not completed: the remaining slice stalled/timed out twice after
+  slice 1, so only the suites above were rerun after this change. New browser coverage for
+  PENDING/REJECTED/SUSPENDED, approval refresh, wizard upload states, admin shop fields and payout
+  methods was not added. Admin-preview blocking still needs cart/checkout/refund-panel controls.
+  `.env.test` TTL was restored to 10 after the runs.

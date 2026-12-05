@@ -12,6 +12,11 @@ import { NotificationsService } from "../notifications/notifications.service";
 import type { AddDocumentDto } from "./dto/add-document.dto";
 import type { CreatePayoutAccountDto } from "./dto/create-payout-account.dto";
 import type { UpdateApplicationDto } from "./dto/update-application.dto";
+import type { UpdateOnboardingDto } from "./dto/update-onboarding.dto";
+import { UploadsService } from "../uploads/uploads.service";
+import { toUniqueSlug } from "../../common/utils/slug";
+import { SettingsService } from "../settings/settings.service";
+import { enabledPayoutMethods, isPayoutProvider } from "../../common/payout-methods";
 import { SellerContextService } from "./seller-context.service";
 
 @Injectable()
@@ -21,6 +26,8 @@ export class SellersService {
     private readonly config: AppConfigService,
     private readonly sellerContext: SellerContextService,
     private readonly notifications: NotificationsService,
+    private readonly uploads: UploadsService,
+    private readonly settings: SettingsService,
   ) {}
 
   async getApplication(userId: string) {
@@ -65,6 +72,98 @@ export class SellersService {
     if (dto.tradeLicenseNo !== undefined) data.tradeLicenseNo = dto.tradeLicenseNo;
 
     await this.prisma.sellerProfile.update({ where: { id: profile.id }, data });
+    return this.getApplication(userId);
+  }
+
+  async updateOnboarding(userId: string, dto: UpdateOnboardingDto) {
+    const profile = await this.sellerContext.requireProfile(userId);
+    const existing = profile.shops[0];
+    if (!existing && !dto.shopName) {
+      throw AppException.unprocessable(
+        ErrorCode.SELLER_APPLICATION_INCOMPLETE,
+        "Add your shop name",
+        ["shop"],
+      );
+    }
+
+    let districtName = dto.shopDistrict ?? existing?.district ?? null;
+    let pickupDistrictId = dto.pickupDistrictId ?? existing?.pickupDistrictId ?? null;
+    if (dto.pickupDistrictId) {
+      const district = await this.prisma.district.findUnique({
+        where: { id: dto.pickupDistrictId },
+        select: { id: true, name: true },
+      });
+      if (!district) {
+        throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Unknown pickup district");
+      }
+      pickupDistrictId = district.id;
+      districtName = district.name;
+    }
+    const pickupThanaId = dto.pickupThanaId ?? existing?.pickupThanaId ?? null;
+    if (pickupThanaId && pickupDistrictId) {
+      const thana = await this.prisma.thana.findFirst({
+        where: { id: pickupThanaId, districtId: pickupDistrictId, isActive: true },
+        select: { id: true },
+      });
+      if (!thana) {
+        throw AppException.badRequest(
+          ErrorCode.VALIDATION_FAILED,
+          "The pickup thana does not belong to the pickup district",
+        );
+      }
+    }
+    if (districtName === "Dhaka" && !pickupThanaId) {
+      throw AppException.badRequest(
+        ErrorCode.ADDRESS_THANA_REQUIRED,
+        "Choose a pickup thana for a Dhaka shop",
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const profileData: Prisma.SellerProfileUpdateInput = {};
+      if (dto.sellerType !== undefined) profileData.sellerType = dto.sellerType;
+      if (dto.contactPhone !== undefined) profileData.contactPhone = this.normalizePhone(dto.contactPhone);
+      if (dto.businessAddress !== undefined) profileData.businessAddress = dto.businessAddress.trim();
+      if (dto.tradeLicenseNo !== undefined) profileData.tradeLicenseNo = dto.tradeLicenseNo;
+      if (Object.keys(profileData).length > 0) {
+        await tx.sellerProfile.update({ where: { id: profile.id }, data: profileData });
+      }
+
+      const shopData = {
+        ...(dto.shopName !== undefined ? { name: dto.shopName.trim() } : {}),
+        ...(dto.shopDescription !== undefined ? { description: dto.shopDescription } : {}),
+        ...(dto.shopPhone !== undefined ? { phone: dto.shopPhone } : {}),
+        ...(dto.shopDistrict !== undefined ? { district: dto.shopDistrict } : {}),
+        ...(dto.shopAddress !== undefined ? { address: dto.shopAddress } : {}),
+        ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
+        ...(dto.bannerUrl !== undefined ? { bannerUrl: dto.bannerUrl } : {}),
+        ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+        ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+        ...(pickupDistrictId ? { pickupDistrictId } : {}),
+        ...(pickupThanaId ? { pickupThanaId } : {}),
+        ...(dto.shopDistrict === undefined && districtName ? { district: districtName } : {}),
+      };
+
+      if (existing) {
+        await tx.shop.update({ where: { id: existing.id }, data: shopData });
+      } else {
+        const base = toUniqueSlug(dto.shopName!);
+        const taken = await tx.shop.findUnique({ where: { slug: base }, select: { id: true } });
+        const slug = taken ? `${base}-${Date.now().toString(36)}` : base;
+        await tx.shop.create({
+          data: {
+            sellerProfileId: profile.id,
+            name: dto.shopName!,
+            slug,
+            status: "PENDING",
+            ...shopData,
+          },
+        });
+      }
+      await this.uploads.attachAssetsInTransaction(tx, [dto.logoUrl, dto.bannerUrl]);
+      return true;
+    });
+
     return this.getApplication(userId);
   }
 
@@ -175,6 +274,13 @@ export class SellersService {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, invalid, {
         accountNumber: invalid,
       });
+    }
+    const allowed = enabledPayoutMethods(await this.settings.get("payout.methods"));
+    if (!isPayoutProvider(dto.method) || !allowed.includes(dto.method)) {
+      throw AppException.unprocessable(
+        ErrorCode.PAYOUT_METHOD_NOT_ALLOWED,
+        "This payout method is not enabled",
+      );
     }
     const normalized =
       dto.method === "ROCKET" ? dto.accountNumber.trim() : normalizeBdPhone(dto.accountNumber);

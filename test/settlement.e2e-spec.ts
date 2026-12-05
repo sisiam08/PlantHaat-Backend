@@ -885,6 +885,21 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       expect(await prisma.payout.count({ where: { sellerProfileId: seller.profile.id } })).toBe(0);
     });
 
+    it("enforces payout.methods for new payout accounts", async () => {
+      const seller = await createShop();
+      await setSettings(app, prisma, { "payout.methods": ["BKASH"] });
+      try {
+        const blocked = await seller.agent
+          .post(`${API}/seller/payout-accounts`)
+          .set("Origin", ORIGIN)
+          .send({ method: "UPAY", accountName: "Seller", accountNumber: "01912345678" })
+          .expect(422);
+        expect(blocked.body.error.code).toBe("PAYOUT_METHOD_NOT_ALLOWED");
+      } finally {
+        await setSettings(app, prisma, { "payout.methods": ["BKASH", "NAGAD", "ROCKET", "UPAY"] });
+      }
+    });
+
     it("keeps legacy bank accounts readable and deletable", async () => {
       const seller = await createShop();
       const key = app.get(AppConfigService).values.DATA_ENCRYPTION_KEY;

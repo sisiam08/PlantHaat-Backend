@@ -26,6 +26,7 @@ import {
   SellerPayoutAccountDto,
 } from "./dto/seller-response.dto";
 import { UpdateApplicationDto } from "./dto/update-application.dto";
+import { UpdateOnboardingDto } from "./dto/update-onboarding.dto";
 import { SellersService } from "./sellers.service";
 
 @ApiTags("Seller onboarding")
@@ -46,6 +47,13 @@ export class SellerApplicationController {
   @ApiEnvelopeResponse(SellerApplicationDto)
   updateApplication(@CurrentUser("id") userId: string, @Body() dto: UpdateApplicationDto) {
     return this.sellersService.updateApplication(userId, dto);
+  }
+
+  @Patch("application/you")
+  @ApiOperation({ summary: "Save personal details and shop details atomically" })
+  @ApiEnvelopeResponse(SellerApplicationDto)
+  updateOnboarding(@CurrentUser("id") userId: string, @Body() dto: UpdateOnboardingDto) {
+    return this.sellersService.updateOnboarding(userId, dto);
   }
 
   @Post("application/documents")

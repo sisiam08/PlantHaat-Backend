@@ -173,6 +173,30 @@ describe("Seller onboarding (e2e)", () => {
     expect(res.body.error.code).toBe("EMAIL_NOT_VERIFIED");
   });
 
+  it("saves personal and shop details atomically in one request", async () => {
+    const { agent } = await registerSeller();
+    const saved = await agent
+      .patch(`${API}/seller/application/you`)
+      .set("Origin", ORIGIN)
+      .send({
+        sellerType: "NURSERY",
+        contactPhone: "01712345678",
+        businessAddress: "Mirpur, Dhaka",
+        shopName: "Atomic Shop",
+        shopPhone: "01812345678",
+        shopDistrict: "Sylhet",
+        shopAddress: "Zindabazar",
+      })
+      .expect(200);
+    expect(saved.body.data.personalPhone).toBe("+8801712345678");
+    expect(saved.body.data.personalAddress).toBe("Mirpur, Dhaka");
+    expect(saved.body.data.shop.name).toBe("Atomic Shop");
+    expect(saved.body.data.shop.phone).toBe("01812345678");
+
+    const application = await agent.get(`${API}/seller/application`).expect(200);
+    expect(application.body.data.shop.name).toBe("Atomic Shop");
+  });
+
   it("saves shop-level payment methods and free delivery in one shop update", async () => {
     const { agent } = await registerSeller();
     const saved = await agent
