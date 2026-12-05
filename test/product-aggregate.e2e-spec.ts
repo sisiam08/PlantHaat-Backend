@@ -1,4 +1,4 @@
-﻿import { type INestApplication } from "@nestjs/common";
+import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import type { Server } from "node:http";
 import request from "supertest";
@@ -17,7 +17,6 @@ function sellerPayload() {
     email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
     password: "Str0ngPass1!",
     name: "Seller",
-    businessName: "Green Valley Nursery",
     contactPhone: "01712345678",
   };
 }

@@ -147,7 +147,7 @@ export class OrdersService {
     const address = await this.prisma.address.findFirst({
       where: { id: dto.addressId, userId: customerId },
       include: {
-        district: { select: { id: true, name: true, insideDhaka: true } },
+        district: { select: { id: true, name: true } },
         thana: { select: { id: true, name: true, dhakaZone: true } },
       },
     });
@@ -250,15 +250,13 @@ export class OrdersService {
           shopName: shop.name,
           subtotal: new Prisma.Decimal(0),
           delivery: {
-            zoneId: "",
-            name: "",
-            charge: new Prisma.Decimal(0),
+            acceptsCod: true,
+            acceptsAdvance: true,
+            freeDeliveryEnabled: false,
             freeDeliveryAbove: null,
             estimatedDaysMin: 1,
             estimatedDaysMax: 3,
-            condition: address.district.insideDhaka ? "INSIDE_DHAKA" : "OUTSIDE_DHAKA",
-            paymentMode: "COD_AND_ADVANCE",
-            freeDeliveryEnabled: false,
+            condition: null,
           },
           quote: null,
           quoteLines: [],
@@ -312,9 +310,9 @@ export class OrdersService {
     for (const group of groups.values()) {
       const delivery = await resolveDeliveryCondition(
         this.prisma,
+        this.settings,
         group.shopId,
-        address.districtId,
-        address.district.insideDhaka,
+        { districtId: address.districtId, thanaId: address.thanaId },
       );
       if (!delivery) {
         problems.push({
@@ -358,8 +356,8 @@ export class OrdersService {
     }
 
     const blocked = shopGroups.filter((group) => {
-      if (dto.paymentMethod === "COD") return group.delivery.paymentMode === "ADVANCE_ONLY";
-      return group.delivery.paymentMode === "COD_ONLY";
+      if (dto.paymentMethod === "COD") return !group.delivery.acceptsCod;
+      return !group.delivery.acceptsAdvance;
     });
     if (blocked.length > 0) {
       throw AppException.badRequest(
@@ -369,7 +367,8 @@ export class OrdersService {
           shops: blocked.map((group) => ({
             shopId: group.shopId,
             condition: group.delivery.condition,
-            paymentMode: group.delivery.paymentMode,
+            acceptsCod: group.delivery.acceptsCod,
+            acceptsAdvance: group.delivery.acceptsAdvance,
           })),
         },
       );
@@ -1320,8 +1319,8 @@ export class OrdersService {
             data: {
               userId: shopOrder.order.customerId,
               type: "ORDER_DELAYED",
-              title: "আপনার অর্ডার বিলম্বিত হচ্ছে",
-              body: `অর্ডার ${shopOrder.shopOrderNumber} এর আনুমানিক ডেলিভারি সময় পেরিয়ে গেছে।`,
+              title: "à¦†à¦ªà¦¨à¦¾à¦° à¦…à¦°à§à¦¡à¦¾à¦° à¦¬à¦¿à¦²à¦®à§à¦¬à¦¿à¦¤ à¦¹à¦šà§à¦›à§‡",
+              body: `à¦…à¦°à§à¦¡à¦¾à¦° ${shopOrder.shopOrderNumber} à¦à¦° à¦†à¦¨à§à¦®à¦¾à¦¨à¦¿à¦• à¦¡à§‡à¦²à¦¿à¦­à¦¾à¦°à¦¿ à¦¸à¦®à¦¯à¦¼ à¦ªà§‡à¦°à¦¿à¦¯à¦¼à§‡ à¦—à§‡à¦›à§‡à¥¤`,
               data: { shopOrderId: shopOrder.id, orderId: shopOrder.order.id },
             },
           });

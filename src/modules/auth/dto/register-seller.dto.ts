@@ -1,16 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsEnum, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { IsEnum, IsOptional, IsString, Matches, MaxLength } from "class-validator";
 
 import { SellerType } from "../../../generated/prisma/enums";
 import { BD_PHONE_REGEX, RegisterDto } from "./register.dto";
 
 export class RegisterSellerDto extends RegisterDto {
-  @ApiProperty({ example: "Green Valley Nursery" })
-  @IsString()
-  @MinLength(2)
-  @MaxLength(150)
-  businessName!: string;
-
   @ApiProperty({ example: "01712345678" })
   @IsString()
   @Matches(BD_PHONE_REGEX, { message: "contactPhone must be a valid Bangladeshi mobile number" })

@@ -56,7 +56,7 @@ function normalizedName(value: string): string {
   return value
     .toLowerCase()
     .replace(/&/g, "and")
-    .replace(/['â€™]/g, "")
+    .replace(/['Ã¢â‚¬â„¢]/g, "")
     .replace(/[^a-z0-9]/g, "");
 }
 
@@ -563,7 +563,7 @@ export class DeliveryQuoteService {
   }) {
     const district = await this.prisma.district.findUnique({
       where: { id: input.districtId },
-      select: { name: true, insideDhaka: true },
+      select: { name: true },
     });
     const results = [];
     let liveBudget = 2;
@@ -624,9 +624,9 @@ export class DeliveryQuoteService {
       }
       const delivery = await resolveDeliveryCondition(
         this.prisma,
+        this.settings,
         shop.shopId,
-        input.districtId,
-        district.insideDhaka,
+        { districtId: input.districtId, thanaId: input.thanaId },
       );
       if (!delivery) {
         results.push({
@@ -670,7 +670,11 @@ export class DeliveryQuoteService {
         estimated: quote.estimated,
         reason: quote.reason ?? null,
         freeDeliveryApplied: quote.freeDeliveryApplied,
-        paymentMode: delivery.paymentMode,
+        paymentMode: delivery.acceptsCod
+          ? delivery.acceptsAdvance
+            ? "COD_AND_ADVANCE"
+            : "COD_ONLY"
+          : "ADVANCE_ONLY",
         estimatedDaysMin: delivery.estimatedDaysMin,
         estimatedDaysMax: delivery.estimatedDaysMax,
       });

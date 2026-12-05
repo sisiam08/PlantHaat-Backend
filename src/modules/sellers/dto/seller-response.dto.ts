@@ -14,6 +14,11 @@ export class SellerShopRefDto {
   @ApiProperty() name!: string;
   @ApiProperty() slug!: string;
   @ApiProperty({ enum: Object.values(ShopStatus) }) status!: ShopStatus;
+  @ApiProperty({ nullable: true, type: String }) phone!: string | null;
+  @ApiProperty({ nullable: true, type: String }) district!: string | null;
+  @ApiProperty({ nullable: true, type: Number }) pickupDistrictId!: number | null;
+  @ApiProperty({ nullable: true, type: String }) pickupThanaId!: string | null;
+  @ApiProperty({ nullable: true, type: String }) address!: string | null;
 }
 
 export class SellerDocumentDto {
@@ -28,6 +33,8 @@ export class SellerApplicationDto {
   @ApiProperty() id!: string;
   @ApiProperty({ enum: Object.values(SellerType) }) sellerType!: SellerType;
   @ApiProperty() businessName!: string;
+  @ApiProperty() personalPhone!: string;
+  @ApiProperty() personalAddress!: string;
   @ApiProperty() contactPhone!: string;
   @ApiProperty({ nullable: true, type: String }) tradeLicenseNo!: string | null;
   @ApiProperty() businessAddress!: string;
@@ -58,6 +65,11 @@ export class SellerShopDto {
   latitude!: string | null;
   @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
   longitude!: string | null;
+  @ApiProperty() acceptsCod!: boolean;
+  @ApiProperty() acceptsAdvance!: boolean;
+  @ApiProperty() freeDeliveryEnabled!: boolean;
+  @ApiProperty({ nullable: true, type: String, description: "Decimal as string" })
+  freeDeliveryAbove!: string | null;
   @ApiProperty({ enum: Object.values(ShopStatus) }) status!: ShopStatus;
   @ApiProperty() isOnVacation!: boolean;
   @ApiProperty({ nullable: true, type: String, format: "date-time" }) vacationUntil!: string | null;

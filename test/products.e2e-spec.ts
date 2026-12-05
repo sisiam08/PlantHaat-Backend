@@ -18,7 +18,6 @@ function sellerPayload() {
     email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
     password: "Str0ngPass1!",
     name: "Seller",
-    businessName: "Green Valley Nursery",
     contactPhone: "01712345678",
   };
 }

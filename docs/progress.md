@@ -1536,3 +1536,56 @@ was not touched.
   failure, and delivery zones were covered by `seller-panel` instead. Courier manual claim creation
   remains inline; large workflows (onboarding wizard, order detail, refund case detail, settings,
   delivery rates) remain pages. No dev migration or dev data change was made.
+
+### Seller onboarding Part 1 (A/B): no zones, fewer questions, shop-level delivery (2026-12-05)
+
+Part 1 of `PLANTHAAT_SELLER_ONBOARDING_ROLES_PAYOUT_PROMPT.md` (sections A and B). Parts 2 (C/D) and
+3 (E) were not run in this session, per the prompt's one-part-per-session split. Test DB only; no dev
+database change.
+
+- **A1 zones removed (verified first).** The seller navbar/dashboard/apply wizard no longer link to
+  `/seller/delivery-zones`; the route redirects to `/seller/shop`; the seller message namespace
+  `seller.zones` is deleted and seller copy no longer mentions delivery zones/conditions. The admin
+  courier "thana zones" copy stays because it describes courier lanes, not seller coverage.
+- **A2 shop-level delivery.** `Shop` now carries `acceptsCod`, `acceptsAdvance`, `freeDeliveryEnabled`
+  and `freeDeliveryAbove`; the shop settings form exposes accepted methods (at least one) and
+  seller-funded free delivery above a minimum order, in the existing single Save. Cart/checkout read
+  those fields for the payment-method intersection and free delivery; `PAYMENT_METHOD_NOT_AVAILABLE`
+  remains server-authoritative. ETA is no longer seller-set: admin registry settings
+  `delivery.eta.cityMin/Max`, `neighbourMin/Max`, `otherMin/Max` (defaults 1-2, 2-3, 3-5) drive cart
+  ETA by courier lane, marked unverified in the settings copy.
+- **A3 additive migration.** `20261205120000_shop_delivery_settings` adds the four Shop columns and
+  backfills from the condition rows: free delivery on only when a row enabled it with a threshold
+  and the higher threshold wins; accepted methods are the intersection (COD kept only if every row
+  allowed it, Advance likewise). It also backfills `SellerProfile.businessName` from the shop name.
+  Old tables/columns remain for history; cart/checkout/quote/orders no longer read condition rows or
+  `District.insideDhaka` for pricing, payment, free delivery or ETA. The resolver still returns a
+  historical condition label only. Delivery quote, booking and order snapshots are unchanged.
+- **B1 one name.** Register-seller and application-update payloads no longer accept `businessName`;
+  the wizard uses the shop name only. The old column is kept and backfilled on submit.
+- **B2 person vs shop.** The application returns `personalPhone`/`personalAddress` separately from
+  the shop phone/district/pickup/address; the merged "You and your shop" step edits both, and Review
+  shows both labelled blocks.
+- **B3 documents.** NID front and NID back are required by submit validation and the review checklist;
+  every other document is optional. The wizard hint states this.
+- **B5 four steps.** The wizard is now You and your shop / Documents / Payout (optional) / Review.
+  `businessName` is gone from the UI and API. The step still contains the existing personal and shop
+  forms (two Save buttons inside one visual step) because the two endpoints were kept; merging them
+  into one atomic save is a known gap.
+- **B4 upload control (not done).** A shared upload component and the raw `type="file"` guard were not
+  built. The existing per-surface buttons/inputs remain (documents, logo/banner, product images,
+  review/complaint photos, payment proof, admin uploads), so this requirement is a gap.
+- **Tests actually run.** Backend typecheck/lint (secret + DB guard) green; backend unit
+  **57 suites / 385 passed**. Full backend e2e on a freshly reset test DB in four slices: slice 1
+  **8/68**, slice 2 **8 suites / 79 passed / 2 skipped** with one courier-booking flake that passed
+  **30/30** on isolated rerun, slice 3 **8/64** (after removing the retired `businessName` from four
+  product fixtures), slice 4 **8 suites / 70 passed / 1 skipped**. Effective total **32 suites /
+  281 passed / 3 skipped**. Targeted regressions also run: seller-onboarding, checkout, delivery-quote
+  and courier-booking all pass. Frontend typecheck green; lint 0 errors (warnings unchanged); full
+  Vitest 41 files/154 plus the new `no-seller-zones` guard; encoding and message-coverage green;
+  `.next-test` build and bundle budgets green. Real Chrome: `seller-panel` 5/5 at bn/en 360/1280
+  (axe/overflow) including the old-URL redirect, and the `delivery-quote` seller shop/redirect case.
+- **Gaps/questions.** B4 shared upload control and its guard are not done. The wizard's merged step
+  still has two Save buttons. Admin seller review shows personal contact and shop name but not the
+  shop phone/address rows yet. Parts 2-3 (unverified gating, role rules, payout providers) are not
+  started. Owner question for Part 3: confirm Rocket accepts 11 or 12 digits.

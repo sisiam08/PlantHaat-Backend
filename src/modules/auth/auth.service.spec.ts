@@ -1,4 +1,4 @@
-﻿import { jest } from "@jest/globals";
+import { jest } from "@jest/globals";
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 import type { JwtService } from "@nestjs/jwt";
 
@@ -191,7 +191,6 @@ describe("AuthService", () => {
           email: "Seller@B.com",
           password: "Str0ngPass1!",
           name: "Seller",
-          businessName: "My Nursery",
           contactPhone: "01798765432",
           phone: "01712345678",
           businessAddress: " Road 2 ",
@@ -204,7 +203,7 @@ describe("AuthService", () => {
         data: { role: string; sellerProfile: { create: Record<string, unknown> } };
       };
       expect(created.data.role).toBe("SELLER");
-      expect(created.data.sellerProfile.create.businessName).toBe("My Nursery");
+      expect(created.data.sellerProfile.create.businessName).toBe("Seller");
       expect(created.data.sellerProfile.create.sellerType).toBe("NURSERY");
     });
   });

@@ -146,7 +146,7 @@ export class AuthService {
           role: "SELLER",
           sellerProfile: {
             create: {
-              businessName: dto.businessName.trim(),
+              businessName: dto.name.trim(),
               contactPhone,
               sellerType: dto.sellerType ?? "NURSERY",
               businessAddress: dto.businessAddress?.trim() ?? "",

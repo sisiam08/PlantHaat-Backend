@@ -29,6 +29,8 @@ export class SellersService {
       id: profile.id,
       sellerType: profile.sellerType,
       businessName: profile.businessName,
+      personalPhone: profile.contactPhone,
+      personalAddress: profile.businessAddress,
       contactPhone: profile.contactPhone,
       tradeLicenseNo: profile.tradeLicenseNo,
       businessAddress: profile.businessAddress,
@@ -44,6 +46,11 @@ export class SellersService {
             name: profile.shops[0].name,
             slug: profile.shops[0].slug,
             status: profile.shops[0].status,
+            phone: profile.shops[0].phone,
+            district: profile.shops[0].district,
+            pickupDistrictId: profile.shops[0].pickupDistrictId,
+            pickupThanaId: profile.shops[0].pickupThanaId,
+            address: profile.shops[0].address,
           }
         : null,
     };
@@ -52,7 +59,6 @@ export class SellersService {
   async updateApplication(userId: string, dto: UpdateApplicationDto) {
     const profile = await this.sellerContext.requireProfile(userId);
     const data: Prisma.SellerProfileUpdateInput = {};
-    if (dto.businessName !== undefined) data.businessName = dto.businessName.trim();
     if (dto.sellerType !== undefined) data.sellerType = dto.sellerType;
     if (dto.contactPhone !== undefined) data.contactPhone = this.normalizePhone(dto.contactPhone);
     if (dto.businessAddress !== undefined) data.businessAddress = dto.businessAddress.trim();
@@ -115,23 +121,14 @@ export class SellersService {
     }
 
     const shop = profile.shops[0];
-    const zoneCount = shop
-      ? await this.prisma.shopDeliveryZone.count({ where: { shopId: shop.id, isActive: true } })
-      : 0;
-    const conditionCount = shop
-      ? await this.prisma.shopDeliveryZone.count({
-          where: { shopId: shop.id, isActive: true, condition: { not: null } },
-        })
-      : 0;
+    const documentTypes = new Set(profile.documents.map((document) => document.type));
 
     const missing: string[] = [];
-    if (profile.businessName.trim().length === 0) missing.push("businessName");
     if (profile.contactPhone.trim().length === 0) missing.push("contactPhone");
     if (profile.businessAddress.trim().length === 0) missing.push("businessAddress");
-    if (profile.documents.length === 0) missing.push("documents");
+    if (!documentTypes.has("NID_FRONT")) missing.push("documents.nidFront");
+    if (!documentTypes.has("NID_BACK")) missing.push("documents.nidBack");
     if (!shop) missing.push("shop");
-    if (zoneCount === 0 || (conditionCount > 0 && conditionCount < 2))
-      missing.push("deliveryZone");
 
     if (missing.length > 0) {
       throw AppException.unprocessable(
@@ -144,13 +141,18 @@ export class SellersService {
     const now = new Date();
     await this.prisma.sellerProfile.update({
       where: { id: profile.id },
-      data: { status: "PENDING", submittedAt: now, rejectionReason: null },
+      data: {
+        status: "PENDING",
+        submittedAt: now,
+        rejectionReason: null,
+        ...(shop ? { businessName: shop.name } : {}),
+      },
     });
 
     await this.notifications.createForAdmins({
       type: "SYSTEM",
       title: "New seller application",
-      body: `${profile.businessName} submitted a seller application for review.`,
+      body: `${shop?.name ?? profile.businessName} submitted a seller application for review.`,
       data: { sellerProfileId: profile.id },
     });
 

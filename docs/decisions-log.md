@@ -827,3 +827,19 @@
   browser specs use `@teststack.local` accounts (or the shared part4 helpers) instead of demo-only
   users. The cart reserves the thana row and hides a transient undeliverable warning while the
   district-scoped cart request is in flight, keeping CLS at about 0.061.
+- **Seller delivery coverage is shop-level, not zone-level (2026-12-05).** Sellers no longer create
+  delivery zones or inside/outside-Dhaka conditions. `Shop.acceptsCod`, `acceptsAdvance`,
+  `freeDeliveryEnabled` and `freeDeliveryAbove` are the source for cart/checkout payment
+  intersection, seller-funded free delivery and the shop settings form. Old condition rows stay for
+  history and only feed the one-time backfill; `District.insideDhaka` is a historical label only.
+- **ETA belongs to the platform courier lane.** Sellers do not set delivery days. Admin settings
+  `delivery.eta.city*`, `neighbour*` and `other*` default to 1-2, 2-3 and 3-5 days and are labelled
+  unverified in the settings copy.
+- **One application name.** The shop name is the seller's business name. `businessName` is removed
+  from the register-seller and application payloads and kept only as a historical column, backfilled
+  from the shop name on submit.
+- **Personal and shop contact are separate.** `contactPhone`/`businessAddress` are the person's
+  identity/verification details; `Shop.phone`/district/pickup/address are the public and pickup
+  details. Both appear in Review.
+- **NID front and back are mandatory.** Submit validation requires both; every other seller document
+  is optional.

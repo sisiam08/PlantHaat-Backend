@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import {
+  IsBoolean,
   IsInt,
   IsNumber,
   IsOptional,
@@ -83,6 +84,28 @@ export class UpdateShopDto {
   @Min(-180)
   @Max(180)
   longitude?: number;
+
+  @ApiPropertyOptional({ default: true, description: "Shop accepts cash on delivery" })
+  @IsOptional()
+  @IsBoolean()
+  acceptsCod?: boolean;
+
+  @ApiPropertyOptional({ default: true, description: "Shop accepts advance payment" })
+  @IsOptional()
+  @IsBoolean()
+  acceptsAdvance?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  freeDeliveryEnabled?: boolean;
+
+  @ApiPropertyOptional({ example: 1500, description: "Seller-funded free delivery above this order amount" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  freeDeliveryAbove?: number | null;
 }
 
 

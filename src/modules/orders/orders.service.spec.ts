@@ -249,6 +249,10 @@ const zoneFixture = {
   freeDeliveryAbove: null,
   estimatedDaysMin: 2,
   estimatedDaysMax: 4,
+  acceptsCod: true,
+  acceptsAdvance: true,
+  freeDeliveryEnabled: false,
+  condition: "INSIDE_DHAKA",
 };
 
 function checkoutDto(overrides: Record<string, unknown> = {}) {

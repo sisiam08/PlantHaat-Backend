@@ -276,8 +276,8 @@ describe("Checkout & orders (e2e)", () => {
 
   it("returns the free-delivery threshold per shop group", async () => {
     const shop = await createShopWithProduct(300, 10);
-    await prisma.shopDeliveryZone.updateMany({
-      where: { shopId: shop.shop.id },
+    await prisma.shop.update({
+      where: { id: shop.shop.id },
       data: { freeDeliveryEnabled: true, freeDeliveryAbove: 1000 },
     });
     const customer = await createCustomer();
@@ -364,28 +364,16 @@ describe("Checkout & orders (e2e)", () => {
     expect(Number(res.body.data.deliveryTotal)).toBe(60);
   });
 
-  it("enforces inside/outside Dhaka payment conditions", async () => {
+  it("enforces shop-level payment methods and free delivery by order amount", async () => {
     const shop = await createShopWithProduct(300, 10);
     const customer = await createCustomer();
-    await prisma.district.update({ where: { id: districtId }, data: { insideDhaka: true } });
-    await prisma.shopDeliveryZone.create({
+    await prisma.shop.update({
+      where: { id: shop.shop.id },
       data: {
-        shopId: shop.shop.id,
-        name: "Inside Dhaka",
-        isNationwide: true,
-        charge: 80,
-        condition: "INSIDE_DHAKA",
-        paymentMode: "COD_ONLY",
-      },
-    });
-    await prisma.shopDeliveryZone.create({
-      data: {
-        shopId: shop.shop.id,
-        name: "Outside Dhaka",
-        isNationwide: true,
-        charge: 120,
-        condition: "OUTSIDE_DHAKA",
-        paymentMode: "ADVANCE_ONLY",
+        acceptsCod: true,
+        acceptsAdvance: false,
+        freeDeliveryEnabled: true,
+        freeDeliveryAbove: 300,
       },
     });
 
@@ -398,10 +386,11 @@ describe("Checkout & orders (e2e)", () => {
       .get(`${API}/cart?districtId=${districtId}`)
       .expect(200);
     expect(cart.body.data.shops[0]).toMatchObject({
-      deliveryCondition: "INSIDE_DHAKA",
       codAllowed: true,
       advanceAllowed: false,
+      freeDeliveryApplied: true,
     });
+    expect(Number(cart.body.data.shops[0].deliveryCharge)).toBe(0);
 
     await customer.agent
       .post(`${API}/checkout`)
@@ -410,14 +399,22 @@ describe("Checkout & orders (e2e)", () => {
       .send({ addressId: customer.addressId, paymentMethod: "ADVANCE" })
       .expect(400);
 
-    await prisma.district.update({ where: { id: districtId }, data: { insideDhaka: false } });
+    await prisma.shop.update({
+      where: { id: shop.shop.id },
+      data: {
+        acceptsCod: false,
+        acceptsAdvance: true,
+        freeDeliveryEnabled: false,
+        freeDeliveryAbove: null,
+      },
+    });
     cart = await customer.agent
       .get(`${API}/cart?districtId=${districtId}`)
       .expect(200);
     expect(cart.body.data.shops[0]).toMatchObject({
-      deliveryCondition: "OUTSIDE_DHAKA",
       codAllowed: false,
       advanceAllowed: true,
+      freeDeliveryApplied: false,
     });
     await customer.agent
       .post(`${API}/checkout`)
@@ -425,6 +422,69 @@ describe("Checkout & orders (e2e)", () => {
       .set("Idempotency-Key", randomUUID())
       .send({ addressId: customer.addressId, paymentMethod: "COD" })
       .expect(400);
+  });
+
+  it("uses the admin courier-lane ETA in the cart", async () => {
+    await prisma.district.update({ where: { id: districtId }, data: { name: "Dhaka" } });
+    const shop = await createShopWithProduct(300, 10);
+    const customer = await createCustomer();
+    await customer.agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 })
+      .expect(200);
+    const cart = await customer.agent
+      .get(`${API}/cart?districtId=${districtId}`)
+      .expect(200);
+    expect(cart.body.data.shops[0].estimatedDaysMin).toBe(2);
+    expect(cart.body.data.shops[0].estimatedDaysMax).toBe(3);
+  });
+
+  it("backfills shop delivery settings from the condition rows", async () => {
+    const shop = await createShopWithProduct(300, 10);
+    await prisma.shopDeliveryZone.createMany({
+      data: [
+        {
+          shopId: shop.shop.id,
+          name: "Inside Dhaka",
+          isNationwide: true,
+          charge: 80,
+          condition: "INSIDE_DHAKA",
+          paymentMode: "COD_ONLY",
+          freeDeliveryEnabled: true,
+          freeDeliveryAbove: 1500,
+        },
+        {
+          shopId: shop.shop.id,
+          name: "Outside Dhaka",
+          isNationwide: true,
+          charge: 120,
+          condition: "OUTSIDE_DHAKA",
+          paymentMode: "COD_AND_ADVANCE",
+          freeDeliveryEnabled: true,
+          freeDeliveryAbove: 2000,
+        },
+      ],
+    });
+    const sql = readFileSync(
+      resolve(
+        process.cwd(),
+        "prisma/migrations/20261205120000_shop_delivery_settings/migration.sql",
+      ),
+      "utf8",
+    );
+    await prisma.$executeRawUnsafe(sql);
+    let updated = await prisma.shop.findUniqueOrThrow({ where: { id: shop.shop.id } });
+    expect(updated.acceptsCod).toBe(true);
+    expect(updated.acceptsAdvance).toBe(false);
+    expect(updated.freeDeliveryEnabled).toBe(true);
+    expect(Number(updated.freeDeliveryAbove)).toBe(2000);
+
+    await prisma.$executeRawUnsafe(sql);
+    updated = await prisma.shop.findUniqueOrThrow({ where: { id: shop.shop.id } });
+    expect(updated.acceptsCod).toBe(true);
+    expect(updated.acceptsAdvance).toBe(false);
+    expect(Number(updated.freeDeliveryAbove)).toBe(2000);
   });
 
   it("backfills both delivery conditions idempotently without overwriting custom values", async () => {

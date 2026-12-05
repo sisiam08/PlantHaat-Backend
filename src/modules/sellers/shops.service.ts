@@ -33,6 +33,8 @@ export class ShopsService {
     const profile = await this.sellerContext.requireProfile(userId);
     const existing = profile.shops[0];
 
+    this.assertPaymentSettings(dto);
+
     if (!existing) {
       if (!dto.name) {
         throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Shop name is required");
@@ -59,6 +61,13 @@ export class ShopsService {
             address: dto.address ?? null,
             latitude: dto.latitude ?? null,
             longitude: dto.longitude ?? null,
+            acceptsCod: dto.acceptsCod ?? true,
+            acceptsAdvance: dto.acceptsAdvance ?? true,
+            freeDeliveryEnabled: dto.freeDeliveryEnabled ?? false,
+            freeDeliveryAbove:
+              dto.freeDeliveryEnabled && dto.freeDeliveryAbove !== undefined
+                ? dto.freeDeliveryAbove
+                : null,
             status: "PENDING",
           },
         });
@@ -78,6 +87,31 @@ export class ShopsService {
     if (dto.address !== undefined) data.address = dto.address;
     if (dto.latitude !== undefined) data.latitude = dto.latitude;
     if (dto.longitude !== undefined) data.longitude = dto.longitude;
+    if (dto.acceptsCod !== undefined) data.acceptsCod = dto.acceptsCod;
+    if (dto.acceptsAdvance !== undefined) data.acceptsAdvance = dto.acceptsAdvance;
+    if (dto.freeDeliveryEnabled !== undefined) data.freeDeliveryEnabled = dto.freeDeliveryEnabled;
+    if (dto.freeDeliveryAbove !== undefined) {
+      data.freeDeliveryAbove = dto.freeDeliveryAbove;
+    }
+
+    const nextAcceptsCod = dto.acceptsCod ?? existing.acceptsCod;
+    const nextAcceptsAdvance = dto.acceptsAdvance ?? existing.acceptsAdvance;
+    if (!nextAcceptsCod && !nextAcceptsAdvance) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Choose at least one accepted payment method",
+      );
+    }
+    const nextFreeEnabled = dto.freeDeliveryEnabled ?? existing.freeDeliveryEnabled;
+    const nextFreeAbove =
+      dto.freeDeliveryAbove !== undefined ? dto.freeDeliveryAbove : existing.freeDeliveryAbove;
+    if (nextFreeEnabled && (nextFreeAbove === null || nextFreeAbove === undefined || Number(nextFreeAbove) <= 0)) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Enter the minimum order amount for free delivery",
+        { freeDeliveryAbove: "Enter the minimum order amount" },
+      );
+    }
 
     const pickupTouched =
       dto.pickupDistrictId !== undefined ||
@@ -142,6 +176,25 @@ export class ShopsService {
       data: { isOnVacation: false, vacationUntil: null, vacationMessage: null },
     });
     return this.toView(updated);
+  }
+
+  private assertPaymentSettings(dto: UpdateShopDto): void {
+    if (dto.acceptsCod === false && dto.acceptsAdvance === false) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Choose at least one accepted payment method",
+      );
+    }
+    if (
+      dto.freeDeliveryEnabled === true &&
+      (dto.freeDeliveryAbove === undefined || dto.freeDeliveryAbove === null || dto.freeDeliveryAbove <= 0)
+    ) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "Enter the minimum order amount for free delivery",
+        { freeDeliveryAbove: "Enter the minimum order amount" },
+      );
+    }
   }
 
   private async resolvePickup(input: {
@@ -234,6 +287,10 @@ export class ShopsService {
     address: string | null;
     latitude: Prisma.Decimal | null;
     longitude: Prisma.Decimal | null;
+    acceptsCod: boolean;
+    acceptsAdvance: boolean;
+    freeDeliveryEnabled: boolean;
+    freeDeliveryAbove: Prisma.Decimal | null;
     status: string;
     isOnVacation: boolean;
     vacationUntil: Date | null;
@@ -259,6 +316,10 @@ export class ShopsService {
       address: shop.address,
       latitude: shop.latitude,
       longitude: shop.longitude,
+      acceptsCod: shop.acceptsCod,
+      acceptsAdvance: shop.acceptsAdvance,
+      freeDeliveryEnabled: shop.freeDeliveryEnabled,
+      freeDeliveryAbove: shop.freeDeliveryAbove,
       status: shop.status,
       isOnVacation: shop.isOnVacation,
       vacationUntil: shop.vacationUntil,

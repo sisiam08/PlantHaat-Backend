@@ -239,7 +239,7 @@ export class CartService {
     const selectedDistrict = districtId
       ? await this.prisma.district.findUnique({
           where: { id: districtId },
-          select: { insideDhaka: true, name: true },
+          select: { id: true },
         })
       : null;
     const validThanaId =
@@ -279,9 +279,9 @@ export class CartService {
         } else {
           const delivery = await resolveDeliveryCondition(
             this.prisma,
+            this.settings,
             group.shopId,
-            districtId,
-            selectedDistrict.insideDhaka,
+            { districtId, thanaId: validThanaId },
           );
           if (delivery) {
             freeDeliveryAbove =
@@ -292,8 +292,8 @@ export class CartService {
             estimatedDaysMin = delivery.estimatedDaysMin;
             estimatedDaysMax = delivery.estimatedDaysMax;
             deliveryCondition = delivery.condition;
-            codAllowed = delivery.paymentMode !== "ADVANCE_ONLY";
-            advanceAllowed = delivery.paymentMode !== "COD_ONLY";
+            codAllowed = delivery.acceptsCod;
+            advanceAllowed = delivery.acceptsAdvance;
             const quote = await this.deliveryQuote.quoteShop({
               shopId: group.shopId,
               districtId,

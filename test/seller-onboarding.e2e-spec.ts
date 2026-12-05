@@ -18,7 +18,6 @@ function sellerPayload() {
     email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
     password: "Str0ngPass1!",
     name: "Seller User",
-    businessName: "Green Valley Nursery",
     contactPhone: "01712345678",
   };
 }
@@ -82,10 +81,7 @@ describe("Seller onboarding (e2e)", () => {
     return agent;
   }
 
-  it.skip("runs the full application → approval flow — KNOWN-FAILING baseline: document key shape", async () => {
-    const district = await prisma.district.create({
-      data: { name: "Dhaka", nameBn: "ঢাকা", division: "Dhaka" },
-    });
+  it.skip("runs the full application Ã¢â€ â€™ approval flow Ã¢â‚¬â€ KNOWN-FAILING baseline: document key shape", async () => {
     const { agent, userId } = await registerSeller();
 
     await agent
@@ -111,19 +107,13 @@ describe("Seller onboarding (e2e)", () => {
       .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
       .expect(201);
 
-    // Create the shop and a delivery zone.
+    // Create the shop.
     const shop = await agent
       .patch(`${API}/seller/shop`)
       .set("Origin", ORIGIN)
       .send({ name: "Green Valley Nursery", district: "Dhaka", address: "Mirpur" })
       .expect(200);
     expect(shop.body.data.status).toBe("PENDING");
-
-    await agent
-      .post(`${API}/seller/delivery-zones`)
-      .set("Origin", ORIGIN)
-      .send({ name: "Dhaka metro", districtIds: [district.id], charge: 60 })
-      .expect(201);
 
     // Submit for review.
     const submitted = await agent
@@ -183,10 +173,65 @@ describe("Seller onboarding (e2e)", () => {
     expect(res.body.error.code).toBe("EMAIL_NOT_VERIFIED");
   });
 
+  it("saves shop-level payment methods and free delivery in one shop update", async () => {
+    const { agent } = await registerSeller();
+    const saved = await agent
+      .patch(`${API}/seller/shop`)
+      .set("Origin", ORIGIN)
+      .send({
+        name: "Payment Test Shop",
+        acceptsCod: true,
+        acceptsAdvance: false,
+        freeDeliveryEnabled: true,
+        freeDeliveryAbove: 1000,
+      })
+      .expect(200);
+    expect(saved.body.data.acceptsCod).toBe(true);
+    expect(saved.body.data.acceptsAdvance).toBe(false);
+    expect(saved.body.data.freeDeliveryEnabled).toBe(true);
+    expect(Number(saved.body.data.freeDeliveryAbove)).toBe(1000);
+
+    const invalid = await agent
+      .patch(`${API}/seller/shop`)
+      .set("Origin", ORIGIN)
+      .send({ acceptsCod: false, acceptsAdvance: false })
+      .expect(400);
+    expect(invalid.body.error.code).toBe("VALIDATION_FAILED");
+  });
+
+  it("blocks submission until both NID sides are attached", async () => {
+    const { agent } = await registerSeller();
+    await agent
+      .patch(`${API}/seller/application`)
+      .set("Origin", ORIGIN)
+      .send({ businessAddress: "Mirpur, Dhaka" })
+      .expect(200);
+    const uploaded = await agent
+      .post(`${API}/uploads/documents`)
+      .set("Origin", ORIGIN)
+      .attach("file", Buffer.from("%PDF-1.4\n"), {
+        filename: "nid.pdf",
+        contentType: "application/pdf",
+      })
+      .expect(201);
+    await agent
+      .post(`${API}/seller/application/documents`)
+      .set("Origin", ORIGIN)
+      .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
+      .expect(201);
+    await agent
+      .patch(`${API}/seller/shop`)
+      .set("Origin", ORIGIN)
+      .send({ name: "NID Test Shop" })
+      .expect(200);
+    const res = await agent
+      .post(`${API}/seller/application/submit`)
+      .set("Origin", ORIGIN)
+      .expect(422);
+    expect(res.body.error.details).toContain("documents.nidBack");
+  });
+
   it("allows admin to reject a submitted application", async () => {
-    const district = await prisma.district.create({
-      data: { name: "Sylhet", nameBn: "সিলেট", division: "Sylhet" },
-    });
     const { agent, userId } = await registerSeller();
     await agent
       .patch(`${API}/seller/application`)
@@ -204,6 +249,11 @@ describe("Seller onboarding (e2e)", () => {
     await agent
       .post(`${API}/seller/application/documents`)
       .set("Origin", ORIGIN)
+      .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
+      .expect(201);
+    await agent
+      .post(`${API}/seller/application/documents`)
+      .set("Origin", ORIGIN)
       .send({ type: "NID_BACK", fileKey: uploaded.body.data.key })
       .expect(201);
     await agent
@@ -211,11 +261,6 @@ describe("Seller onboarding (e2e)", () => {
       .set("Origin", ORIGIN)
       .send({ name: "Sylhet Greens" })
       .expect(200);
-    await agent
-      .post(`${API}/seller/delivery-zones`)
-      .set("Origin", ORIGIN)
-      .send({ name: "Sylhet", districtIds: [district.id], charge: 50 })
-      .expect(201);
     await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
 
     const admin = await adminAgent();
