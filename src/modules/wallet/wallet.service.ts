@@ -10,6 +10,7 @@ import { decryptAesGcm, encryptAesGcm } from "../../common/utils/crypto";
 import { generatePayoutNumber } from "../../common/utils/order-number";
 import { normalizeBdPhone } from "../../common/utils/phone";
 import { payoutDestinationError } from "../../common/validators/payout-destination";
+import { enabledPayoutMethods, isPayoutProvider } from "../../common/payout-methods";
 import { Prisma } from "../../generated/prisma/client";
 import type { PayoutMethod } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -29,7 +30,7 @@ import type {
 
 function maskAccount(method: PayoutMethod, number: string): string {
   const compact = number.replace(/\s+/g, "");
-  if (method === "BKASH" || method === "NAGAD" || method === "ROCKET") {
+  if (method === "BKASH" || method === "NAGAD" || method === "ROCKET" || method === "UPAY") {
     return `${compact.slice(0, 3)}*****${compact.slice(-2)}`;
   }
   return `****${compact.slice(-4)}`;
@@ -62,7 +63,7 @@ export class WalletService {
       orderBy: { createdAt: "desc" },
     });
     const cooldownHours = await this.settings.getNumber("payout.cooldownHours");
-    const methods = (await this.settings.get<PayoutMethod[]>("payout.methods")) ?? [];
+    const methods = enabledPayoutMethods(await this.settings.get("payout.methods"));
     return {
       balances: {
         available: balances.available.toFixed(2),
@@ -120,8 +121,8 @@ export class WalletService {
 
   async saveProfile(userId: string, dto: PayoutProfileDto, meta: RequestMeta) {
     const profile = await this.sellerContext.requireProfile(userId);
-    const allowed = (await this.settings.get<PayoutMethod[]>("payout.methods")) ?? [];
-    if (!allowed.includes(dto.method) || dto.method === "ROCKET") {
+    const allowed = enabledPayoutMethods(await this.settings.get("payout.methods"));
+    if (!isPayoutProvider(dto.method) || !allowed.includes(dto.method)) {
       throw AppException.unprocessable(
         ErrorCode.PAYOUT_METHOD_NOT_ALLOWED,
         "This payout method is not enabled",
@@ -230,8 +231,8 @@ export class WalletService {
       );
     }
     const method = dto.method ?? (await this.profile(userId))?.method;
-    const allowed = (await this.settings.get<PayoutMethod[]>("payout.methods")) ?? [];
-    if (!method || !allowed.includes(method) || method === "ROCKET") {
+    const allowed = enabledPayoutMethods(await this.settings.get("payout.methods"));
+    if (!isPayoutProvider(method) || !allowed.includes(method)) {
       throw AppException.unprocessable(
         ErrorCode.PAYOUT_METHOD_NOT_ALLOWED,
         "This payout method is not enabled",

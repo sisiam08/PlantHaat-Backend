@@ -15,7 +15,7 @@ import { PaginationQueryDto } from "../../../common/dto/pagination-query.dto";
 import { PayoutMethod } from "../../../generated/prisma/enums";
 
 export class PayoutProfileDto {
-  @ApiProperty({ enum: ["BKASH", "NAGAD", "BANK"] })
+  @ApiProperty({ enum: ["BKASH", "NAGAD", "ROCKET", "UPAY"] })
   @IsEnum(PayoutMethod)
   method!: PayoutMethod;
 

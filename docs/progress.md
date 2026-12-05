@@ -1633,3 +1633,35 @@ not run. Test DB only; no dev database change.
   not added (the code paths exist; only DRAFT is exercised in Playwright). Admin review/Q&A/complaint
   forms are still rendered but rejected by the server code; only PDP add-to-cart and wishlist are
   visually disabled. `seller-panel` was not rerun after the Part 2 shell changes.
+
+### Seller onboarding Part 3 (E): payout providers bKash, Nagad, Rocket, Upay (2026-12-05)
+
+Part 3 (section E) of `PLANTHAAT_SELLER_ONBOARDING_ROLES_PAYOUT_PROMPT.md`. Test DB only; no dev
+database change.
+
+- **One provider list.** `src/common/payout-methods.ts` is the backend source of truth:
+  `BKASH`, `NAGAD`, `ROCKET`, `UPAY`; `BANK` is legacy-only. The frontend mirrors it in
+  `src/lib/payout-methods.ts`. `PayoutMethod` gains `UPAY` through the additive migration
+  `20261205130000_payout_upay`; `BANK` stays in the enum so history remains readable.
+- **Validation.** bKash/Nagad/Upay accept the existing BD mobile rule; Rocket accepts 11 or 12
+  digits; Bank returns “Bank payouts are no longer supported”. Masking, cooldown, re-auth,
+  duplicate and admin reveal logic are unchanged. Wallet profile/withdrawal code no longer blocks
+  Rocket and normalises Upay like the other mobile providers.
+- **Surfaces updated.** Seller payout accounts, wallet withdrawal/profile, admin withdrawals
+  destination labels, admin manual payouts, settings default (`payout.methods` = four), seeds,
+  fixtures and messages all list exactly four selectable methods. Bank accounts still render as
+  “Bank (no longer supported)” and can be deleted; they cannot be created or selected for new
+  withdrawals.
+- **Admin toggle.** `payout.methods` remains the registry key; wallet settings/profile/withdrawal
+  filter through the shared list, defaulting to all four.
+- **Tests actually run.** Backend typecheck/lint/secret/DB guard green; payout-destination unit
+  spec **4/4**; settlement e2e **15/15** after fixing the legacy-bank delete Origin header. Frontend
+  typecheck; lint **0 errors / 15 warnings**; full Vitest in two slices passed; encoding and message
+  coverage green; `.next-test` build and bundle budgets green. Real Chrome payout regressions:
+  `part4-payout-destination` 1/1, `part4-withdrawal-reject` 1/1, `part4-withdrawal-validation` 1/1
+  (after opening the URL-backed add-account dialog in the test).
+- **Gaps.** The full backend e2e was last run before Part 3 (32 suites / 285 passed / 3 skipped);
+  after Part 3 only settlement was rerun. Withdrawal end-to-end per provider was not added for
+  Rocket/Upay (profile acceptance for all four is covered; existing withdrawal flows remain BKASH).
+  The add-account endpoint does not itself consult `payout.methods`; the wallet profile/withdrawal
+  paths do.

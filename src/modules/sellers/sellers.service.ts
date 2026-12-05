@@ -177,7 +177,7 @@ export class SellersService {
       });
     }
     const normalized =
-      dto.method === "BANK" ? dto.accountNumber.trim() : normalizeBdPhone(dto.accountNumber);
+      dto.method === "ROCKET" ? dto.accountNumber.trim() : normalizeBdPhone(dto.accountNumber);
     const accountNumberEnc = encryptAesGcm(
       normalized,
       this.config.values.DATA_ENCRYPTION_KEY,

@@ -71,7 +71,7 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       "wallet.codDuesLimit": 1000,
       "payout.minimumAmount": 500,
       "payout.maxPendingRequests": 3,
-      "payout.methods": ["BKASH", "NAGAD", "BANK"],
+      "payout.methods": ["BKASH", "NAGAD", "ROCKET", "UPAY"],
     });
     await useTestDeliveryRates(app, prisma);
     const category = await prisma.category.create({
@@ -804,7 +804,7 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
   });
 
   describe("payout destination validation", () => {
-    it("accepts valid mobile and bank destinations and rejects invalid ones", async () => {
+    it("accepts the four supported destinations and rejects bank/invalid ones", async () => {
       const seller = await createShop();
       const customer = await createCustomer();
 
@@ -816,12 +816,18 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       expect(validMobile.body.data.accountMasked).toBe("****5678");
       expect(validMobile.body.data.needsUpdate).toBe(false);
 
-      const validBank = await seller.agent
-        .post(`${API}/seller/payout-accounts`)
-        .set("Origin", ORIGIN)
-        .send({ method: "BANK", accountName: "Seller", accountNumber: "1234-5678-9012" })
-        .expect(201);
-      expect(validBank.body.data.needsUpdate).toBe(false);
+      for (const [method, number] of [
+        ["NAGAD", "01812345678"],
+        ["ROCKET", "017123456789"],
+        ["UPAY", "01912345678"],
+      ] as const) {
+        const response = await seller.agent
+          .post(`${API}/seller/payout-accounts`)
+          .set("Origin", ORIGIN)
+          .send({ method, accountName: "Seller", accountNumber: number })
+          .expect(201);
+        expect(response.body.data.needsUpdate).toBe(false);
+      }
 
       const invalidBkash = await seller.agent
         .post(`${API}/seller/payout-accounts`)
@@ -834,14 +840,15 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       await seller.agent
         .post(`${API}/seller/payout-accounts`)
         .set("Origin", ORIGIN)
-        .send({ method: "NAGAD", accountName: "Seller", accountNumber: "0180000000" })
+        .send({ method: "ROCKET", accountName: "Seller", accountNumber: "0171234567" })
         .expect(400);
 
-      await seller.agent
+      const legacyBank = await seller.agent
         .post(`${API}/seller/payout-accounts`)
         .set("Origin", ORIGIN)
-        .send({ method: "BANK", accountName: "Seller", accountNumber: "12ab" })
+        .send({ method: "BANK", accountName: "Seller", accountNumber: "1234-5678-9012" })
         .expect(400);
+      expect(legacyBank.body.error.details.accountNumber).toMatch(/no longer supported/i);
 
       await customer.agent
         .post(`${API}/seller/payout-accounts`)
@@ -876,6 +883,49 @@ describe("Settlement ledger, release, disputes and withdrawals (real DB)", () =>
       expect(blocked.body.error.code).toBe("PAYOUT_DESTINATION_INVALID");
       expect(blocked.body.error.details.accountNumber).toMatch(/mobile/i);
       expect(await prisma.payout.count({ where: { sellerProfileId: seller.profile.id } })).toBe(0);
+    });
+
+    it("keeps legacy bank accounts readable and deletable", async () => {
+      const seller = await createShop();
+      const key = app.get(AppConfigService).values.DATA_ENCRYPTION_KEY;
+      const bank = await prisma.sellerPayoutAccount.create({
+        data: {
+          sellerProfileId: seller.profile.id,
+          method: "BANK",
+          accountName: "Legacy Bank",
+          accountNumberEnc: encryptAesGcm("1234-5678-9012", key),
+          accountMasked: "****9012",
+          isDefault: true,
+        },
+      });
+      const list = await seller.agent.get(`${API}/seller/payout-accounts`).expect(200);
+      const row = (list.body.data as { id: string; method: string; needsUpdate: boolean }[]).find(
+        (account) => account.id === bank.id,
+      );
+      expect(row?.method).toBe("BANK");
+      expect(row?.needsUpdate).toBe(true);
+
+      await seller.agent
+        .delete(`${API}/seller/payout-accounts/${bank.id}`)
+        .set("Origin", ORIGIN)
+        .expect(204);
+      expect(await prisma.sellerPayoutAccount.count({ where: { id: bank.id } })).toBe(0);
+    });
+
+    it("accepts a wallet payout profile for each supported method", async () => {
+      for (const [method, accountNumber] of [
+        ["BKASH", "01712345678"],
+        ["NAGAD", "01812345678"],
+        ["ROCKET", "017123456789"],
+        ["UPAY", "01912345678"],
+      ] as const) {
+        const seller = await createShop();
+        await seller.agent
+          .put(`${API}/seller/wallet/payout-profile`)
+          .set("Origin", ORIGIN)
+          .send({ method, accountName: "Seller", accountNumber })
+          .expect(200);
+      }
     });
   });
 });

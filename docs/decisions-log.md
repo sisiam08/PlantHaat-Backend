@@ -856,3 +856,11 @@
   orders/reviews and is a single switch to remove if the owner disagrees.
 - **Address defaulting stays in the existing service.** Checkout uses the default address, allows
   choosing another and adding one, and now exposes “Set as default” using the existing endpoint.
+- **Payout providers are bKash, Nagad, Rocket and Upay (2026-12-05).** `BANK` remains in the enum for
+  historical accounts and withdrawals but is not selectable, cannot be created, and renders as
+  “Bank (no longer supported)”. One shared backend list drives validation, wallet/profile,
+  settings default, seeds and admin labels; the frontend mirrors it.
+- **Rocket accepts 11 or 12 digits.** This is flagged for owner confirmation; other mobile providers
+  keep the standard BD mobile rule. Existing masking/cooldown/re-auth behaviour is unchanged.
+- **`payout.methods` remains the enable/disable switch.** Wallet profile and withdrawal paths filter
+  through it, defaulting to all four providers.
