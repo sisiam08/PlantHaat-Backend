@@ -13,7 +13,7 @@ import { WishlistAddedDto, WishlistItemDto } from "./dto/wishlist-response.dto";
 import { WishlistService } from "./wishlist.service";
 
 @ApiTags("Wishlist")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("wishlist")
 export class WishlistController {
   constructor(private readonly wishlistService: WishlistService) {}

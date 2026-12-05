@@ -1589,3 +1589,47 @@ database change.
   still has two Save buttons. Admin seller review shows personal contact and shop name but not the
   shop phone/address rows yet. Parts 2-3 (unverified gating, role rules, payout providers) are not
   started. Owner question for Part 3: confirm Rocket accepts 11 or 12 digits.
+
+### Seller onboarding Part 2 (C/D): unverified gating, roles, admin/seller purchase rules (2026-12-05)
+
+Part 2 of `PLANTHAAT_SELLER_ONBOARDING_ROLES_PAYOUT_PROMPT.md` (sections C and D). Part 3 (E) was
+not run. Test DB only; no dev database change.
+
+- **C unverified seller.** The seller layout now server-checks `sellerStatus`. For every non-APPROVED
+  seller it renders a blurred placeholder and a non-dismissable dialog (Escape/outside click blocked,
+  no close button) with the status copy: DRAFT → start application; PENDING → under review + support;
+  REJECTED → reason + edit/resubmit; SUSPENDED → support. The operational page children are not
+  mounted, so no approved-only data is fetched. Seller nav items are rendered as locked,
+  `aria-disabled` non-links except the application; the store link stays available. The server-side
+  approved-seller guard remains.
+- **C error mapping.** `QueryError` now accepts the query error, maps known backend codes through
+  `apiErrorMessage`, and hides Retry for 4xx errors that cannot succeed on retry; 13 list callers
+  now pass `error` instead of a generic message.
+- **D1 role redirects.** Login and the proxy use a role-aware `returnTo`: admin only returns inside
+  `/admin`, seller only inside `/seller`; everything else goes to the panel home. Customers are
+  unchanged. The seller shell already links to the store, and the store account menu already links
+  back to the role panel.
+- **D2 admin cannot buy.** Admin is excluded from customer purchase roles; `RolesGuard` now returns
+  `ADMIN_CANNOT_PURCHASE` when an admin hits a customer purchase route. The store shows an “Admin
+  preview” notice; PDP add-to-cart and wishlist hearts are disabled with an explanation. Server
+  blocks cart, checkout, wishlist, reviews, Q&A writes, complaints, advance payments and customer
+  refunds.
+- **D3 seller can buy, not own shop.** Cart, checkout, orders, wishlist, reviews, Q&A writes,
+  complaints and advance payments now allow SELLER. `PUT /cart/items` and checkout reject an item
+  from the seller's own shop with `OWN_SHOP_PRODUCT_NOT_ALLOWED`; the PDP disables purchase for the
+  seller's own shop.
+- **D4 addresses.** Checkout already selects the default address, lets the buyer pick another saved
+  address and add a new one. A “Set as default” action was added to the checkout address cards. An
+  e2e covers add + default + checkout for a customer; the same address service is role-neutral.
+- **Tests actually run.** Backend typecheck/lint/secret/DB guard green; backend unit
+  **57 suites / 385 passed**. Full backend e2e on a freshly reset test DB in four slices:
+  **68**, **82 passed / 2 skipped**, **64**, **71 passed / 1 skipped** = **32 suites / 285 passed /
+  3 skipped**. Frontend typecheck; lint **0 errors / 15 warnings**; full Vitest in two slices
+  **28 files / 108 tests** + **15 files / 51 tests**; encoding and message coverage green;
+  `.next-test` build and bundle budgets green. Real Chrome: `auth-redirect` **6/6**, seller-unverified
+  **2/2** (DRAFT dialog, locked nav, no approved calls, Escape blocked, axe, focus, browse store),
+  `access-control` **8 passed / 1 skipped**, `admin-preview` **1/1** (notice + disabled PDP purchase).
+- **Gaps.** Browser coverage for PENDING/REJECTED/SUSPENDED dialogs and the approval-refresh flow was
+  not added (the code paths exist; only DRAFT is exercised in Playwright). Admin review/Q&A/complaint
+  forms are still rendered but rejected by the server code; only PDP add-to-cart and wishlist are
+  visually disabled. `seller-panel` was not rerun after the Part 2 shell changes.

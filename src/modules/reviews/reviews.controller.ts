@@ -43,7 +43,7 @@ export class ReviewsController {
     return this.reviewsService.listForProduct(slug, query);
   }
 
-  @Roles(Role.CUSTOMER)
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("orders/items/:orderItemId/review")
   @ApiOperation({ summary: "Review a delivered order item" })
   @ApiEnvelopeResponse(ReviewDto, { status: 201 })
@@ -55,7 +55,7 @@ export class ReviewsController {
     return this.reviewsService.create(customerId, orderItemId, dto);
   }
 
-  @Roles(Role.CUSTOMER)
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Patch("reviews/:id")
   @ApiOperation({ summary: "Edit your review (within 7 days)" })
   @ApiEnvelopeResponse(ReviewDto)
@@ -67,7 +67,7 @@ export class ReviewsController {
     return this.reviewsService.update(customerId, id, dto);
   }
 
-  @Roles(Role.CUSTOMER)
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Delete("reviews/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete your review" })

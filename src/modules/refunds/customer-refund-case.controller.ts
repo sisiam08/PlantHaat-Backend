@@ -25,7 +25,7 @@ import {
 import { RefundCaseService } from "./refund-case.service";
 
 @ApiTags("Customer refunds")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("refunds/cases")
 export class CustomerRefundCaseController {
   constructor(private readonly cases: RefundCaseService) {}

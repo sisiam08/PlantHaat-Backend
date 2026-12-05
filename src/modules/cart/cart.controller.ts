@@ -21,7 +21,7 @@ import { CartViewDto } from "./dto/cart-response.dto";
 import { PutCartItemDto } from "./dto/put-cart-item.dto";
 
 @ApiTags("Cart")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("cart")
 export class CartController {
   constructor(private readonly cartService: CartService) {}

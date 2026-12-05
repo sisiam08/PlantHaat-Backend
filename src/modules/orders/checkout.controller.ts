@@ -11,7 +11,7 @@ import { OrderDetailDto } from "./dto/order-response.dto";
 import { OrdersService } from "./orders.service";
 
 @ApiTags("Checkout")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller()
 export class CheckoutController {
   constructor(private readonly ordersService: OrdersService) {}

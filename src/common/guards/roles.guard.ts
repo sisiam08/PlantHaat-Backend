@@ -26,6 +26,12 @@ export class RolesGuard implements CanActivate {
       throw AppException.unauthorized(ErrorCode.UNAUTHENTICATED, "Authentication required");
     }
     if (!required.includes(user.role)) {
+      if (user.role === "ADMIN" && required.includes("CUSTOMER")) {
+        throw AppException.forbidden(
+          ErrorCode.ADMIN_CANNOT_PURCHASE,
+          "Admin accounts cannot buy, save or review as a customer",
+        );
+      }
       throw AppException.forbidden(
         ErrorCode.FORBIDDEN_ROLE,
         "You do not have permission to perform this action",

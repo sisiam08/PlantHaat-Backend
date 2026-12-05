@@ -843,3 +843,16 @@
   details. Both appear in Review.
 - **NID front and back are mandatory.** Submit validation requires both; every other seller document
   is optional.
+- **Unverified sellers are gated before data fetches (2026-12-05).** The seller layout mounts the
+  blurred status shell instead of page children until `sellerStatus === APPROVED`; nav items are
+  locked non-links except the application. The blocking dialog is intentionally non-dismissable.
+- **Role returnTo is panel-scoped.** Admin and seller logins only honour `returnTo` inside their own
+  panel; customers keep the previous behaviour.
+- **Admin purchase is server-blocked with a dedicated code.** Admin may browse, but every customer
+  purchase/save route returns `ADMIN_CANNOT_PURCHASE`; the store shows an admin-preview notice and
+  disables PDP/wishlist purchase controls.
+- **Sellers may buy, except from their own shop.** Customer purchase controllers allow CUSTOMER and
+  SELLER. Cart/checkout reject own-shop items with `OWN_SHOP_PRODUCT_NOT_ALLOWED`; this prevents fake
+  orders/reviews and is a single switch to remove if the owner disagrees.
+- **Address defaulting stays in the existing service.** Checkout uses the default address, allows
+  choosing another and adding one, and now exposes “Set as default” using the existing endpoint.

@@ -205,6 +205,10 @@ export class OrdersService {
         problems.push({ variantId: variant.id, code: "VARIANT_UNAVAILABLE" });
         continue;
       }
+      if (seller.userId === customerId) {
+        problems.push({ variantId: variant.id, code: "OWN_SHOP_PRODUCT_NOT_ALLOWED" });
+        continue;
+      }
       if (shop.status !== "ACTIVE" || seller.status !== "APPROVED") {
         problems.push({ variantId: variant.id, code: "SHOP_UNAVAILABLE" });
         continue;

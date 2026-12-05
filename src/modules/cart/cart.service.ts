@@ -65,7 +65,14 @@ export class CartService {
         price: true,
         product: {
           select: {
-            shop: { select: { id: true, duesHidden: true, duesGraceUntil: true } },
+            shop: {
+              select: {
+                id: true,
+                duesHidden: true,
+                duesGraceUntil: true,
+                sellerProfile: { select: { userId: true } },
+              },
+            },
           },
         },
       },
@@ -74,6 +81,12 @@ export class CartService {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Variant not found");
     }
     const shop = variant.product.shop;
+    if (shop.sellerProfile.userId === userId) {
+      throw AppException.badRequest(
+        ErrorCode.OWN_SHOP_PRODUCT_NOT_ALLOWED,
+        "You cannot buy products from your own shop",
+      );
+    }
     if (
       shop.duesHidden &&
       !(shop.duesGraceUntil && shop.duesGraceUntil.getTime() > Date.now())

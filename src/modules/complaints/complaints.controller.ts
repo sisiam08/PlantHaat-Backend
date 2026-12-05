@@ -19,7 +19,7 @@ import {
 import { ComplaintCommentDto, CreateComplaintDto, QueryComplaintsDto } from "./dto/complaint.dto";
 
 @ApiTags("Complaints")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("complaints")
 export class ComplaintsController {
   constructor(private readonly complaintsService: ComplaintsService) {}

@@ -19,7 +19,7 @@ import { OrderTrackingService } from "./order-tracking.service";
 import { OrdersService } from "./orders.service";
 
 @ApiTags("Orders")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("orders")
 export class OrdersController {
   constructor(

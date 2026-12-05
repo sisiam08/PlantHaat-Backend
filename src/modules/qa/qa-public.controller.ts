@@ -15,6 +15,8 @@ import { Throttle } from "@nestjs/throttler";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Public } from "../../common/decorators/public.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { Role } from "../../generated/prisma/enums";
 import {
   ApiCursorPaginatedResponse,
   ApiEnvelopeResponse,
@@ -74,6 +76,7 @@ export class QaPublicController {
     return this.qa.listReviewReplies(id, query);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("products/:id/questions")
   @Throttle({ default: { limit: 5, ttl: 60 * 60 * 1000 } })
   @ApiOperation({ summary: "Ask a question (verified users only)" })
@@ -86,6 +89,7 @@ export class QaPublicController {
     return this.qa.askQuestion(userId, productId, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Patch("questions/:id")
   @ApiOperation({ summary: "Edit your question" })
   @ApiEnvelopeResponse(QuestionDto)
@@ -97,6 +101,7 @@ export class QaPublicController {
     return this.qa.updateQuestion(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Delete("questions/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete your question (15 min window once answered)" })
@@ -105,6 +110,7 @@ export class QaPublicController {
     await this.qa.deleteQuestion(userId, id);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("questions/:id/answers")
   @Throttle(ANSWER_THROTTLE)
   @ApiOperation({ summary: "Answer a question (verified users only)" })
@@ -117,6 +123,7 @@ export class QaPublicController {
     return this.qa.answerQuestion(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Patch("answers/:id")
   @ApiOperation({ summary: "Edit your answer" })
   @ApiEnvelopeResponse(AnswerDto)
@@ -128,6 +135,7 @@ export class QaPublicController {
     return this.qa.updateAnswer(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Delete("answers/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete your answer" })
@@ -136,6 +144,7 @@ export class QaPublicController {
     await this.qa.deleteAnswer(userId, id);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("answers/:id/replies")
   @Throttle(ANSWER_THROTTLE)
   @ApiOperation({ summary: "Reply to an answer (verified users only)" })
@@ -148,6 +157,7 @@ export class QaPublicController {
     return this.qa.replyToAnswer(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("reviews/:id/replies")
   @Throttle(ANSWER_THROTTLE)
   @ApiOperation({ summary: "Reply to a review (verified users only)" })
@@ -160,6 +170,7 @@ export class QaPublicController {
     return this.qa.replyToReview(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Patch("replies/:id")
   @ApiOperation({ summary: "Edit your reply" })
   @ApiEnvelopeResponse(ReplyDto)
@@ -171,6 +182,7 @@ export class QaPublicController {
     return this.qa.updateReply(userId, id, dto.body);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Delete("replies/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: "Delete your reply" })
@@ -179,6 +191,7 @@ export class QaPublicController {
     await this.qa.deleteReply(userId, id);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("questions/:id/report")
   @ApiOperation({ summary: "Report a question" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })
@@ -190,6 +203,7 @@ export class QaPublicController {
     return this.qa.reportContent(userId, "QUESTION", id, dto.reason);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("answers/:id/report")
   @ApiOperation({ summary: "Report an answer" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })
@@ -201,6 +215,7 @@ export class QaPublicController {
     return this.qa.reportContent(userId, "ANSWER", id, dto.reason);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("replies/:id/report")
   @ApiOperation({ summary: "Report a reply" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })
@@ -212,6 +227,7 @@ export class QaPublicController {
     return this.qa.reportContent(userId, "REPLY", id, dto.reason);
   }
 
+  @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("reviews/:id/report")
   @ApiOperation({ summary: "Report a review" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })

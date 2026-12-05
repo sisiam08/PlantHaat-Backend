@@ -58,7 +58,7 @@ describe("Checkout & orders (e2e)", () => {
     });
     categoryId = category.id;
     const district = await prisma.district.create({
-      data: { name: `Dhaka-${suffix()}`, nameBn: "ঢাকা", division: "Dhaka" },
+      data: { name: `Dhaka-${suffix()}`, nameBn: "à¦¢à¦¾à¦•à¦¾", division: "Dhaka" },
     });
     districtId = district.id;
     await useTestDeliveryRates(app, prisma);
@@ -627,6 +627,115 @@ describe("Checkout & orders (e2e)", () => {
     });
     expect(finalStock.stockQty).toBe(0);
     expect(await prisma.order.count()).toBe(1);
+  });
+
+  it("lets a seller buy another shop but blocks their own shop", async () => {
+    const own = await createShopWithProduct(300, 10);
+    const other = await createShopWithProduct(200, 10);
+    const ownProfile = await prisma.sellerProfile.findUniqueOrThrow({
+      where: { id: own.shop.sellerProfileId },
+      include: { user: true },
+    });
+    const agent = request.agent(server);
+    await agent
+      .post(`${API}/auth/login`)
+      .send({ email: ownProfile.user.email, password: "SellerPass1!" })
+      .expect(200);
+    await prisma.address.create({
+      data: {
+        userId: ownProfile.userId,
+        recipientName: "Seller",
+        phone: "01712345678",
+        districtId,
+        area: "Mirpur",
+        addressLine: "House 2",
+        isDefault: true,
+      },
+    });
+    const ownItem = await agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: own.variant.id, quantity: 1 })
+      .expect(400);
+    expect(ownItem.body.error.code).toBe("OWN_SHOP_PRODUCT_NOT_ALLOWED");
+
+    await agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: other.variant.id, quantity: 1 })
+      .expect(200);
+    const address = await prisma.address.findFirstOrThrow({
+      where: { userId: ownProfile.userId },
+    });
+    await agent
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: address.id, paymentMethod: "COD" })
+      .expect(200);
+  });
+
+  it("lets a buyer add, choose and default another delivery address", async () => {
+    const shop = await createShopWithProduct(300, 10);
+    const customer = await createCustomer();
+    const created = await customer.agent
+      .post(`${API}/addresses`)
+      .set("Origin", ORIGIN)
+      .send({
+        recipientName: "Second Buyer",
+        phone: "01798765432",
+        districtId,
+        area: "Uttara",
+        addressLine: "House 9",
+        isDefault: false,
+      })
+      .expect(201);
+    const secondId = created.body.data.id as string;
+    await customer.agent
+      .post(`${API}/addresses/${secondId}/default`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    const list = await customer.agent.get(`${API}/addresses`).expect(200);
+    const second = (list.body.data as { id: string; isDefault: boolean }[]).find(
+      (row) => row.id === secondId,
+    );
+    expect(second?.isDefault).toBe(true);
+
+    await customer.agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 })
+      .expect(200);
+    await customer.agent
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: secondId, paymentMethod: "COD" })
+      .expect(200);
+  });
+
+  it("blocks admin purchases with ADMIN_CANNOT_PURCHASE", async () => {
+    const shop = await createShopWithProduct(300, 10);
+    const admin = await prisma.user.create({
+      data: {
+        email: `admin_${suffix()}@example.com`,
+        name: "Admin",
+        passwordHash: await hashPassword("AdminPass1!"),
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const agent = request.agent(server);
+    await agent
+      .post(`${API}/auth/login`)
+      .send({ email: admin.email, password: "AdminPass1!" })
+      .expect(200);
+    const blocked = await agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 })
+      .expect(403);
+    expect(blocked.body.error.code).toBe("ADMIN_CANNOT_PURCHASE");
   });
 });
 

@@ -9,7 +9,7 @@ import { CreatePaymentSubmissionDto } from "./dto/payment.dto";
 import { PaymentsService } from "./payments.service";
 
 @ApiTags("Advance payments")
-@Roles(Role.CUSTOMER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("advance-payments")
 export class PaymentsController {
   constructor(private readonly payments: PaymentsService) {}
