@@ -58,6 +58,11 @@ export const envSchema = z.object({
 
   MAIL_PROVIDER: z.enum(["log", "resend"]).default("log"),
   RESEND_API_KEY: optionalString,
+  /** Override for tests or a self-hosted proxy; production uses the Resend API. */
+  RESEND_API_BASE_URL: z.preprocess(
+    emptyToUndefined,
+    z.string().url().default("https://api.resend.com"),
+  ),
   MAIL_FROM: z.string().min(1).default("PlantHaat <no-reply@planthaat.local>"),
   MAIL_REPLY_TO: optionalString,
   RESEND_WEBHOOK_SECRET: optionalString,
@@ -158,7 +163,7 @@ export const envSchema = z.object({
         add("CORS_ORIGINS", `CORS origin must be a public https URL in production: ${origin}`);
       }
     }
-    if (/planthaat\.local$/i.test(value.MAIL_FROM)) {
+    if (/@[^>\s]+\.local(?:\s*>|$)/i.test(value.MAIL_FROM)) {
       add("MAIL_FROM", "MAIL_FROM must not use the development .local domain in production");
     }
     if (value.MAIL_PROVIDER !== "resend") {

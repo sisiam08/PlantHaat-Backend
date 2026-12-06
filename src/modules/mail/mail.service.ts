@@ -89,6 +89,7 @@ export class MailService {
             apiKey: values.RESEND_API_KEY,
             from: values.MAIL_FROM,
             replyTo: values.MAIL_REPLY_TO,
+            endpoint: `${(values.RESEND_API_BASE_URL ?? "https://api.resend.com").replace(/\/+$/, "")}/emails`,
           })
         : null;
   }

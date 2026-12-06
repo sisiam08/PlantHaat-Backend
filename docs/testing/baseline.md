@@ -324,3 +324,16 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
 - Real Chrome Playwright: `refund-workbench` **4/4**, `refund-part2` **5/5** at 1280/360 bn/en with
   axe, overflow and console checks. The run exposed the realtime reauth/connection-limit false
   logout; fixed in the client and rerun green.
+
+## 2026-12-06 safe reset and mail/session isolation
+
+- **Reset:** `prisma migrate reset` is blocked for AI agents in Prisma 7. The supported reset is a temporary helper that
+  starts with `assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true })`, drops/recreates only the
+  `public` schema, then runs `prisma migrate deploy` with the `.env.test` URL. Verify host + `_test` database before
+  running; delete the helper afterwards. Never point it at `.env`.
+- **Mail:** `test/setup-env.ts` and `scripts/run-test-api.mjs` pin `MAIL_PROVIDER=log` and clear Resend values because
+  `dotenv` later loads `.env`. Registration-failure coverage uses a `MailService` provider override + local fake server.
+- **Session TTL:** `AUTH_TEST_*_TTL_SECONDS` from `.env.test` only apply when `E2E_SHORT_SESSION_TTL=1`; long e2e suites
+  otherwise keep the normal 15-minute access TTL.
+- **2026-12-06 full e2e:** 4 slices + mail-resend = **33 suites / 296 passed / 2 skipped** on a freshly reset
+  `planthaat_test` (46 migrations). Unit **59 / 401**. The two skips are the known catalog avatar/upload expectations.

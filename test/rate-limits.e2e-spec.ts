@@ -1,5 +1,6 @@
 import { THROTTLER_LIMIT, THROTTLER_TTL } from "@nestjs/throttler/dist/throttler.constants";
 
+import { AuthController } from "../src/modules/auth/auth.controller";
 import { ComplaintsController } from "../src/modules/complaints/complaints.controller";
 import { CheckoutController } from "../src/modules/orders/checkout.controller";
 import { PaymentsController } from "../src/modules/payments/payments.controller";
@@ -25,5 +26,11 @@ describe("abuse limits on money and upload paths", () => {
     const { limit: actualLimit, ttl } = metadata(handler);
     expect(actualLimit).toBe(limit);
     expect(ttl).toBe(60_000);
+  });
+
+  it("limits verification resends per IP to three per hour", () => {
+    const { limit, ttl } = metadata(AuthController.prototype.resendVerification);
+    expect(limit).toBe(3);
+    expect(ttl).toBe(60 * 60 * 1000);
   });
 });

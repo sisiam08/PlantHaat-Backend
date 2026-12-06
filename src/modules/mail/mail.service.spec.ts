@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 
+import { Logger } from "@nestjs/common";
 import { jest } from "@jest/globals";
 
 import type { AppConfigService } from "../../config/app-config.service";
@@ -101,7 +102,9 @@ describe("Resend mail provider", () => {
         endpoint,
         timeoutMs: 25,
       });
-      await expect(provider.send(message())).rejects.toBeInstanceOf(MailDeliveryError);
+      const failure = await provider.send(message()).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(MailDeliveryError);
+      expect(String(failure)).not.toContain("re_test_key");
     } finally {
       server.close();
     }
@@ -119,6 +122,15 @@ describe("MailService provider switch", () => {
     await expect(service.sendNow(message())).resolves.toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+
+  it("writes the verification link to the log for local delivery", async () => {
+    const log = jest.spyOn(Logger.prototype, "log").mockImplementation(() => undefined);
+    const service = new MailService(config({ MAIL_PROVIDER: "log", MAIL_FROM: "PlantHaat <no-reply@example.com>" }));
+    const url = "https://planthaat.example.com/verify-email?token=local_token";
+    await expect(service.sendNow(message({ text: `Verify: ${url}` }))).resolves.toBe(true);
+    expect(String(log.mock.calls.at(-1)?.[0])).toContain(url);
+    log.mockRestore();
   });
 
   it("uses Resend when configured", async () => {

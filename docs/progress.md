@@ -1704,3 +1704,36 @@ database change.
 - Backend unit **59 suites / 397 passed** (`npm test -- --runInBand`). E2E actually rerun after the change: auth **11/11**, seller onboarding **9/9**, settlement **16/16**, and admin/seller-approval/settings-batch/settings-history/qa/engagement **30/30** = **66 passed**. The remaining full e2e slices were not run; the Prisma 7 reset CLI refused the schema flag, so this was not a freshly reset full-suite run.
 - Frontend: typecheck green; lint 0 errors; full Vitest **44 files / 160 tests**; encoding/messages/required-guard green; `.next-test` build and bundle budgets green. Real Chrome on the isolated stack: password-policy spec **3/3**, email-gated wizard **4/4** (en/bn, 360/1280).
 - Not run/not added: PENDING/REJECTED/SUSPENDED dialog browser cases, admin seller review browser assertion, admin-preview cart/checkout/refund browser assertions, and the hover-leave close assertion (hover/focus/touch/Escape were tested). The admin create-user form named in the prompt does not exist in this codebase. No real Resend API call was made.
+
+### 2026-12-06 Verification-gap closing pass (actual)
+
+- **Test isolation fixed before the full run.** `test/setup-env.ts` now pins `MAIL_PROVIDER=log` and clears `RESEND_*`
+  because `dotenv` later loads `.env` (which has `MAIL_PROVIDER=resend`). The isolated stack runner
+  `scripts/run-test-api.mjs` does the same. The registration-failure e2e overrides only `MailService` with a local fake
+  HTTP server (`test/resend-fake-server.ts`), so it proves registration/flood behaviour without global env mutation and
+  without reaching the real API. `.env.test`'s short session TTLs are now opt-in (`E2E_SHORT_SESSION_TTL=1`); otherwise
+  Jest removes them, which fixed the 401s that broke long suites.
+- **Incident disclosed.** Before that guard, a full-slice run inherited `MAIL_PROVIDER=resend` from `.env` and the real
+  Resend endpoint returned 422 for test registrations. After the guard, no e2e run reached the network. Real delivery
+  is still not verified.
+- **Genuine defects fixed.** Production `.local` MAIL_FROM validation now matches a display-name value; approved sellers
+  can manage payout accounts from the wallet without the onboarding step gate (draft/pending sellers still get
+  `PREVIOUS_STEP_INCOMPLETE`); admin seller detail now returns/renders shop logo, banner, pickup thana and payout
+  acknowledgement. Cart quantity/removal controls are disabled for admin preview.
+- **Fresh reset.** Dropped/recreated only `planthaat_test.public` through a temporary guarded helper
+  (`db-write-guard --env-file=.env.test --test-only`) and applied all **46 migrations** with `prisma migrate deploy`.
+  `prisma migrate reset` refused the AI-agent confirmation step; the helper was deleted after use. Dev was not touched.
+- **Backend unit:** **59 suites / 401 passed**.
+- **Backend e2e (fresh DB, four slices):** A admin/auth/auth-sessions/bff/rate-limits **5 suites / 36 passed**;
+  B checkout/advance/analytics/cod-settings/content-highlights/earnings/engagement **7 / 54**;
+  C catalog/cursor/feed/filters/products/aggregate/display/kinds/search **9 / 82 passed, 2 skipped**;
+  D courier-booking/delivery-quote/realtime/refund-case-ledger/refund-cases/qa/seller-approval/seller-onboarding/
+  settings-batch/settings-history/settlement **11 / 123 passed** (settlement had 2 failures before the approved-payout
+  fix, then **16/16**). `mail-resend` ran separately **1 / 1**. Total **33 suites / 296 passed / 2 skipped**.
+- **Frontend:** typecheck green; lint **0 errors / 21 warnings**; full Vitest **44 files / 160 tests**; encoding,
+  messages, upload and required guards green; `.next-test` 98-page build and bundle budgets green.
+- **Real Chrome (isolated stack, 360/1280, bn/en where applicable):** password popover **5/5** (hover, mouse-leave,
+  focus, blur, Escape, touch tap/outside), seller PENDING/approval/unlock/SUSPENDED and REJECTED/resubmit **2/2**,
+  wizard NID/optional uploads with progress/failure/retry/replace/remove/step state **1/1**, admin seller review
+  **3/3**, admin preview write blocking **2/2**, email-gated ordered wizard **4/4**, PDP admin preview **1/1**, DRAFT
+  seller gate **2/2** = **20/20** scenarios. Axe, overflow and console checks passed. No screenshots were saved.

@@ -19,6 +19,12 @@ if (process.env.TEST_AUTH_ACCESS_TTL) {
 }
 process.env.APP_URL = "http://localhost:3002";
 process.env.CORS_ORIGINS = "http://localhost:3002,http://localhost:3000";
+// Never let the isolated stack reach a real mail provider when `.env` has
+// Resend configured: dotenv loads `.env` later without overriding these.
+process.env.MAIL_PROVIDER = "log";
+process.env.RESEND_API_KEY = "";
+process.env.RESEND_API_BASE_URL = "";
+process.env.MAIL_REPLY_TO = "";
 process.env.STEADFAST_QUOTE_URL = "http://127.0.0.1:5003/pricing/quote";
 
 await import("../dist/main.js");

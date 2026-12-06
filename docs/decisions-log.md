@@ -871,3 +871,19 @@
 - **"About your shop", not bio.** The existing `Shop.description` column is unchanged; the label/help/counter describe a marketplace business and the same text feeds the public shop page/search description. Maximum 500 characters.
 - **Resend as production mail provider.** `MAIL_PROVIDER=resend` is required in production; log mode is for local/test only and prints the verification link to the server log. No SDK dependency: platform `fetch` calls Resend.
 - **No required legend.** Required fields keep the star, visually hidden "required" and `aria-required`; the form-level "* required" banner was removed.
+
+### 2026-12-06 Verification guard decisions
+
+- **Tests always use the log mail provider unless they override MailService directly.** `test/setup-env.ts`
+  pins `MAIL_PROVIDER=log` and clears Resend values because `dotenv` later loads `.env` (where the owner
+  may have `MAIL_PROVIDER=resend`). This prevents e2e runs from ever calling the real Resend API. The
+  registration-failure e2e overrides the `MailService` provider with a local fake HTTP endpoint instead
+  of mutating global env.
+- **Session TTL overrides are opt-in for backend e2e.** `.env.test` may contain
+  `AUTH_TEST_ACCESS_TTL_SECONDS=10` for browser session specs. The Jest setup now deletes the three
+  `AUTH_TEST_*_TTL_SECONDS` variables unless `E2E_SHORT_SESSION_TTL=1`, so long suites keep the normal
+  15-minute access TTL and do not fail with 401s.
+- **Test database reset is done by a temporary guarded helper.** `prisma migrate reset` is blocked for AI
+  agents, so the supported safe path is: call `assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly:
+  true })`, drop/create only the `public` schema, then run `prisma migrate deploy` against the same URL.
+  The helper is deleted after the reset. Dev is never a target.

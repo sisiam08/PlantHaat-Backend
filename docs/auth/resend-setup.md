@@ -11,6 +11,7 @@ the real Resend API.
 | --- | --- | --- |
 | `MAIL_PROVIDER` | yes | `resend` in production; `log` in development/test. |
 | `RESEND_API_KEY` | with Resend | Sending-only API key from Resend. Never commit or log it. |
+| `RESEND_API_BASE_URL` | optional | Tests/self-hosted proxy only; defaults to `https://api.resend.com`. |
 | `MAIL_FROM` | with Resend | e.g. `PlantHaat <no-reply@your-verified-domain>`. |
 | `MAIL_REPLY_TO` | optional | Support/reply address. |
 | `RESEND_WEBHOOK_SECRET` | optional | Documented for later delivery/bounce webhooks; not wired yet. |

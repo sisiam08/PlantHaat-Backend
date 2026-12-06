@@ -17,6 +17,89 @@ function parsed(overrides: Record<string, string>) {
   return envSchema.safeParse({ ...base, ...overrides });
 }
 
+function productionBaseline(): Record<string, string> {
+  return {
+    ...base,
+    NODE_ENV: "production",
+    STORAGE_DRIVER: "cloudinary",
+    CLOUDINARY_CLOUD_NAME: "demo",
+    CLOUDINARY_API_KEY: "key",
+    CLOUDINARY_API_SECRET: "secret",
+    CLOUDINARY_FOLDER: "planthaat/prod",
+    BFF_SHARED_SECRET: "b".repeat(32),
+    MAIL_PROVIDER: "resend",
+    RESEND_API_KEY: "re_test_key",
+    MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
+  };
+}
+
+describe("mail env validation", () => {
+  it("defaults to the log provider in development and test", () => {
+    for (const NODE_ENV of ["development", "test"] as const) {
+      const result = parsed({ NODE_ENV });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.MAIL_PROVIDER).toBe("log");
+        expect(result.data.RESEND_API_BASE_URL).toBe("https://api.resend.com");
+      }
+    }
+  });
+
+  it("rejects log mode and missing Resend values in production", () => {
+    const logMode = envSchema.safeParse({ ...productionBaseline(), MAIL_PROVIDER: "log" });
+    expect(logMode.success).toBe(false);
+    if (!logMode.success) {
+      expect(logMode.error.issues.some((issue) => issue.path.includes("MAIL_PROVIDER"))).toBe(
+        true,
+      );
+    }
+
+    const missingProvider = envSchema.safeParse({
+      ...productionBaseline(),
+      MAIL_PROVIDER: undefined,
+    });
+    expect(missingProvider.success).toBe(false);
+    if (!missingProvider.success) {
+      expect(
+        missingProvider.error.issues.some((issue) => issue.path.includes("MAIL_PROVIDER")),
+      ).toBe(true);
+    }
+
+    const missingKey = envSchema.safeParse({ ...productionBaseline(), RESEND_API_KEY: "" });
+    expect(missingKey.success).toBe(false);
+    if (!missingKey.success) {
+      expect(missingKey.error.issues.some((issue) => issue.path.includes("RESEND_API_KEY"))).toBe(
+        true,
+      );
+    }
+
+    const localFrom = envSchema.safeParse({
+      ...productionBaseline(),
+      MAIL_FROM: "PlantHaat <no-reply@planthaat.local>",
+    });
+    expect(localFrom.success).toBe(false);
+    if (!localFrom.success) {
+      expect(localFrom.error.issues.some((issue) => issue.path.includes("MAIL_FROM"))).toBe(true);
+    }
+
+    const emptyFrom = envSchema.safeParse({ ...productionBaseline(), MAIL_FROM: "" });
+    expect(emptyFrom.success).toBe(false);
+    if (!emptyFrom.success) {
+      expect(emptyFrom.error.issues.some((issue) => issue.path.includes("MAIL_FROM"))).toBe(true);
+    }
+  });
+
+  it("requires a Resend key whenever the provider is resend outside production", () => {
+    const missingKey = parsed({ MAIL_PROVIDER: "resend" });
+    expect(missingKey.success).toBe(false);
+    if (!missingKey.success) {
+      expect(missingKey.error.issues.some((issue) => issue.path.includes("RESEND_API_KEY"))).toBe(
+        true,
+      );
+    }
+  });
+});
+
 describe("storage env validation", () => {
   it("requires a strong JWT access secret with no random fallback", () => {
     const result = envSchema.safeParse({

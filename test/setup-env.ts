@@ -27,6 +27,23 @@ if (!existsSync(testEnvPath)) {
 
 loadEnv({ path: testEnvPath, override: true });
 
+// Tests must never talk to a real mail provider. dotenv later loads `.env`
+// (development) without overriding defined keys, so pin these here even when a
+// developer has MAIL_PROVIDER=resend and a real key in `.env`.
+process.env.MAIL_PROVIDER = "log";
+process.env.RESEND_API_KEY = "";
+process.env.RESEND_API_BASE_URL = "";
+process.env.MAIL_REPLY_TO = "";
+
+// `.env.test` may carry short session TTLs for browser session specs. Those
+// values make long backend e2e suites fail with 401s after ten seconds, so
+// only keep them when a run explicitly opts in.
+if (process.env.E2E_SHORT_SESSION_TTL !== "1") {
+  delete process.env.AUTH_TEST_ACCESS_TTL_SECONDS;
+  delete process.env.AUTH_TEST_REFRESH_TTL_SECONDS;
+  delete process.env.AUTH_TEST_REFRESH_ABSOLUTE_SECONDS;
+}
+
 const testUrl = readDatabaseUrl(testEnvPath);
 if (!testUrl) {
   throw new Error("DATABASE_URL is not set in .env.test");
