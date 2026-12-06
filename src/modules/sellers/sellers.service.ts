@@ -469,8 +469,12 @@ export class SellersService {
 
   async createPayoutAccount(userId: string, dto: CreatePayoutAccountDto) {
     await this.requireVerifiedEmail(userId);
-    await this.assertPreviousStep(userId, "payout");
     const profile = await this.sellerContext.requireProfile(userId);
+    // Approved sellers manage payout accounts from their wallet; the ordered
+    // onboarding gate only applies while the application is still in progress.
+    if (profile.status !== "APPROVED") {
+      await this.assertPreviousStep(userId, "payout");
+    }
     const invalid = payoutDestinationError(dto.method, dto.accountNumber);
     if (invalid) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, invalid, {

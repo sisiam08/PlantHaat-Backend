@@ -66,7 +66,10 @@ export class AdminSellersService {
       include: {
         user: { select: { id: true, email: true, name: true, phone: true, status: true } },
         documents: { orderBy: { createdAt: "asc" } },
-        shops: { orderBy: { createdAt: "asc" } },
+        shops: {
+          orderBy: { createdAt: "asc" },
+          include: { pickupThana: { select: { name: true, nameBn: true } } },
+        },
         payoutAccounts: {
           select: {
             id: true,

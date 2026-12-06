@@ -88,9 +88,13 @@ export class AdminShopRefDto {
   @ApiProperty({ enum: Object.values(ShopStatus) }) status!: ShopStatus;
   @ApiProperty({ nullable: true, type: String }) phone!: string | null;
   @ApiProperty({ nullable: true, type: String }) description!: string | null;
+  @ApiProperty({ nullable: true, type: String }) logoUrl!: string | null;
+  @ApiProperty({ nullable: true, type: String }) bannerUrl!: string | null;
   @ApiProperty({ nullable: true, type: String }) district!: string | null;
   @ApiProperty({ nullable: true, type: String }) address!: string | null;
   @ApiProperty({ nullable: true, type: String }) pickupThanaId!: string | null;
+  @ApiProperty({ nullable: true, type: Object })
+  pickupThana!: { name: string; nameBn: string } | null;
 }
 
 export class AdminSellerDocumentDto {
@@ -132,6 +136,8 @@ export class AdminSellerListItemDto {
 }
 
 export class AdminSellerDetailDto extends AdminSellerListItemDto {
+  @ApiProperty({ nullable: true, type: String, format: "date-time" })
+  payoutAcknowledgedAt!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" })
   reviewedAt!: string | null;
   @ApiProperty({ nullable: true, type: String }) reviewedById!: string | null;
