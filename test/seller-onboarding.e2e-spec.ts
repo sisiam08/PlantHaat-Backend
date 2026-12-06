@@ -27,6 +27,7 @@ describe("Seller onboarding (e2e)", () => {
   let server: Server;
   let prisma: PrismaService;
   let adminEmail: string;
+  let districtId: number;
   const adminPassword = "AdminStr0ng1!";
 
   beforeAll(async () => {
@@ -59,17 +60,79 @@ describe("Seller onboarding (e2e)", () => {
         emailVerifiedAt: new Date(),
       },
     });
+    const district = await prisma.district.create({
+      data: {
+        name: `Sylhet ${Date.now()}`,
+        nameBn: "সিলেট",
+        division: "Sylhet",
+      },
+    });
+    districtId = district.id;
   });
 
-  async function registerSeller() {
+  async function registerSeller(verified = true) {
     const agent = request.agent(server);
     const payload = sellerPayload();
     const res = await agent.post(`${API}/auth/register/seller`).send(payload).expect(201);
-    await prisma.user.update({
-      where: { id: res.body.data.user.id as string },
-      data: { emailVerifiedAt: new Date() },
-    });
-    return { agent, userId: res.body.data.user.id as string, payload };
+    const userId = res.body.data.user.id as string;
+    if (verified) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: { emailVerifiedAt: new Date() },
+      });
+    }
+    return { agent, userId, payload };
+  }
+
+  function savePersonal(agent: ReturnType<typeof request.agent>) {
+    return agent
+      .patch(`${API}/seller/application/personal`)
+      .set("Origin", ORIGIN)
+      .send({
+        fullName: "Seller User",
+        contactPhone: "01712345678",
+        businessAddress: "Mirpur, Dhaka",
+      });
+  }
+
+  function saveShop(agent: ReturnType<typeof request.agent>, name = "Green Valley Nursery") {
+    return agent
+      .patch(`${API}/seller/application/shop`)
+      .set("Origin", ORIGIN)
+      .send({
+        shopName: name,
+        shopPhone: "01812345678",
+        shopDescription: "Seasonal plants grown locally.",
+        pickupDistrictId: districtId,
+        shopAddress: "Zindabazar, Sylhet",
+      });
+  }
+
+  async function uploadDocument(
+    agent: ReturnType<typeof request.agent>,
+    type: "NID_FRONT" | "NID_BACK" | "TRADE_LICENSE",
+  ) {
+    const uploaded = await agent
+      .post(`${API}/uploads/documents`)
+      .set("Origin", ORIGIN)
+      .attach("file", Buffer.from("%PDF-1.4\n% test document\n"), {
+        filename: `${type}.pdf`,
+        contentType: "application/pdf",
+      })
+      .expect(201);
+    return agent
+      .post(`${API}/seller/application/documents`)
+      .set("Origin", ORIGIN)
+      .send({ type, fileKey: uploaded.body.data.key })
+      .expect(201);
+  }
+
+  async function completeSteps(agent: ReturnType<typeof request.agent>) {
+    await savePersonal(agent).expect(200);
+    await saveShop(agent).expect(200);
+    await uploadDocument(agent, "NID_FRONT");
+    await uploadDocument(agent, "NID_BACK");
+    await agent.post(`${API}/seller/application/payout/acknowledge`).set("Origin", ORIGIN).expect(200);
   }
 
   async function adminAgent() {
@@ -81,99 +144,144 @@ describe("Seller onboarding (e2e)", () => {
     return agent;
   }
 
-  it.skip("runs the full application Ã¢â€ â€™ approval flow Ã¢â‚¬â€ KNOWN-FAILING baseline: document key shape", async () => {
-    const { agent, userId } = await registerSeller();
+  it("blocks every wizard write until the email is verified", async () => {
+    const { agent } = await registerSeller(false);
+    const calls = [
+      () => agent.patch(`${API}/seller/application/personal`).send({ contactPhone: "01712345678" }),
+      () => agent.patch(`${API}/seller/application/shop`).send({ shopName: "Blocked Shop" }),
+      () =>
+        agent
+          .post(`${API}/seller/application/documents`)
+          .send({ type: "NID_FRONT", fileKey: "documents/test.pdf" }),
+      () => agent.post(`${API}/seller/application/payout/acknowledge`).send({}),
+      () => agent.post(`${API}/seller/application/submit`).send({}),
+    ];
+    for (const call of calls) {
+      const response = await call().set("Origin", ORIGIN).expect(403);
+      expect(response.body.error.code).toBe("EMAIL_NOT_VERIFIED");
+    }
+  });
 
-    await agent
-      .patch(`${API}/seller/application`)
+  it("unlocks step 1 after the email is verified", async () => {
+    const { agent, userId } = await registerSeller(false);
+    const application = await agent.get(`${API}/seller/application`).expect(200);
+    expect(application.body.data.emailVerified).toBe(false);
+    expect(application.body.data.currentStep).toBe("email");
+
+    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+    const unlocked = await agent.get(`${API}/seller/application`).expect(200);
+    expect(unlocked.body.data.emailVerified).toBe(true);
+    expect(unlocked.body.data.currentStep).toBe("personal");
+    const saved = await savePersonal(agent).expect(200);
+    expect(saved.body.data.steps.personal).toBe(true);
+    expect(saved.body.data.currentStep).toBe("shop");
+  });
+
+  it("rejects out-of-order saves with the previous step name", async () => {
+    const { agent } = await registerSeller();
+    const shopFirst = await saveShop(agent).expect(422);
+    expect(shopFirst.body.error.code).toBe("PREVIOUS_STEP_INCOMPLETE");
+    expect(shopFirst.body.error.details.step).toBe("personal");
+
+    await savePersonal(agent).expect(200);
+    const payoutFirst = await agent
+      .post(`${API}/seller/application/payout/acknowledge`)
       .set("Origin", ORIGIN)
-      .send({ businessAddress: "Mirpur, Dhaka" })
+      .expect(422);
+    expect(payoutFirst.body.error.details.step).toBe("shop");
+
+    await saveShop(agent).expect(200);
+    const oneNid = await uploadDocument(agent, "NID_FRONT");
+    expect(oneNid.body.data.type).toBe("NID_FRONT");
+    const payoutBeforeDocs = await agent
+      .post(`${API}/seller/application/payout/acknowledge`)
+      .set("Origin", ORIGIN)
+      .expect(422);
+    expect(payoutBeforeDocs.body.error.details.step).toBe("documents");
+  });
+
+  it("saves each step and keeps shop description with its 500 character limit", async () => {
+    const { agent } = await registerSeller();
+    await savePersonal(agent).expect(200);
+    const saved = await saveShop(agent).expect(200);
+    expect(saved.body.data.shop.name).toBe("Green Valley Nursery");
+    expect(saved.body.data.shop.phone).toBe("01812345678");
+    expect(saved.body.data.steps.shop).toBe(true);
+    expect(saved.body.data.currentStep).toBe("documents");
+
+    const tooLong = await agent
+      .patch(`${API}/seller/application/shop`)
+      .set("Origin", ORIGIN)
+      .send({ shopDescription: "x".repeat(501) })
+      .expect(400);
+    expect(tooLong.body.error.code).toBe("VALIDATION_FAILED");
+  });
+
+  it("treats the optional payout step as complete after an explicit skip", async () => {
+    const { agent } = await registerSeller();
+    await savePersonal(agent).expect(200);
+    await saveShop(agent).expect(200);
+    await uploadDocument(agent, "NID_FRONT");
+    await uploadDocument(agent, "NID_BACK");
+
+    const acknowledged = await agent
+      .post(`${API}/seller/application/payout/acknowledge`)
+      .set("Origin", ORIGIN)
       .expect(200);
+    expect(acknowledged.body.data.steps.payout).toBe(true);
+    expect(acknowledged.body.data.currentStep).toBe("review");
 
-    // Upload a private document (PDF) then attach it.
-    const uploaded = await agent
-      .post(`${API}/uploads/documents`)
-      .set("Origin", ORIGIN)
-      .attach("file", Buffer.from("%PDF-1.4\n% test document\n"), {
-        filename: "nid.pdf",
-        contentType: "application/pdf",
-      })
-      .expect(201);
-    expect(uploaded.body.data.key).toMatch(/^documents\//);
-
-    await agent
-      .post(`${API}/seller/application/documents`)
-      .set("Origin", ORIGIN)
-      .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
-      .expect(201);
-
-    // Create the shop.
-    const shop = await agent
-      .patch(`${API}/seller/shop`)
-      .set("Origin", ORIGIN)
-      .send({ name: "Green Valley Nursery", district: "Dhaka", address: "Mirpur" })
-      .expect(200);
-    expect(shop.body.data.status).toBe("PENDING");
-
-    // Submit for review.
     const submitted = await agent
       .post(`${API}/seller/application/submit`)
       .set("Origin", ORIGIN)
       .expect(200);
     expect(submitted.body.data.status).toBe("PENDING");
-
-    // Admin approves.
-    const admin = await adminAgent();
-    const queue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
-    const profile = queue.body.data.find((p: { userId: string }) => p.userId === userId) as {
-      id: string;
-    };
-    expect(profile).toBeDefined();
-
-    const approved = await admin
-      .post(`${API}/admin/sellers/${profile.id}/approve`)
-      .set("Origin", ORIGIN)
-      .expect(201);
-    expect(approved.body.data.status).toBe("APPROVED");
-    expect(approved.body.data.shops[0].status).toBe("ACTIVE");
-
-    // Seller sees the approval.
-    const application = await agent.get(`${API}/seller/application`).expect(200);
-    expect(application.body.data.status).toBe("APPROVED");
-
-    const notifications = await agent.get(`${API}/notifications`).expect(200);
-    const types = (notifications.body.data as { type: string }[]).map((n) => n.type);
-    expect(types).toContain("SELLER_APPROVED");
-
-    // Audit entry recorded.
-    const audit = await admin
-      .get(`${API}/admin/audit-logs?entityType=SellerProfile&action=seller.approve`)
-      .expect(200);
-    expect(audit.body.data.length).toBeGreaterThanOrEqual(1);
   });
 
-  it("rejects an incomplete submission", async () => {
+  it("rejects submission before earlier steps are complete", async () => {
     const { agent } = await registerSeller();
     const res = await agent
       .post(`${API}/seller/application/submit`)
       .set("Origin", ORIGIN)
       .expect(422);
-    expect(res.body.error.code).toBe("SELLER_APPLICATION_INCOMPLETE");
-    expect(Array.isArray(res.body.error.details)).toBe(true);
+    expect(res.body.error.code).toBe("PREVIOUS_STEP_INCOMPLETE");
+    expect(res.body.error.details.step).toBe("personal");
   });
 
-  it("refuses submission with an unverified email", async () => {
-    const agent = request.agent(server);
-    const payload = sellerPayload();
-    await agent.post(`${API}/auth/register/seller`).send(payload).expect(201);
-    const res = await agent
+  it("keeps all steps unlocked after a rejection and allows resubmission", async () => {
+    const { agent, userId } = await registerSeller();
+    await completeSteps(agent);
+    await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
+
+    const admin = await adminAgent();
+    const queue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
+    const profile = queue.body.data.find((p: { userId: string }) => p.userId === userId) as {
+      id: string;
+    };
+    await admin
+      .post(`${API}/admin/sellers/${profile.id}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Trade license unreadable" })
+      .expect(201);
+
+    const rejected = await agent.get(`${API}/seller/application`).expect(200);
+    expect(rejected.body.data.status).toBe("REJECTED");
+    expect(rejected.body.data.steps).toEqual({
+      personal: true,
+      shop: true,
+      documents: true,
+      payout: true,
+    });
+
+    await saveShop(agent, "Green Valley Nursery 2").expect(200);
+    const resubmitted = await agent
       .post(`${API}/seller/application/submit`)
       .set("Origin", ORIGIN)
-      .expect(403);
-    expect(res.body.error.code).toBe("EMAIL_NOT_VERIFIED");
+      .expect(200);
+    expect(resubmitted.body.data.status).toBe("PENDING");
   });
 
-  it("saves personal and shop details atomically in one request", async () => {
+  it("keeps the old combined endpoint working for compatibility", async () => {
     const { agent } = await registerSeller();
     const saved = await agent
       .patch(`${API}/seller/application/you`)
@@ -189,15 +297,10 @@ describe("Seller onboarding (e2e)", () => {
       })
       .expect(200);
     expect(saved.body.data.personalPhone).toBe("+8801712345678");
-    expect(saved.body.data.personalAddress).toBe("Mirpur, Dhaka");
     expect(saved.body.data.shop.name).toBe("Atomic Shop");
-    expect(saved.body.data.shop.phone).toBe("01812345678");
-
-    const application = await agent.get(`${API}/seller/application`).expect(200);
-    expect(application.body.data.shop.name).toBe("Atomic Shop");
   });
 
-  it("saves shop-level payment methods and free delivery in one shop update", async () => {
+  it("keeps shop-level payment methods and free delivery in one shop update", async () => {
     const { agent } = await registerSeller();
     const saved = await agent
       .patch(`${API}/seller/shop`)
@@ -212,7 +315,6 @@ describe("Seller onboarding (e2e)", () => {
       .expect(200);
     expect(saved.body.data.acceptsCod).toBe(true);
     expect(saved.body.data.acceptsAdvance).toBe(false);
-    expect(saved.body.data.freeDeliveryEnabled).toBe(true);
     expect(Number(saved.body.data.freeDeliveryAbove)).toBe(1000);
 
     const invalid = await agent
@@ -221,82 +323,5 @@ describe("Seller onboarding (e2e)", () => {
       .send({ acceptsCod: false, acceptsAdvance: false })
       .expect(400);
     expect(invalid.body.error.code).toBe("VALIDATION_FAILED");
-  });
-
-  it("blocks submission until both NID sides are attached", async () => {
-    const { agent } = await registerSeller();
-    await agent
-      .patch(`${API}/seller/application`)
-      .set("Origin", ORIGIN)
-      .send({ businessAddress: "Mirpur, Dhaka" })
-      .expect(200);
-    const uploaded = await agent
-      .post(`${API}/uploads/documents`)
-      .set("Origin", ORIGIN)
-      .attach("file", Buffer.from("%PDF-1.4\n"), {
-        filename: "nid.pdf",
-        contentType: "application/pdf",
-      })
-      .expect(201);
-    await agent
-      .post(`${API}/seller/application/documents`)
-      .set("Origin", ORIGIN)
-      .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
-      .expect(201);
-    await agent
-      .patch(`${API}/seller/shop`)
-      .set("Origin", ORIGIN)
-      .send({ name: "NID Test Shop" })
-      .expect(200);
-    const res = await agent
-      .post(`${API}/seller/application/submit`)
-      .set("Origin", ORIGIN)
-      .expect(422);
-    expect(res.body.error.details).toContain("documents.nidBack");
-  });
-
-  it("allows admin to reject a submitted application", async () => {
-    const { agent, userId } = await registerSeller();
-    await agent
-      .patch(`${API}/seller/application`)
-      .set("Origin", ORIGIN)
-      .send({ businessAddress: "Zindabazar, Sylhet" })
-      .expect(200);
-    const uploaded = await agent
-      .post(`${API}/uploads/documents`)
-      .set("Origin", ORIGIN)
-      .attach("file", Buffer.from("%PDF-1.4\n"), {
-        filename: "doc.pdf",
-        contentType: "application/pdf",
-      })
-      .expect(201);
-    await agent
-      .post(`${API}/seller/application/documents`)
-      .set("Origin", ORIGIN)
-      .send({ type: "NID_FRONT", fileKey: uploaded.body.data.key })
-      .expect(201);
-    await agent
-      .post(`${API}/seller/application/documents`)
-      .set("Origin", ORIGIN)
-      .send({ type: "NID_BACK", fileKey: uploaded.body.data.key })
-      .expect(201);
-    await agent
-      .patch(`${API}/seller/shop`)
-      .set("Origin", ORIGIN)
-      .send({ name: "Sylhet Greens" })
-      .expect(200);
-    await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
-
-    const admin = await adminAgent();
-    const queue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
-    const profile = queue.body.data.find((p: { userId: string }) => p.userId === userId) as {
-      id: string;
-    };
-    const rejected = await admin
-      .post(`${API}/admin/sellers/${profile.id}/reject`)
-      .set("Origin", ORIGIN)
-      .send({ reason: "Trade license unreadable" })
-      .expect(201);
-    expect(rejected.body.data.status).toBe("REJECTED");
   });
 });

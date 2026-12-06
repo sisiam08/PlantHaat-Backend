@@ -727,6 +727,7 @@ model SellerProfile {
   status             SellerStatus @default(DRAFT)
   rejectionReason    String?
   adminNotes         String?
+  payoutAcknowledgedAt DateTime?
   submittedAt        DateTime?
   reviewedAt         DateTime?
   reviewedById       String?

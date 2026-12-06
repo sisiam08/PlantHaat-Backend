@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
 import { Role, SellerStatus, UserStatus } from "../../../generated/prisma/enums";
 
@@ -24,4 +24,8 @@ export class AuthSessionResponseDto {
   @ApiProperty({ type: PublicUserDto }) user!: PublicUserDto;
   @ApiProperty({ example: 1750000000000, description: "Access token expiry (epoch ms)" })
   accessTokenExpiresAt!: number;
+  @ApiPropertyOptional({
+    description: "Whether the verification email was accepted by the mail provider on registration",
+  })
+  verificationEmailSent?: boolean;
 }

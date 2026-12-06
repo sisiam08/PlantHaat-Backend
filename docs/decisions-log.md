@@ -864,3 +864,10 @@
   keep the standard BD mobile rule. Existing masking/cooldown/re-auth behaviour is unchanged.
 - **`payout.methods` remains the enable/disable switch.** Wallet profile and withdrawal paths filter
   through it, defaulting to all four providers.
+
+### 2026-12-06 Seller onboarding and mail decisions
+
+- **Email before onboarding.** A seller must verify email before any wizard step; the server enforces it on mutations and exposes `emailVerified` on the application for the gate. Payout remains optional but is complete only after an explicit Continue/Skip.
+- **"About your shop", not bio.** The existing `Shop.description` column is unchanged; the label/help/counter describe a marketplace business and the same text feeds the public shop page/search description. Maximum 500 characters.
+- **Resend as production mail provider.** `MAIL_PROVIDER=resend` is required in production; log mode is for local/test only and prints the verification link to the server log. No SDK dependency: platform `fetch` calls Resend.
+- **No required legend.** Required fields keep the star, visually hidden "required" and `aria-required`; the form-level "* required" banner was removed.

@@ -13,8 +13,20 @@ export function isPayoutProvider(method: string | null | undefined): method is P
 
 export function enabledPayoutMethods(value: unknown): PayoutProvider[] {
   if (!Array.isArray(value)) return [...PAYOUT_METHODS];
-  const allowed = value.filter((entry): entry is PayoutProvider =>
-    (PAYOUT_METHODS as readonly string[]).includes(String(entry)),
-  );
+  const allowed: PayoutProvider[] = [];
+  let legacyMarker = false;
+  for (const entry of value) {
+    const method = String(entry);
+    if (!isPayoutProvider(method)) {
+      if (entry === "BANK" || entry === "") legacyMarker = true;
+      continue;
+    }
+    if (!allowed.includes(method)) allowed.push(method);
+  }
+  if (legacyMarker && allowed.length > 0) {
+    for (const method of ["ROCKET", "UPAY"] as const) {
+      if (!allowed.includes(method)) allowed.push(method);
+    }
+  }
   return allowed.length > 0 ? allowed : [...PAYOUT_METHODS];
 }

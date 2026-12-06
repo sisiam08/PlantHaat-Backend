@@ -8,11 +8,6 @@ const optionalSecret = z.preprocess(
   emptyToUndefined,
   z.string().min(32, "BFF_SHARED_SECRET must be at least 32 characters").optional(),
 );
-const optionalNumber = z.preprocess(
-  emptyToUndefined,
-  z.coerce.number().int().positive().optional(),
-);
-
 const booleanString = z
   .string()
   .optional()
@@ -61,12 +56,11 @@ export const envSchema = z.object({
   STEADFAST_HTTP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
   STEADFAST_ALLOWED_HOSTS: csvList("portal.packzy.com,steadfast.com.bd"),
 
-  MAIL_TRANSPORT: z.enum(["log", "smtp"]).default("log"),
-  SMTP_HOST: optionalString,
-  SMTP_PORT: optionalNumber,
-  SMTP_USER: optionalString,
-  SMTP_PASS: optionalString,
+  MAIL_PROVIDER: z.enum(["log", "resend"]).default("log"),
+  RESEND_API_KEY: optionalString,
   MAIL_FROM: z.string().min(1).default("PlantHaat <no-reply@planthaat.local>"),
+  MAIL_REPLY_TO: optionalString,
+  RESEND_WEBHOOK_SECRET: optionalString,
 
   // "auto" uses Cloudinary when its keys are present, otherwise local.
   STORAGE_DRIVER: z.enum(["auto", "local", "s3", "cloudinary"]).default("auto"),
@@ -167,6 +161,15 @@ export const envSchema = z.object({
     if (/planthaat\.local$/i.test(value.MAIL_FROM)) {
       add("MAIL_FROM", "MAIL_FROM must not use the development .local domain in production");
     }
+    if (value.MAIL_PROVIDER !== "resend") {
+      add("MAIL_PROVIDER", "MAIL_PROVIDER must be resend in production");
+    }
+    if (value.MAIL_PROVIDER === "resend" && !value.RESEND_API_KEY) {
+      add("RESEND_API_KEY", "RESEND_API_KEY is required when MAIL_PROVIDER=resend");
+    }
+    if (!value.MAIL_FROM.trim()) {
+      add("MAIL_FROM", "MAIL_FROM is required when MAIL_PROVIDER=resend");
+    }
     const weakSecrets = new Set([
       "change-me",
       "changeme",
@@ -200,6 +203,13 @@ export const envSchema = z.object({
     if (value.ADMIN_PASSWORD.length < 12 || weakPasswords.has(value.ADMIN_PASSWORD)) {
       add("ADMIN_PASSWORD", "ADMIN_PASSWORD must be at least 12 chars and not a default/test value");
     }
+  }
+  if (value.MAIL_PROVIDER === "resend" && !value.RESEND_API_KEY) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["RESEND_API_KEY"],
+      message: "RESEND_API_KEY is required when MAIL_PROVIDER=resend",
+    });
   }
   if (value.NODE_ENV === "production" && !value.BFF_SHARED_SECRET) {
     ctx.addIssue({

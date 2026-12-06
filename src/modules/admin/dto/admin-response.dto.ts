@@ -87,6 +87,7 @@ export class AdminShopRefDto {
   @ApiProperty() slug!: string;
   @ApiProperty({ enum: Object.values(ShopStatus) }) status!: ShopStatus;
   @ApiProperty({ nullable: true, type: String }) phone!: string | null;
+  @ApiProperty({ nullable: true, type: String }) description!: string | null;
   @ApiProperty({ nullable: true, type: String }) district!: string | null;
   @ApiProperty({ nullable: true, type: String }) address!: string | null;
   @ApiProperty({ nullable: true, type: String }) pickupThanaId!: string | null;

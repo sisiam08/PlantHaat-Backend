@@ -15,7 +15,11 @@ import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import type { AuthTokenType, Role } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { MailService } from "../mail/mail.service";
-import { buildPasswordResetEmail, buildVerificationEmail } from "../mail/mail.templates";
+import {
+  buildPasswordResetEmail,
+  buildVerificationEmail,
+  type MailLocale,
+} from "../mail/mail.templates";
 import { SettingsService } from "../settings/settings.service";
 import { toPublicUser, type PublicUser } from "../users/user.mapper";
 import type { AuthTokenPair } from "./auth.cookies";
@@ -59,6 +63,7 @@ export interface AuthTokens extends AuthTokenPair {
 export interface AuthResult {
   user: PublicUser;
   tokens: AuthTokens;
+  verificationEmailSent?: boolean;
 }
 
 export interface RefreshResult {
@@ -98,7 +103,7 @@ export class AuthService {
     private readonly settings: SettingsService,
   ) {}
 
-  async register(dto: RegisterDto, meta: SessionMeta): Promise<AuthResult> {
+  async register(dto: RegisterDto, meta: SessionMeta, locale: MailLocale = "bn"): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
     await this.ensureEmailAvailable(email);
     const phone = this.normalizePhone(dto.phone);
@@ -121,12 +126,21 @@ export class AuthService {
       return { user: created, token: verificationToken };
     });
 
-    this.sendVerificationEmail(user.email, user.name, token);
+    const verificationEmailSent = await this.sendVerificationEmail(
+      user.email,
+      user.name,
+      token,
+      locale,
+    );
     const tokens = await this.createAuthTokens({ userId: user.id, role: user.role, meta });
-    return { user: toPublicUser(user), tokens };
+    return { user: toPublicUser(user), tokens, verificationEmailSent };
   }
 
-  async registerSeller(dto: RegisterSellerDto, meta: SessionMeta): Promise<AuthResult> {
+  async registerSeller(
+    dto: RegisterSellerDto,
+    meta: SessionMeta,
+    locale: MailLocale = "bn",
+  ): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
     await this.ensureEmailAvailable(email);
     const phone = this.normalizePhone(dto.phone);
@@ -164,9 +178,14 @@ export class AuthService {
       return { user: created, token: verificationToken };
     });
 
-    this.sendVerificationEmail(user.email, user.name, token);
+    const verificationEmailSent = await this.sendVerificationEmail(
+      user.email,
+      user.name,
+      token,
+      locale,
+    );
     const tokens = await this.createAuthTokens({ userId: user.id, role: user.role, meta });
-    return { user: toPublicUser(user), tokens };
+    return { user: toPublicUser(user), tokens, verificationEmailSent };
   }
 
   async login(dto: LoginDto, meta: SessionMeta): Promise<AuthResult> {
@@ -389,7 +408,10 @@ export class AuthService {
     return { verified: true };
   }
 
-  async resendVerification(userId: string): Promise<{ sent: boolean; alreadyVerified: boolean }> {
+  async resendVerification(
+    userId: string,
+    locale: MailLocale = "bn",
+  ): Promise<{ sent: boolean; alreadyVerified: boolean }> {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, deletedAt: null },
       select: { id: true, email: true, name: true, emailVerifiedAt: true },
@@ -420,11 +442,11 @@ export class AuthService {
       "EMAIL_VERIFICATION",
       EMAIL_VERIFICATION_TTL_SECONDS,
     );
-    this.sendVerificationEmail(user.email, user.name, token);
-    return { sent: true, alreadyVerified: false };
+    const sent = await this.sendVerificationEmail(user.email, user.name, token, locale);
+    return { sent, alreadyVerified: false };
   }
 
-  async forgotPassword(email: string): Promise<{ sent: true }> {
+  async forgotPassword(email: string, locale: MailLocale = "bn"): Promise<{ sent: true }> {
     const normalized = email.trim().toLowerCase();
     const user = await this.prisma.user.findFirst({
       where: { email: normalized, deletedAt: null },
@@ -438,7 +460,10 @@ export class AuthService {
         PASSWORD_RESET_TTL_SECONDS,
       );
       const url = `${this.config.values.APP_URL}/reset-password?token=${encodeURIComponent(token)}`;
-      this.mail.queue({ ...buildPasswordResetEmail({ name: user.name, url }), to: user.email });
+      this.mail.queue({
+        ...buildPasswordResetEmail({ name: user.name, url, locale }),
+        to: user.email,
+      });
     }
     return { sent: true };
   }
@@ -747,9 +772,19 @@ export class AuthService {
     }
   }
 
-  private sendVerificationEmail(email: string, name: string, token: string): void {
+  private async sendVerificationEmail(
+    email: string,
+    name: string,
+    token: string,
+    locale: MailLocale,
+  ): Promise<boolean> {
     const url = `${this.config.values.APP_URL}/verify-email?token=${encodeURIComponent(token)}`;
-    this.mail.queue({ ...buildVerificationEmail({ name, url }), to: email });
+    const message = { ...buildVerificationEmail({ name, url, locale }), to: email };
+    if (typeof this.mail.sendNow === "function") {
+      return this.mail.sendNow(message);
+    }
+    this.mail.queue(message);
+    return true;
   }
 }
 

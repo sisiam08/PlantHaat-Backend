@@ -33,11 +33,17 @@ export class SellerApplicationDto {
   @ApiProperty() id!: string;
   @ApiProperty({ enum: Object.values(SellerType) }) sellerType!: SellerType;
   @ApiProperty() businessName!: string;
+  @ApiProperty() fullName!: string;
+  @ApiProperty({ nullable: true, type: String }) email!: string | null;
+  @ApiProperty() emailVerified!: boolean;
   @ApiProperty() personalPhone!: string;
   @ApiProperty() personalAddress!: string;
   @ApiProperty() contactPhone!: string;
   @ApiProperty({ nullable: true, type: String }) tradeLicenseNo!: string | null;
   @ApiProperty() businessAddress!: string;
+  @ApiProperty({ nullable: true, type: String, format: "date-time" }) payoutAcknowledgedAt!: string | null;
+  @ApiProperty() steps!: { personal: boolean; shop: boolean; documents: boolean; payout: boolean };
+  @ApiProperty() currentStep!: "email" | "personal" | "shop" | "documents" | "payout" | "review";
   @ApiProperty({ enum: Object.values(SellerStatus) }) status!: SellerStatus;
   @ApiProperty({ nullable: true, type: String }) rejectionReason!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" }) submittedAt!: string | null;

@@ -13,6 +13,8 @@ import type { AddDocumentDto } from "./dto/add-document.dto";
 import type { CreatePayoutAccountDto } from "./dto/create-payout-account.dto";
 import type { UpdateApplicationDto } from "./dto/update-application.dto";
 import type { UpdateOnboardingDto } from "./dto/update-onboarding.dto";
+import type { UpdatePersonalStepDto } from "./dto/update-personal-step.dto";
+import type { UpdateShopStepDto } from "./dto/update-shop-step.dto";
 import { UploadsService } from "../uploads/uploads.service";
 import { toUniqueSlug } from "../../common/utils/slug";
 import { SettingsService } from "../settings/settings.service";
@@ -32,10 +34,49 @@ export class SellersService {
 
   async getApplication(userId: string) {
     const profile = await this.sellerContext.requireProfile(userId);
+    const applicant = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, email: true, emailVerifiedAt: true },
+    });
+    const shop = profile.shops[0];
+    const documentTypes = new Set(profile.documents.map((document) => document.type));
+    const personalComplete =
+      Boolean(profile.contactPhone.trim()) && Boolean(profile.businessAddress.trim());
+    const shopComplete = Boolean(
+      shop?.name.trim() &&
+        shop.phone?.trim() &&
+        shop.address?.trim() &&
+        (shop.pickupDistrictId || shop.district) &&
+        (shop.district !== "Dhaka" || shop.pickupThanaId),
+    );
+    const documentsComplete =
+      documentTypes.has("NID_FRONT") && documentTypes.has("NID_BACK");
+    const payoutComplete = Boolean(profile.payoutAcknowledgedAt);
+    const steps = {
+      personal: personalComplete,
+      shop: shopComplete,
+      documents: documentsComplete,
+      payout: payoutComplete,
+    };
+    const emailVerified = Boolean(applicant?.emailVerifiedAt);
+    const currentStep = !emailVerified
+      ? "email"
+      : !personalComplete
+        ? "personal"
+        : !shopComplete
+          ? "shop"
+          : !documentsComplete
+            ? "documents"
+            : !payoutComplete
+              ? "payout"
+              : "review";
     return {
       id: profile.id,
       sellerType: profile.sellerType,
       businessName: profile.businessName,
+      fullName: applicant?.name ?? profile.businessName,
+      email: applicant?.email ?? null,
+      emailVerified,
       personalPhone: profile.contactPhone,
       personalAddress: profile.businessAddress,
       contactPhone: profile.contactPhone,
@@ -43,27 +84,31 @@ export class SellersService {
       businessAddress: profile.businessAddress,
       status: profile.status,
       rejectionReason: profile.rejectionReason,
+      payoutAcknowledgedAt: profile.payoutAcknowledgedAt,
       submittedAt: profile.submittedAt,
       reviewedAt: profile.reviewedAt,
       verifiedAt: profile.verifiedAt,
       documents: profile.documents,
-      shop: profile.shops[0]
+      steps,
+      currentStep,
+      shop: shop
         ? {
-            id: profile.shops[0].id,
-            name: profile.shops[0].name,
-            slug: profile.shops[0].slug,
-            status: profile.shops[0].status,
-            phone: profile.shops[0].phone,
-            district: profile.shops[0].district,
-            pickupDistrictId: profile.shops[0].pickupDistrictId,
-            pickupThanaId: profile.shops[0].pickupThanaId,
-            address: profile.shops[0].address,
+            id: shop.id,
+            name: shop.name,
+            slug: shop.slug,
+            status: shop.status,
+            phone: shop.phone,
+            district: shop.district,
+            pickupDistrictId: shop.pickupDistrictId,
+            pickupThanaId: shop.pickupThanaId,
+            address: shop.address,
           }
         : null,
     };
   }
 
   async updateApplication(userId: string, dto: UpdateApplicationDto) {
+    await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
     const data: Prisma.SellerProfileUpdateInput = {};
     if (dto.sellerType !== undefined) data.sellerType = dto.sellerType;
@@ -75,7 +120,158 @@ export class SellersService {
     return this.getApplication(userId);
   }
 
+  async updatePersonal(userId: string, dto: UpdatePersonalStepDto) {
+    await this.requireVerifiedEmail(userId);
+    const profile = await this.sellerContext.requireProfile(userId);
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.fullName !== undefined) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { name: dto.fullName.trim() },
+        });
+      }
+      const data: Prisma.SellerProfileUpdateInput = {};
+      if (dto.sellerType !== undefined) data.sellerType = dto.sellerType;
+      if (dto.contactPhone !== undefined) data.contactPhone = this.normalizePhone(dto.contactPhone);
+      if (dto.businessAddress !== undefined) {
+        data.businessAddress = dto.businessAddress.trim();
+      }
+      if (dto.tradeLicenseNo !== undefined) data.tradeLicenseNo = dto.tradeLicenseNo;
+      if (Object.keys(data).length > 0) {
+        await tx.sellerProfile.update({ where: { id: profile.id }, data });
+      }
+    });
+    return this.getApplication(userId);
+  }
+
+  async updateShopStep(userId: string, dto: UpdateShopStepDto) {
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "shop");
+    const profile = await this.sellerContext.requireProfile(userId);
+    const existing = profile.shops[0];
+    if (!existing && !dto.shopName) {
+      throw AppException.unprocessable(
+        ErrorCode.SELLER_APPLICATION_INCOMPLETE,
+        "Add your shop name",
+        ["shopName"],
+      );
+    }
+
+    let districtName = existing?.district ?? null;
+    let pickupDistrictId = dto.pickupDistrictId ?? existing?.pickupDistrictId ?? null;
+    if (dto.pickupDistrictId) {
+      const district = await this.prisma.district.findUnique({
+        where: { id: dto.pickupDistrictId },
+        select: { id: true, name: true },
+      });
+      if (!district) {
+        throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Unknown pickup district");
+      }
+      pickupDistrictId = district.id;
+      districtName = district.name;
+    }
+    const pickupThanaId = dto.pickupThanaId ?? existing?.pickupThanaId ?? null;
+    if (pickupThanaId) {
+      if (!pickupDistrictId) {
+        throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "Choose a pickup district");
+      }
+      const thana = await this.prisma.thana.findFirst({
+        where: { id: pickupThanaId, districtId: pickupDistrictId, isActive: true },
+        select: { id: true },
+      });
+      if (!thana) {
+        throw AppException.badRequest(
+          ErrorCode.VALIDATION_FAILED,
+          "The pickup thana does not belong to the pickup district",
+        );
+      }
+    }
+    if (districtName === "Dhaka" && !pickupThanaId) {
+      throw AppException.badRequest(
+        ErrorCode.ADDRESS_THANA_REQUIRED,
+        "Choose a pickup thana for a Dhaka shop",
+      );
+    }
+
+    const shopData = {
+      ...(dto.shopName !== undefined ? { name: dto.shopName.trim() } : {}),
+      ...(dto.shopDescription !== undefined ? { description: dto.shopDescription } : {}),
+      ...(dto.shopPhone !== undefined ? { phone: dto.shopPhone.trim() } : {}),
+      ...(dto.shopAddress !== undefined ? { address: dto.shopAddress.trim() } : {}),
+      ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
+      ...(dto.bannerUrl !== undefined ? { bannerUrl: dto.bannerUrl } : {}),
+      ...(dto.latitude !== undefined ? { latitude: dto.latitude } : {}),
+      ...(dto.longitude !== undefined ? { longitude: dto.longitude } : {}),
+      ...(pickupDistrictId ? { pickupDistrictId } : {}),
+      ...(pickupThanaId ? { pickupThanaId } : {}),
+      ...(districtName ? { district: districtName } : {}),
+    };
+
+    await this.prisma.$transaction(async (tx) => {
+      if (existing) {
+        await tx.shop.update({ where: { id: existing.id }, data: shopData });
+      } else {
+        const base = toUniqueSlug(dto.shopName!);
+        const taken = await tx.shop.findUnique({ where: { slug: base }, select: { id: true } });
+        const slug = taken ? `${base}-${Date.now().toString(36)}` : base;
+        await tx.shop.create({
+          data: {
+            sellerProfileId: profile.id,
+            name: dto.shopName!,
+            slug,
+            status: "PENDING",
+            ...shopData,
+          },
+        });
+      }
+      await this.uploads.attachAssetsInTransaction(tx, [dto.logoUrl, dto.bannerUrl]);
+    });
+
+    return this.getApplication(userId);
+  }
+
+  async acknowledgePayoutStep(userId: string) {
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "payout");
+    const profile = await this.sellerContext.requireProfile(userId);
+    await this.prisma.sellerProfile.update({
+      where: { id: profile.id },
+      data: { payoutAcknowledgedAt: new Date() },
+    });
+    return this.getApplication(userId);
+  }
+
+  private async requireVerifiedEmail(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { emailVerifiedAt: true },
+    });
+    if (!user?.emailVerifiedAt) {
+      throw AppException.forbidden(
+        ErrorCode.EMAIL_NOT_VERIFIED,
+        "Verify your email before continuing with onboarding",
+        { step: "email" },
+      );
+    }
+  }
+
+  private async assertPreviousStep(userId: string, step: "shop" | "documents" | "payout") {
+    const application = await this.getApplication(userId);
+    const order = ["personal", "shop", "documents", "payout"] as const;
+    const index = order.indexOf(step);
+    for (const previous of order.slice(0, index)) {
+      if (!application.steps[previous]) {
+        throw AppException.unprocessable(
+          ErrorCode.PREVIOUS_STEP_INCOMPLETE,
+          `Complete the ${previous} step first`,
+          { step: previous },
+        );
+      }
+    }
+  }
+
   async updateOnboarding(userId: string, dto: UpdateOnboardingDto) {
+    await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
     const existing = profile.shops[0];
     if (!existing && !dto.shopName) {
@@ -168,6 +364,8 @@ export class SellersService {
   }
 
   async addDocument(userId: string, dto: AddDocumentDto) {
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "documents");
     const profile = await this.sellerContext.requireProfile(userId);
     if (profile.status === "APPROVED") {
       throw AppException.conflict(
@@ -181,6 +379,8 @@ export class SellersService {
   }
 
   async removeDocument(userId: string, documentId: string): Promise<void> {
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "documents");
     const profile = await this.sellerContext.requireProfile(userId);
     const document = await this.prisma.sellerDocument.findFirst({
       where: { id: documentId, sellerProfileId: profile.id },
@@ -208,14 +408,14 @@ export class SellersService {
       );
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { emailVerifiedAt: true },
-    });
-    if (!user?.emailVerifiedAt) {
-      throw AppException.forbidden(
-        ErrorCode.EMAIL_NOT_VERIFIED,
-        "Verify your email before submitting",
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "payout");
+    const application = await this.getApplication(userId);
+    if (!application.steps.payout) {
+      throw AppException.unprocessable(
+        ErrorCode.PREVIOUS_STEP_INCOMPLETE,
+        "Complete the payout step before submitting",
+        { step: "payout" },
       );
     }
 
@@ -268,6 +468,8 @@ export class SellersService {
   }
 
   async createPayoutAccount(userId: string, dto: CreatePayoutAccountDto) {
+    await this.requireVerifiedEmail(userId);
+    await this.assertPreviousStep(userId, "payout");
     const profile = await this.sellerContext.requireProfile(userId);
     const invalid = payoutDestinationError(dto.method, dto.accountNumber);
     if (invalid) {
@@ -313,6 +515,7 @@ export class SellersService {
   }
 
   async removePayoutAccount(userId: string, accountId: string): Promise<void> {
+    await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
     const account = await this.prisma.sellerPayoutAccount.findFirst({
       where: { id: accountId, sellerProfileId: profile.id },

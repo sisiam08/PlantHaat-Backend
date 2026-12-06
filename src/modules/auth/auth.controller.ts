@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpException,
   HttpStatus,
@@ -40,6 +41,7 @@ import {
   setRefreshCookie,
 } from "./auth.cookies";
 import { AuthService, type SessionMeta } from "./auth.service";
+import { resolveMailLocale } from "../mail/mail.templates";
 import {
   EmailVerifiedDto,
   PasswordChangedDoneDto,
@@ -95,10 +97,19 @@ export class AuthController {
     @Body() dto: RegisterDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
+    @Headers("accept-language") acceptLanguage?: string,
   ) {
-    const result = await this.auth.register(dto, toSessionMeta(request));
+    const result = await this.auth.register(
+      dto,
+      toSessionMeta(request),
+      resolveMailLocale(acceptLanguage),
+    );
     setAuthCookies(response, this.config, result.tokens);
-    return { user: result.user, accessTokenExpiresAt: result.tokens.accessTokenExpiresAt };
+    return {
+      user: result.user,
+      accessTokenExpiresAt: result.tokens.accessTokenExpiresAt,
+      verificationEmailSent: result.verificationEmailSent ?? true,
+    };
   }
 
   @Public()
@@ -112,10 +123,19 @@ export class AuthController {
     @Body() dto: RegisterSellerDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
+    @Headers("accept-language") acceptLanguage?: string,
   ) {
-    const result = await this.auth.registerSeller(dto, toSessionMeta(request));
+    const result = await this.auth.registerSeller(
+      dto,
+      toSessionMeta(request),
+      resolveMailLocale(acceptLanguage),
+    );
     setAuthCookies(response, this.config, result.tokens);
-    return { user: result.user, accessTokenExpiresAt: result.tokens.accessTokenExpiresAt };
+    return {
+      user: result.user,
+      accessTokenExpiresAt: result.tokens.accessTokenExpiresAt,
+      verificationEmailSent: result.verificationEmailSent ?? true,
+    };
   }
 
   @Public()
@@ -229,8 +249,11 @@ export class AuthController {
   @Throttle({ default: { limit: 3, ttl: HOUR_MS } })
   @ApiOperation({ summary: "Request a password reset email (always succeeds)" })
   @ApiEnvelopeResponse(PasswordResetSentDto)
-  forgotPassword(@Body() dto: ForgotPasswordDto) {
-    return this.auth.forgotPassword(dto.email);
+  forgotPassword(
+    @Body() dto: ForgotPasswordDto,
+    @Headers("accept-language") acceptLanguage?: string,
+  ) {
+    return this.auth.forgotPassword(dto.email, resolveMailLocale(acceptLanguage));
   }
 
   @Public()

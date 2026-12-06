@@ -27,6 +27,8 @@ import {
 } from "./dto/seller-response.dto";
 import { UpdateApplicationDto } from "./dto/update-application.dto";
 import { UpdateOnboardingDto } from "./dto/update-onboarding.dto";
+import { UpdatePersonalStepDto } from "./dto/update-personal-step.dto";
+import { UpdateShopStepDto } from "./dto/update-shop-step.dto";
 import { SellersService } from "./sellers.service";
 
 @ApiTags("Seller onboarding")
@@ -54,6 +56,28 @@ export class SellerApplicationController {
   @ApiEnvelopeResponse(SellerApplicationDto)
   updateOnboarding(@CurrentUser("id") userId: string, @Body() dto: UpdateOnboardingDto) {
     return this.sellersService.updateOnboarding(userId, dto);
+  }
+
+  @Patch("application/personal")
+  @ApiOperation({ summary: "Save the personal information step" })
+  @ApiEnvelopeResponse(SellerApplicationDto)
+  updatePersonal(@CurrentUser("id") userId: string, @Body() dto: UpdatePersonalStepDto) {
+    return this.sellersService.updatePersonal(userId, dto);
+  }
+
+  @Patch("application/shop")
+  @ApiOperation({ summary: "Save the shop information step" })
+  @ApiEnvelopeResponse(SellerApplicationDto)
+  updateShopStep(@CurrentUser("id") userId: string, @Body() dto: UpdateShopStepDto) {
+    return this.sellersService.updateShopStep(userId, dto);
+  }
+
+  @Post("application/payout/acknowledge")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Mark the optional payout step visited and continue or skip" })
+  @ApiEnvelopeResponse(SellerApplicationDto)
+  acknowledgePayout(@CurrentUser("id") userId: string) {
+    return this.sellersService.acknowledgePayoutStep(userId);
   }
 
   @Post("application/documents")

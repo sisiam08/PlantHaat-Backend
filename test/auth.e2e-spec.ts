@@ -208,12 +208,13 @@ describe("Auth (e2e)", () => {
   });
 
   it("verifies email and resets the password", async () => {
+    const sendSpy = jest.spyOn(mail, "sendNow");
     const queueSpy = jest.spyOn(mail, "queue");
     const agent = request.agent(server);
     const payload = buildPayload();
     const registered = await agent.post(`${API}/auth/register`).send(payload).expect(201);
 
-    const verificationToken = extractToken(queueSpy.mock.calls.at(-1)![0].text);
+    const verificationToken = extractToken(sendSpy.mock.calls.at(-1)![0].text);
     await request(server)
       .post(`${API}/auth/verify-email`)
       .send({ token: verificationToken })
@@ -244,6 +245,27 @@ describe("Auth (e2e)", () => {
       .expect(401);
 
     void registered;
+  });
+
+  it("keeps registration successful when mail fails and lets the seller resend", async () => {
+    const sendSpy = jest.spyOn(mail, "sendNow").mockResolvedValueOnce(false);
+    const agent = request.agent(server);
+    const payload = buildPayload();
+    const registered = await agent
+      .post(`${API}/auth/register/seller`)
+      .send({ ...payload, contactPhone: "01712345678" })
+      .expect(201);
+    expect(registered.body.data.verificationEmailSent).toBe(false);
+    const userId = registered.body.data.user.id as string;
+
+    await prisma.authToken.deleteMany({ where: { userId, type: "EMAIL_VERIFICATION" } });
+    sendSpy.mockResolvedValue(true);
+    const resent = await agent
+      .post(`${API}/auth/resend-verification`)
+      .set("Origin", "http://localhost:3000")
+      .expect(200);
+    expect(resent.body.data).toEqual({ sent: true, alreadyVerified: false });
+    sendSpy.mockRestore();
   });
 
   it("does not allow deleting another user's session", async () => {

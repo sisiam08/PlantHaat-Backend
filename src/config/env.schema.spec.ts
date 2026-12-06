@@ -64,8 +64,37 @@ describe("storage env validation", () => {
       CLOUDINARY_API_SECRET: "secret",
       CLOUDINARY_FOLDER: "planthaat/prod",
       BFF_SHARED_SECRET: "b".repeat(32),
+      MAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_test_key",
+      MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
     });
     expect(result.success).toBe(true);
+  });
+
+  it("requires Resend in production and a key whenever Resend is selected", () => {
+    const missingProvider = parsed({
+      NODE_ENV: "production",
+      STORAGE_DRIVER: "cloudinary",
+      CLOUDINARY_CLOUD_NAME: "demo",
+      CLOUDINARY_API_KEY: "key",
+      CLOUDINARY_API_SECRET: "secret",
+      CLOUDINARY_FOLDER: "planthaat/prod",
+      BFF_SHARED_SECRET: "b".repeat(32),
+    });
+    expect(missingProvider.success).toBe(false);
+    if (!missingProvider.success) {
+      expect(missingProvider.error.issues.some((issue) => issue.path.includes("MAIL_PROVIDER"))).toBe(
+        true,
+      );
+    }
+
+    const missingKey = parsed({ MAIL_PROVIDER: "resend" });
+    expect(missingKey.success).toBe(false);
+    if (!missingKey.success) {
+      expect(missingKey.error.issues.some((issue) => issue.path.includes("RESEND_API_KEY"))).toBe(
+        true,
+      );
+    }
   });
 
   it("defaults to the auto driver", () => {
@@ -120,6 +149,9 @@ describe("storage env validation", () => {
       CLOUDINARY_API_KEY: "key",
       CLOUDINARY_API_SECRET: "secret",
       BFF_SHARED_SECRET: "b".repeat(32),
+      MAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "re_test_key",
+      MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
     };
     const missing = parsed(baseProduction);
     expect(missing.success).toBe(false);
