@@ -91,11 +91,11 @@ export class MailService {
     const values = config.values;
     this.identities = {
       support: {
-        from: values.MAIL_FROM_SUPPORT ?? "PlantHaat <support@planthaat.local>",
+        from: values.MAIL_FROM_SUPPORT ?? "PlantHaat <support@planthaat.app>",
         replyTo: values.MAIL_REPLY_TO_SUPPORT,
       },
       sellers: {
-        from: values.MAIL_FROM_SELLERS ?? "PlantHaat <sellers@planthaat.local>",
+        from: values.MAIL_FROM_SELLERS ?? "PlantHaat <sellers@planthaat.app>",
         replyTo: values.MAIL_REPLY_TO_SELLERS,
       },
     };

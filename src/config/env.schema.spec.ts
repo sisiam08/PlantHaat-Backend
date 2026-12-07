@@ -44,8 +44,8 @@ describe("mail env validation", () => {
       if (result.success) {
         expect(result.data.MAIL_PROVIDER).toBe("log");
         expect(result.data.RESEND_API_BASE_URL).toBe("https://api.resend.com");
-        expect(result.data.MAIL_FROM_SUPPORT).toContain("support@planthaat.local");
-        expect(result.data.MAIL_FROM_SELLERS).toContain("sellers@planthaat.local");
+        expect(result.data.MAIL_FROM_SUPPORT).toContain("support@planthaat.app");
+        expect(result.data.MAIL_FROM_SELLERS).toContain("sellers@planthaat.app");
       }
     }
   });
