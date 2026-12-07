@@ -63,8 +63,10 @@ export const envSchema = z.object({
     emptyToUndefined,
     z.string().url().default("https://api.resend.com"),
   ),
-  MAIL_FROM: z.string().min(1).default("PlantHaat <no-reply@planthaat.local>"),
-  MAIL_REPLY_TO: optionalString,
+  MAIL_FROM_SUPPORT: z.string().min(1).default("PlantHaat <support@planthaat.local>"),
+  MAIL_FROM_SELLERS: z.string().min(1).default("PlantHaat <sellers@planthaat.local>"),
+  MAIL_REPLY_TO_SUPPORT: optionalString,
+  MAIL_REPLY_TO_SELLERS: optionalString,
   RESEND_WEBHOOK_SECRET: optionalString,
 
   // "auto" uses Cloudinary when its keys are present, otherwise local.
@@ -163,8 +165,13 @@ export const envSchema = z.object({
         add("CORS_ORIGINS", `CORS origin must be a public https URL in production: ${origin}`);
       }
     }
-    if (/@[^>\s]+\.local(?:\s*>|$)/i.test(value.MAIL_FROM)) {
-      add("MAIL_FROM", "MAIL_FROM must not use the development .local domain in production");
+    for (const key of ["MAIL_FROM_SUPPORT", "MAIL_FROM_SELLERS"] as const) {
+      if (/@[^>\s]+\.local(?:\s*>|$)/i.test(value[key])) {
+        add(key, `${key} must not use the development .local domain in production`);
+      }
+      if (!value[key].trim()) {
+        add(key, `${key} is required in production`);
+      }
     }
     if (value.MAIL_PROVIDER !== "resend") {
       add("MAIL_PROVIDER", "MAIL_PROVIDER must be resend in production");
@@ -172,8 +179,10 @@ export const envSchema = z.object({
     if (value.MAIL_PROVIDER === "resend" && !value.RESEND_API_KEY) {
       add("RESEND_API_KEY", "RESEND_API_KEY is required when MAIL_PROVIDER=resend");
     }
-    if (!value.MAIL_FROM.trim()) {
-      add("MAIL_FROM", "MAIL_FROM is required when MAIL_PROVIDER=resend");
+    for (const key of ["MAIL_REPLY_TO_SUPPORT", "MAIL_REPLY_TO_SELLERS"] as const) {
+      if (!value[key]?.trim()) {
+        add(key, `${key} is required in production`);
+      }
     }
     const weakSecrets = new Set([
       "change-me",

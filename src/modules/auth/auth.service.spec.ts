@@ -136,6 +136,7 @@ describe("AuthService", () => {
       expect(created.data.name).toBe("New");
       expect(created.data.role).toBe("CUSTOMER");
       expect((mail.queue as unknown as jest.Mock).mock.calls.length).toBeGreaterThan(0);
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("support");
       const tokenArg = prisma.authToken.create.mock.calls[0][0] as {
         data: { type: string; expiresAt: Date };
       };
@@ -184,7 +185,15 @@ describe("AuthService", () => {
       });
       prisma.authToken.create.mockResolvedValue({});
       prisma.refreshSession.create.mockResolvedValue({ id: "s2" });
-      const service = createService(prisma);
+      const mail = { queue: jest.fn() } as unknown as MailService;
+      const service = new AuthService(
+        prisma as unknown as PrismaService,
+        config,
+        accessTokenMock,
+        mail,
+        { emit: jest.fn() } as unknown as EventEmitter2,
+        settingsMock,
+      );
 
       const result = await service.registerSeller(
         {
@@ -205,6 +214,7 @@ describe("AuthService", () => {
       expect(created.data.role).toBe("SELLER");
       expect(created.data.sellerProfile.create.businessName).toBe("Seller");
       expect(created.data.sellerProfile.create.sellerType).toBe("NURSERY");
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("sellers");
     });
   });
 
@@ -624,6 +634,7 @@ describe("AuthService", () => {
         id: "u1",
         email: "a@b.com",
         name: "A",
+        role: "CUSTOMER",
         emailVerifiedAt: null,
       });
       prisma.authToken.findFirst.mockResolvedValue(null);
@@ -643,6 +654,32 @@ describe("AuthService", () => {
         alreadyVerified: false,
       });
       expect((mail.queue as unknown as jest.Mock).mock.calls.length).toBe(1);
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("support");
+    });
+
+    it("uses the seller sender when a seller resends verification", async () => {
+      const prisma = createPrismaMock();
+      prisma.user.findFirst.mockResolvedValue({
+        id: "u1",
+        email: "seller@b.com",
+        name: "Seller",
+        role: "SELLER",
+        emailVerifiedAt: null,
+      });
+      prisma.authToken.findFirst.mockResolvedValue(null);
+      prisma.authToken.create.mockResolvedValue({});
+      const mail = { queue: jest.fn() } as unknown as MailService;
+      const service = new AuthService(
+        prisma as unknown as PrismaService,
+        config,
+        accessTokenMock,
+        mail,
+        { emit: jest.fn() } as unknown as EventEmitter2,
+        settingsMock,
+      );
+
+      await service.resendVerification("u1");
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("sellers");
     });
 
     it("rate-limits resend inside the cooldown", async () => {
@@ -667,6 +704,7 @@ describe("AuthService", () => {
         id: "u1",
         email: "a@b.com",
         name: "A",
+        role: "CUSTOMER",
         status: "SUSPENDED",
       });
       const mail = { queue: jest.fn() } as unknown as MailService;
@@ -690,6 +728,7 @@ describe("AuthService", () => {
         id: "u1",
         email: "a@b.com",
         name: "A",
+        role: "CUSTOMER",
         status: "ACTIVE",
       });
       prisma.authToken.create.mockResolvedValue({});
@@ -709,6 +748,55 @@ describe("AuthService", () => {
       };
       expect(tokenArg.data.type).toBe("PASSWORD_RESET");
       expect((mail.queue as unknown as jest.Mock).mock.calls.length).toBe(1);
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("support");
+    });
+
+    it("uses the seller sender for a seller password reset", async () => {
+      const prisma = createPrismaMock();
+      prisma.user.findFirst.mockResolvedValue({
+        id: "u1",
+        email: "seller@b.com",
+        name: "Seller",
+        role: "SELLER",
+        status: "ACTIVE",
+      });
+      prisma.authToken.create.mockResolvedValue({});
+      const mail = { queue: jest.fn() } as unknown as MailService;
+      const service = new AuthService(
+        prisma as unknown as PrismaService,
+        config,
+        accessTokenMock,
+        mail,
+        { emit: jest.fn() } as unknown as EventEmitter2,
+        settingsMock,
+      );
+
+      await service.forgotPassword("seller@b.com");
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("sellers");
+    });
+
+    it("uses the support sender for an admin password reset", async () => {
+      const prisma = createPrismaMock();
+      prisma.user.findFirst.mockResolvedValue({
+        id: "admin-1",
+        email: "admin@b.com",
+        name: "Admin",
+        role: "ADMIN",
+        status: "ACTIVE",
+      });
+      prisma.authToken.create.mockResolvedValue({});
+      const mail = { queue: jest.fn() } as unknown as MailService;
+      const service = new AuthService(
+        prisma as unknown as PrismaService,
+        config,
+        accessTokenMock,
+        mail,
+        { emit: jest.fn() } as unknown as EventEmitter2,
+        settingsMock,
+      );
+
+      await expect(service.forgotPassword("admin@b.com")).resolves.toEqual({ sent: true });
+      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("support");
     });
 
     it("resets the password and revokes all sessions", async () => {

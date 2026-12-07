@@ -1423,7 +1423,7 @@ export class OrdersService {
     );
 
     for (const mail of mails) {
-      this.mail.queue(mail);
+      this.mail.queue(mail, "sellers");
     }
   }
 

@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 
 import { PrismaService } from "../../prisma/prisma.service";
-import { MailService } from "../mail/mail.service";
+import { MailService, type MailAudience } from "../mail/mail.service";
 import { buildSellerApprovedEmail, buildSellerRejectedEmail } from "../mail/mail.templates";
 import { NotificationsService } from "./notifications.service";
 
@@ -60,8 +60,10 @@ export class NotificationsListener {
       body: `Your seller application for "${payload.businessName}" has been approved.`,
       data: { sellerProfileId: payload.sellerProfileId },
     });
-    await this.sendEmail(payload.userId, (name) =>
-      buildSellerApprovedEmail({ name, shopName: payload.businessName }),
+    await this.sendEmail(
+      payload.userId,
+      (name) => buildSellerApprovedEmail({ name, shopName: payload.businessName }),
+      "sellers",
     );
   }
 
@@ -74,8 +76,10 @@ export class NotificationsListener {
       body: `Your seller application was rejected: ${payload.reason}`,
       data: { sellerProfileId: payload.sellerProfileId },
     });
-    await this.sendEmail(payload.userId, (name) =>
-      buildSellerRejectedEmail({ name, reason: payload.reason }),
+    await this.sendEmail(
+      payload.userId,
+      (name) => buildSellerRejectedEmail({ name, reason: payload.reason }),
+      "sellers",
     );
   }
 
@@ -129,13 +133,14 @@ export class NotificationsListener {
   private async sendEmail(
     userId: string,
     build: (name: string) => { subject: string; text: string },
+    audience: MailAudience,
   ): Promise<void> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { email: true, name: true },
     });
     if (user) {
-      this.mail.queue({ ...build(user.name), to: user.email });
+      this.mail.queue({ ...build(user.name), to: user.email }, audience);
     }
   }
 }

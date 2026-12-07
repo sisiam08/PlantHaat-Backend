@@ -1737,3 +1737,23 @@ database change.
   wizard NID/optional uploads with progress/failure/retry/replace/remove/step state **1/1**, admin seller review
   **3/3**, admin preview write blocking **2/2**, email-gated ordered wizard **4/4**, PDP admin preview **1/1**, DRAFT
   seller gate **2/2** = **20/20** scenarios. Axe, overflow and console checks passed. No screenshots were saved.
+
+### 2026-12-06 Email senders by purpose
+
+- **Configuration.** Replaced global `MAIL_FROM`/`MAIL_REPLY_TO` with `MAIL_FROM_SUPPORT`,
+  `MAIL_FROM_SELLERS`, `MAIL_REPLY_TO_SUPPORT`, `MAIL_REPLY_TO_SELLERS`. `RESEND_API_KEY` and
+  `RESEND_API_BASE_URL` are unchanged. Production rejects missing/`.local` sender identities and missing
+  Reply-To values. `founder@planthaat.app` is not used anywhere.
+- **Selection.** `MailService.queue(message, audience)` / `sendNow(message, audience)` resolve the From and
+  Reply-To pair; the Resend provider only serializes the already-selected identity. Customer
+  verification/reset → support; seller verification/resend/reset → sellers; seller approved/rejected →
+  sellers; stuck-order seller reminder → sellers. ADMIN password reset is explicitly mapped to support.
+  Delivery quote User-Agent now reads the support address.
+- **Verification.** Unit **59 suites / 405 tests** pass; new tests assert both identity headers in the
+  provider payload, customer/seller/admin reset audiences, seller approval notifications, and seller
+  stuck-order reminders. `mail-resend` e2e **4/4**, `auth` e2e **11/11**, `seller-approval` e2e **3/3**.
+  Real Resend was not called.
+- **Env cleanup.** Local `.env` and `.env.test` were cleaned of retired `MAIL_FROM`/`MAIL_REPLY_TO` lines
+  without changing `RESEND_API_KEY` or unrelated settings.
+- **Gap.** No customer order/payment/refund email call site exists today; when added it must use the
+  `support` audience.

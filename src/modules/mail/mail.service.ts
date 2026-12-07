@@ -2,6 +2,8 @@ import { Injectable, Logger } from "@nestjs/common";
 
 import { AppConfigService } from "../../config/app-config.service";
 
+export type MailAudience = "support" | "sellers";
+
 export interface MailMessage {
   to: string;
   subject: string;
@@ -9,8 +11,13 @@ export interface MailMessage {
   html?: string;
 }
 
+export interface MailIdentity {
+  from: string;
+  replyTo?: string;
+}
+
 export interface MailProvider {
-  send(message: MailMessage): Promise<void>;
+  send(message: MailMessage, identity: MailIdentity): Promise<void>;
 }
 
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
@@ -31,14 +38,12 @@ export class ResendMailProvider implements MailProvider {
   constructor(
     private readonly options: {
       apiKey: string;
-      from: string;
-      replyTo?: string;
       endpoint?: string;
       timeoutMs?: number;
     },
   ) {}
 
-  async send(message: MailMessage): Promise<void> {
+  async send(message: MailMessage, identity: MailIdentity): Promise<void> {
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
@@ -52,12 +57,12 @@ export class ResendMailProvider implements MailProvider {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: this.options.from,
+          from: identity.from,
           to: [message.to],
           subject: message.subject,
           text: message.text,
           html: message.html,
-          ...(this.options.replyTo ? { reply_to: this.options.replyTo } : {}),
+          ...(identity.replyTo ? { reply_to: identity.replyTo } : {}),
         }),
         signal: controller.signal,
       });
@@ -80,23 +85,32 @@ export class ResendMailProvider implements MailProvider {
 export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly provider: MailProvider | null;
+  private readonly identities: Record<MailAudience, MailIdentity>;
 
   constructor(private readonly config: AppConfigService) {
     const values = config.values;
+    this.identities = {
+      support: {
+        from: values.MAIL_FROM_SUPPORT ?? "PlantHaat <support@planthaat.local>",
+        replyTo: values.MAIL_REPLY_TO_SUPPORT,
+      },
+      sellers: {
+        from: values.MAIL_FROM_SELLERS ?? "PlantHaat <sellers@planthaat.local>",
+        replyTo: values.MAIL_REPLY_TO_SELLERS,
+      },
+    };
     this.provider =
       values.MAIL_PROVIDER === "resend" && values.RESEND_API_KEY
         ? new ResendMailProvider({
             apiKey: values.RESEND_API_KEY,
-            from: values.MAIL_FROM,
-            replyTo: values.MAIL_REPLY_TO,
             endpoint: `${(values.RESEND_API_BASE_URL ?? "https://api.resend.com").replace(/\/+$/, "")}/emails`,
           })
         : null;
   }
 
   /** Fire-and-forget: mail failures must never fail the main request. */
-  queue(message: MailMessage): void {
-    void this.sendNow(message).then((sent) => {
+  queue(message: MailMessage, audience: MailAudience = "support"): void {
+    void this.sendNow(message, audience).then((sent) => {
       if (!sent) {
         this.logger.error(`Failed to send email to ${message.to}`);
       }
@@ -104,13 +118,15 @@ export class MailService {
   }
 
   /** Await a delivery and report whether it succeeded. Never throws. */
-  async sendNow(message: MailMessage): Promise<boolean> {
+  async sendNow(message: MailMessage, audience: MailAudience = "support"): Promise<boolean> {
     if (!this.provider) {
-      this.logger.log(`[mail:log] to=${message.to} subject="${message.subject}"\n${message.text}`);
+      this.logger.log(
+        `[mail:log:${audience}] to=${message.to} subject="${message.subject}"\n${message.text}`,
+      );
       return true;
     }
     try {
-      await this.provider.send(message);
+      await this.provider.send(message, this.identities[audience]);
       return true;
     } catch (error) {
       const status = error instanceof MailDeliveryError ? error.status : 0;

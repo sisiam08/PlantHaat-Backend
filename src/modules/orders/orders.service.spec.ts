@@ -1122,6 +1122,7 @@ describe("OrdersService", () => {
       );
       expect(deps.mail.queue).toHaveBeenCalledWith(
         expect.objectContaining({ to: "seller@example.com" }),
+        "sellers",
       );
     });
 

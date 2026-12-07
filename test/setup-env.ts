@@ -33,7 +33,10 @@ loadEnv({ path: testEnvPath, override: true });
 process.env.MAIL_PROVIDER = "log";
 process.env.RESEND_API_KEY = "";
 process.env.RESEND_API_BASE_URL = "";
-process.env.MAIL_REPLY_TO = "";
+process.env.MAIL_FROM_SUPPORT = "PlantHaat <support@planthaat.test>";
+process.env.MAIL_FROM_SELLERS = "PlantHaat <sellers@planthaat.test>";
+process.env.MAIL_REPLY_TO_SUPPORT = "support@planthaat.test";
+process.env.MAIL_REPLY_TO_SELLERS = "sellers@planthaat.test";
 
 // `.env.test` may carry short session TTLs for browser session specs. Those
 // values make long backend e2e suites fail with 401s after ten seconds, so

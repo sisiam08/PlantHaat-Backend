@@ -49,11 +49,12 @@ describe("Resend mail provider", () => {
     try {
       const provider = new ResendMailProvider({
         apiKey: "re_test_key",
-        from: "PlantHaat <no-reply@example.com>",
-        replyTo: "support@example.com",
         endpoint,
       });
-      await provider.send(message());
+      await provider.send(message(), {
+        from: "PlantHaat <no-reply@example.com>",
+        replyTo: "support@example.com",
+      });
       expect(authorization).toBe("Bearer re_test_key");
       expect(body).toMatchObject({
         from: "PlantHaat <no-reply@example.com>",
@@ -77,14 +78,14 @@ describe("Resend mail provider", () => {
       try {
         const provider = new ResendMailProvider({
           apiKey: "re_test_key",
-          from: "PlantHaat <no-reply@example.com>",
           endpoint,
         });
-        await expect(provider.send(message())).rejects.toMatchObject({
+        const identity = { from: "PlantHaat <no-reply@example.com>" };
+        await expect(provider.send(message(), identity)).rejects.toMatchObject({
           name: "MailDeliveryError",
           status,
         });
-        const failure = await provider.send(message()).catch((error: unknown) => error);
+        const failure = await provider.send(message(), identity).catch((error: unknown) => error);
         expect(String(failure)).not.toContain("re_test_key");
       } finally {
         server.close();
@@ -98,11 +99,12 @@ describe("Resend mail provider", () => {
     try {
       const provider = new ResendMailProvider({
         apiKey: "re_test_key",
-        from: "PlantHaat <no-reply@example.com>",
         endpoint,
         timeoutMs: 25,
       });
-      const failure = await provider.send(message()).catch((error: unknown) => error);
+      const failure = await provider
+        .send(message(), { from: "PlantHaat <no-reply@example.com>" })
+        .catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(MailDeliveryError);
       expect(String(failure)).not.toContain("re_test_key");
     } finally {
@@ -118,7 +120,13 @@ describe("MailService provider switch", () => {
 
   it("uses the log provider by default and does not call the network", async () => {
     const fetchSpy = jest.spyOn(globalThis, "fetch");
-    const service = new MailService(config({ MAIL_PROVIDER: "log", MAIL_FROM: "PlantHaat <no-reply@example.com>" }));
+    const service = new MailService(
+      config({
+        MAIL_PROVIDER: "log",
+        MAIL_FROM_SUPPORT: "PlantHaat <support@example.com>",
+        MAIL_FROM_SELLERS: "PlantHaat <sellers@example.com>",
+      }),
+    );
     await expect(service.sendNow(message())).resolves.toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
@@ -126,7 +134,13 @@ describe("MailService provider switch", () => {
 
   it("writes the verification link to the log for local delivery", async () => {
     const log = jest.spyOn(Logger.prototype, "log").mockImplementation(() => undefined);
-    const service = new MailService(config({ MAIL_PROVIDER: "log", MAIL_FROM: "PlantHaat <no-reply@example.com>" }));
+    const service = new MailService(
+      config({
+        MAIL_PROVIDER: "log",
+        MAIL_FROM_SUPPORT: "PlantHaat <support@example.com>",
+        MAIL_FROM_SELLERS: "PlantHaat <sellers@example.com>",
+      }),
+    );
     const url = "https://planthaat.example.com/verify-email?token=local_token";
     await expect(service.sendNow(message({ text: `Verify: ${url}` }))).resolves.toBe(true);
     expect(String(log.mock.calls.at(-1)?.[0])).toContain(url);
@@ -141,7 +155,8 @@ describe("MailService provider switch", () => {
       config({
         MAIL_PROVIDER: "resend",
         RESEND_API_KEY: "re_test_key",
-        MAIL_FROM: "PlantHaat <no-reply@example.com>",
+        MAIL_FROM_SUPPORT: "PlantHaat <support@example.com>",
+        MAIL_FROM_SELLERS: "PlantHaat <sellers@example.com>",
       }),
     );
     await expect(service.sendNow(message())).resolves.toBe(true);
@@ -149,6 +164,39 @@ describe("MailService provider switch", () => {
       "https://api.resend.com/emails",
       expect.objectContaining({ method: "POST" }),
     );
+    fetchSpy.mockRestore();
+  });
+
+  it("selects the support or seller From and Reply-To identity", async () => {
+    const fetchSpy = jest
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    const service = new MailService(
+      config({
+        MAIL_PROVIDER: "resend",
+        RESEND_API_KEY: "re_test_key",
+        MAIL_FROM_SUPPORT: "PlantHaat <support@planthaat.app>",
+        MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.app>",
+        MAIL_REPLY_TO_SUPPORT: "support@planthaat.app",
+        MAIL_REPLY_TO_SELLERS: "sellers@planthaat.app",
+      }),
+    );
+    await expect(service.sendNow(message(), "support")).resolves.toBe(true);
+    await expect(service.sendNow(message(), "sellers")).resolves.toBe(true);
+    const supportInit = fetchSpy.mock.calls[0]?.[1] as RequestInit;
+    const sellerInit = fetchSpy.mock.calls[1]?.[1] as RequestInit;
+    expect(typeof supportInit.body).toBe("string");
+    expect(typeof sellerInit.body).toBe("string");
+    const supportBody = JSON.parse(supportInit.body as string) as Record<string, unknown>;
+    const sellerBody = JSON.parse(sellerInit.body as string) as Record<string, unknown>;
+    expect(supportBody).toMatchObject({
+      from: "PlantHaat <support@planthaat.app>",
+      reply_to: "support@planthaat.app",
+    });
+    expect(sellerBody).toMatchObject({
+      from: "PlantHaat <sellers@planthaat.app>",
+      reply_to: "sellers@planthaat.app",
+    });
     fetchSpy.mockRestore();
   });
 
@@ -160,7 +208,8 @@ describe("MailService provider switch", () => {
       config({
         MAIL_PROVIDER: "resend",
         RESEND_API_KEY: "re_test_key",
-        MAIL_FROM: "PlantHaat <no-reply@example.com>",
+        MAIL_FROM_SUPPORT: "PlantHaat <support@example.com>",
+        MAIL_FROM_SELLERS: "PlantHaat <sellers@example.com>",
       }),
     );
     await expect(service.sendNow(message())).resolves.toBe(false);

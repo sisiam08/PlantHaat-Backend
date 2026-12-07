@@ -18,7 +18,7 @@ function client(): SteadfastQuoteClient {
     isTest: true,
     isDevelopment: false,
     values: {
-      MAIL_FROM: "PlantHaat <support@example.test>",
+      MAIL_FROM_SUPPORT: "PlantHaat <support@example.test>",
       STEADFAST_QUOTE_URL: "http://127.0.0.1/pricing/quote",
       STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
     },
@@ -150,7 +150,7 @@ describe("SteadfastQuoteClient", () => {
         isTest: true,
         isDevelopment: false,
         values: {
-          MAIL_FROM: "PlantHaat <support@example.test>",
+          MAIL_FROM_SUPPORT: "PlantHaat <support@example.test>",
           STEADFAST_QUOTE_URL: pair.url,
           STEADFAST_ALLOWED_HOSTS: ["portal.packzy.com"],
         },
@@ -181,3 +181,4 @@ describe("SteadfastQuoteClient", () => {
     );
   }, 20_000);
 });
+

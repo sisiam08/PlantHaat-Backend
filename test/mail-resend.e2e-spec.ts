@@ -5,6 +5,7 @@ import request from "supertest";
 
 import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
+import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { MailService } from "../src/modules/mail/mail.service";
 import { PrismaService } from "../src/prisma/prisma.service";
@@ -12,12 +13,18 @@ import { resetDatabase } from "./cleanup";
 import { startFakeResend, type FakeResendServer } from "./resend-fake-server";
 
 const API = "/api/v1";
+const ORIGIN = "http://localhost:3000";
+const SUPPORT_FROM = "PlantHaat <support@planthaat.app>";
+const SELLERS_FROM = "PlantHaat <sellers@planthaat.app>";
+const SUPPORT_REPLY_TO = "support@planthaat.app";
+const SELLERS_REPLY_TO = "sellers@planthaat.app";
 
-describe("Registration with a failing Resend provider (e2e)", () => {
+describe("Resend sender selection and failure behaviour (e2e)", () => {
   let app: INestApplication;
   let server: Server;
   let prisma: PrismaService;
   let fake: FakeResendServer;
+  let sequence = 0;
 
   beforeAll(async () => {
     fake = await startFakeResend();
@@ -28,7 +35,10 @@ describe("Registration with a failing Resend provider (e2e)", () => {
         MAIL_PROVIDER: "resend",
         RESEND_API_KEY: "re_test_key",
         RESEND_API_BASE_URL: fake.url,
-        MAIL_FROM: "PlantHaat <no-reply@planthaat.test>",
+        MAIL_FROM_SUPPORT: SUPPORT_FROM,
+        MAIL_FROM_SELLERS: SELLERS_FROM,
+        MAIL_REPLY_TO_SUPPORT: SUPPORT_REPLY_TO,
+        MAIL_REPLY_TO_SELLERS: SELLERS_REPLY_TO,
       },
     } as unknown as AppConfigService);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -54,6 +64,11 @@ describe("Registration with a failing Resend provider (e2e)", () => {
     await resetDatabase(prisma);
   });
 
+  function email(prefix: string) {
+    sequence += 1;
+    return `${prefix}_${Date.now()}_${sequence}@example.com`;
+  }
+
   async function ageVerificationToken(userId: string) {
     await prisma.authToken.updateMany({
       where: { userId, type: "EMAIL_VERIFICATION" },
@@ -61,30 +76,45 @@ describe("Registration with a failing Resend provider (e2e)", () => {
     });
   }
 
-  it("registers even when Resend fails, enforces the cooldown and then allows a successful resend", async () => {
+  async function waitForMessages(count: number) {
+    await new Promise<void>((resolve, reject) => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (fake.state.messages.length >= count) {
+          clearInterval(timer);
+          resolve();
+        } else if (Date.now() - started > 10_000) {
+          clearInterval(timer);
+          reject(new Error(`Expected ${count} mail messages, saw ${fake.state.messages.length}`));
+        }
+      }, 25);
+    });
+  }
+
+  it("customer verification uses the support sender even after a failed delivery", async () => {
     fake.state.status = 503;
     const agent = request.agent(server);
     const payload = {
-      email: `resend_${Date.now()}@example.com`,
+      email: email("customer"),
       password: "Str0ngPass1!",
       name: "Resend User",
     };
 
     const registered = await agent.post(`${API}/auth/register`).send(payload).expect(201);
     expect(registered.body.data.verificationEmailSent).toBe(false);
-    expect(registered.body.data.user.email).toBe(payload.email);
     const userId = registered.body.data.user.id as string;
 
     expect(fake.state.messages).toHaveLength(1);
     const sent = fake.state.messages[0];
     expect(sent.authorization).toBe("Bearer re_test_key");
-    expect(sent.body.from).toBe("PlantHaat <no-reply@planthaat.test>");
+    expect(sent.body.from).toBe(SUPPORT_FROM);
+    expect(sent.body.reply_to).toBe(SUPPORT_REPLY_TO);
     expect(sent.body.to).toEqual([payload.email]);
     expect(String(sent.body.text)).toMatch(/\/verify-email\?token=/);
 
     const cooldown = await agent
       .post(`${API}/auth/resend-verification`)
-      .set("Origin", "http://localhost:3000")
+      .set("Origin", ORIGIN)
       .expect(429);
     expect(cooldown.body.error.code).toBe("TOO_MANY_REQUESTS");
 
@@ -92,9 +122,110 @@ describe("Registration with a failing Resend provider (e2e)", () => {
     await ageVerificationToken(userId);
     const resent = await agent
       .post(`${API}/auth/resend-verification`)
-      .set("Origin", "http://localhost:3000")
+      .set("Origin", ORIGIN)
       .expect(200);
     expect(resent.body.data).toEqual({ sent: true, alreadyVerified: false });
     expect(fake.state.messages).toHaveLength(2);
+    expect(fake.state.messages[1]?.body.from).toBe(SUPPORT_FROM);
+    expect(fake.state.messages[1]?.body.reply_to).toBe(SUPPORT_REPLY_TO);
+  });
+
+  it("seller verification uses the seller sender", async () => {
+    const agent = request.agent(server);
+    const payload = {
+      email: email("seller"),
+      password: "Str0ngPass1!",
+      name: "Seller User",
+      contactPhone: "01712345678",
+    };
+    const registered = await agent.post(`${API}/auth/register/seller`).send(payload).expect(201);
+    expect(registered.body.data.user.role).toBe("SELLER");
+    expect(fake.state.messages).toHaveLength(1);
+    const sent = fake.state.messages[0];
+    expect(sent.body.from).toBe(SELLERS_FROM);
+    expect(sent.body.reply_to).toBe(SELLERS_REPLY_TO);
+    expect(String(sent.body.text)).toMatch(/\/verify-email\?token=/);
+  });
+
+  it("password reset follows the account type", async () => {
+    const customer = {
+      email: email("reset_customer"),
+      password: "Str0ngPass1!",
+      name: "Reset Customer",
+    };
+    const seller = {
+      email: email("reset_seller"),
+      password: "Str0ngPass1!",
+      name: "Reset Seller",
+      contactPhone: "01712345678",
+    };
+    await request(server).post(`${API}/auth/register`).send(customer).expect(201);
+    await request(server).post(`${API}/auth/register/seller`).send(seller).expect(201);
+    fake.state.messages.length = 0;
+
+    await request(server)
+      .post(`${API}/auth/forgot-password`)
+      .send({ email: customer.email })
+      .expect(200);
+    await request(server)
+      .post(`${API}/auth/forgot-password`)
+      .send({ email: seller.email })
+      .expect(200);
+    await waitForMessages(2);
+
+    const byTo = new Map(
+      fake.state.messages.map((entry) => [String(entry.body.to), entry.body]),
+    );
+    expect(byTo.get(customer.email)).toMatchObject({
+      from: SUPPORT_FROM,
+      reply_to: SUPPORT_REPLY_TO,
+    });
+    expect(byTo.get(seller.email)).toMatchObject({
+      from: SELLERS_FROM,
+      reply_to: SELLERS_REPLY_TO,
+    });
+  });
+
+  it("seller approval notification uses the seller sender", async () => {
+    const seller = {
+      email: email("approve_seller"),
+      password: "Str0ngPass1!",
+      name: "Approve Seller",
+      contactPhone: "01712345678",
+    };
+    const registered = await request(server)
+      .post(`${API}/auth/register/seller`)
+      .send(seller)
+      .expect(201);
+    const userId = registered.body.data.user.id as string;
+    const profile = await prisma.sellerProfile.findFirstOrThrow({ where: { userId } });
+    fake.state.messages.length = 0;
+
+    const adminEmail = email("admin");
+    await prisma.user.create({
+      data: {
+        email: adminEmail,
+        name: "Admin",
+        passwordHash: await hashPassword("AdminStr0ng1!"),
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const admin = request.agent(server);
+    await admin
+      .post(`${API}/auth/login`)
+      .send({ email: adminEmail, password: "AdminStr0ng1!" })
+      .expect(200);
+    await admin
+      .post(`${API}/admin/sellers/${profile.id}/approve`)
+      .set("Origin", ORIGIN)
+      .expect(201);
+
+    await waitForMessages(1);
+    expect(fake.state.messages[0]?.body).toMatchObject({
+      from: SELLERS_FROM,
+      reply_to: SELLERS_REPLY_TO,
+      to: [seller.email],
+    });
   });
 });

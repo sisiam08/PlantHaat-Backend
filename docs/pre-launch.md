@@ -25,7 +25,10 @@ Backend (production values required; the API refuses to boot when they are dev-l
 | `STORAGE_DRIVER` | `cloudinary` (or `s3`), never `local` |
 | `CLOUDINARY_FOLDER` | includes a `/prod` segment |
 | `MAIL_TRANSPORT` | `smtp` for real delivery; `log` only for staging |
-| `MAIL_FROM` | real domain, not `*.local` |
+| `MAIL_FROM_SUPPORT` | real domain, not `*.local`; `PlantHaat <support@planthaat.app>` |
+| `MAIL_FROM_SELLERS` | real domain, not `*.local`; `PlantHaat <sellers@planthaat.app>` |
+| `MAIL_REPLY_TO_SUPPORT` | `support@planthaat.app` |
+| `MAIL_REPLY_TO_SELLERS` | `sellers@planthaat.app` |
 
 Frontend (build/runtime): `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_REALTIME_URL`, `API_INTERNAL_URL`,
 `BFF_SHARED_SECRET`, optional `SITE_ORIGINS_EXTRA`; `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME`.

@@ -337,3 +337,5 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   otherwise keep the normal 15-minute access TTL.
 - **2026-12-06 full e2e:** 4 slices + mail-resend = **33 suites / 296 passed / 2 skipped** on a freshly reset
   `planthaat_test` (46 migrations). Unit **59 / 401**. The two skips are the known catalog avatar/upload expectations.
+- **Sender identities (same day):** unit **59 / 405**; targeted `mail-resend` **4/4**, `auth` **11/11**,
+  `seller-approval` **3/3**. Customer/seller/admin verification-reset and seller approval assert both From and Reply-To.

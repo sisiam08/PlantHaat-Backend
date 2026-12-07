@@ -887,3 +887,27 @@
   agents, so the supported safe path is: call `assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly:
   true })`, drop/create only the `public` schema, then run `prisma migrate deploy` against the same URL.
   The helper is deleted after the reset. Dev is never a target.
+
+### 2026-12-06 Sender identities by purpose
+
+- **Two sender identities, selected in `MailService`.** `MAIL_FROM_SUPPORT`/`MAIL_REPLY_TO_SUPPORT` are
+  used for customer and general platform mail; `MAIL_FROM_SELLERS`/`MAIL_REPLY_TO_SELLERS` are used for
+  seller verification, onboarding, approval/rejection and seller operational mail. Call sites pass the
+  audience (`support` or `sellers`); the Resend provider receives the resolved From and Reply-To.
+- **Shared auth flows resolve the account type.** Customer registration/reset uses support; seller
+  registration and a seller's resend/reset use the sellers identity based on `User.role`. ADMIN password
+  reset is explicitly mapped to support, not sellers.
+- **The old global `MAIL_FROM`/`MAIL_REPLY_TO` are retired.** `founder@planthaat.app` is deliberately not
+  in application configuration. Production requires both From pairs and both Reply-To addresses.
+- **Existing customer order/payment email templates do not exist yet.** The only order operational mail
+  currently sent is the seller stuck-order reminder, which uses the sellers identity. Any future
+  customer order/payment mail must pass the `support` audience.
+
+### 2026-12-06 Render production build dependencies
+
+- **Build-required `@types` packages live in `dependencies`.** Render installs production dependencies
+  only before `npm run build`; `typescript`, `prisma` and `@types/node` happen to be available through
+  runtime packages, but `@types/multer`, `@types/express`, `@types/cookie-parser` and
+  `@types/passport-jwt` were not, so `tsc -p tsconfig.build.json` failed with TS2688. Those five type
+  packages are now explicit production dependencies. This is a build requirement, not a runtime API
+  change.

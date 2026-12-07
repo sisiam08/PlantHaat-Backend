@@ -82,7 +82,7 @@ export class SteadfastQuoteClient {
   private readonly allowLocal: boolean;
 
   constructor(config: AppConfigService) {
-    this.userAgent = `PlantHaat/1.0 (+${supportEmail(config.values.MAIL_FROM)})`;
+    this.userAgent = `PlantHaat/1.0 (+${supportEmail(config.values.MAIL_FROM_SUPPORT)})`;
     this.quoteUrl = config.values.STEADFAST_QUOTE_URL;
     this.allowedHosts = config.values.STEADFAST_ALLOWED_HOSTS;
     this.allowLocal = config.isDevelopment || config.isTest;
@@ -260,3 +260,4 @@ export class SteadfastQuoteClient {
     }
   }
 }
+

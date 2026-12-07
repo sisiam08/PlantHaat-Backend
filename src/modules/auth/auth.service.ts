@@ -14,7 +14,7 @@ import { AppConfigService } from "../../config/app-config.service";
 import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import type { AuthTokenType, Role } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
-import { MailService } from "../mail/mail.service";
+import { MailService, type MailAudience } from "../mail/mail.service";
 import {
   buildPasswordResetEmail,
   buildVerificationEmail,
@@ -131,6 +131,7 @@ export class AuthService {
       user.name,
       token,
       locale,
+      "support",
     );
     const tokens = await this.createAuthTokens({ userId: user.id, role: user.role, meta });
     return { user: toPublicUser(user), tokens, verificationEmailSent };
@@ -183,6 +184,7 @@ export class AuthService {
       user.name,
       token,
       locale,
+      "sellers",
     );
     const tokens = await this.createAuthTokens({ userId: user.id, role: user.role, meta });
     return { user: toPublicUser(user), tokens, verificationEmailSent };
@@ -414,7 +416,7 @@ export class AuthService {
   ): Promise<{ sent: boolean; alreadyVerified: boolean }> {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, deletedAt: null },
-      select: { id: true, email: true, name: true, emailVerifiedAt: true },
+      select: { id: true, email: true, name: true, role: true, emailVerifiedAt: true },
     });
     if (!user) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "User not found");
@@ -442,7 +444,13 @@ export class AuthService {
       "EMAIL_VERIFICATION",
       EMAIL_VERIFICATION_TTL_SECONDS,
     );
-    const sent = await this.sendVerificationEmail(user.email, user.name, token, locale);
+    const sent = await this.sendVerificationEmail(
+      user.email,
+      user.name,
+      token,
+      locale,
+      mailAudienceForRole(user.role),
+    );
     return { sent, alreadyVerified: false };
   }
 
@@ -450,7 +458,7 @@ export class AuthService {
     const normalized = email.trim().toLowerCase();
     const user = await this.prisma.user.findFirst({
       where: { email: normalized, deletedAt: null },
-      select: { id: true, email: true, name: true, status: true },
+      select: { id: true, email: true, name: true, role: true, status: true },
     });
     if (user && user.status === "ACTIVE") {
       const token = await this.issueAuthToken(
@@ -460,10 +468,13 @@ export class AuthService {
         PASSWORD_RESET_TTL_SECONDS,
       );
       const url = `${this.config.values.APP_URL}/reset-password?token=${encodeURIComponent(token)}`;
-      this.mail.queue({
-        ...buildPasswordResetEmail({ name: user.name, url, locale }),
-        to: user.email,
-      });
+      this.mail.queue(
+        {
+          ...buildPasswordResetEmail({ name: user.name, url, locale }),
+          to: user.email,
+        },
+        mailAudienceForRole(user.role),
+      );
     }
     return { sent: true };
   }
@@ -777,15 +788,21 @@ export class AuthService {
     name: string,
     token: string,
     locale: MailLocale,
+    audience: MailAudience,
   ): Promise<boolean> {
     const url = `${this.config.values.APP_URL}/verify-email?token=${encodeURIComponent(token)}`;
     const message = { ...buildVerificationEmail({ name, url, locale }), to: email };
     if (typeof this.mail.sendNow === "function") {
-      return this.mail.sendNow(message);
+      return this.mail.sendNow(message, audience);
     }
-    this.mail.queue(message);
+    this.mail.queue(message, audience);
     return true;
   }
+}
+
+/** Seller accounts use the sellers inbox; customers and admins use support. */
+function mailAudienceForRole(role: Role): MailAudience {
+  return role === "SELLER" ? "sellers" : "support";
 }
 
 function parseRefreshToken(

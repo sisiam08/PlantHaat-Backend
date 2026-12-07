@@ -29,7 +29,10 @@ function productionBaseline(): Record<string, string> {
     BFF_SHARED_SECRET: "b".repeat(32),
     MAIL_PROVIDER: "resend",
     RESEND_API_KEY: "re_test_key",
-    MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
+    MAIL_FROM_SUPPORT: "PlantHaat <support@planthaat.example.com>",
+    MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
+    MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
+    MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
   };
 }
 
@@ -41,6 +44,8 @@ describe("mail env validation", () => {
       if (result.success) {
         expect(result.data.MAIL_PROVIDER).toBe("log");
         expect(result.data.RESEND_API_BASE_URL).toBe("https://api.resend.com");
+        expect(result.data.MAIL_FROM_SUPPORT).toContain("support@planthaat.local");
+        expect(result.data.MAIL_FROM_SELLERS).toContain("sellers@planthaat.local");
       }
     }
   });
@@ -73,19 +78,29 @@ describe("mail env validation", () => {
       );
     }
 
-    const localFrom = envSchema.safeParse({
-      ...productionBaseline(),
-      MAIL_FROM: "PlantHaat <no-reply@planthaat.local>",
-    });
-    expect(localFrom.success).toBe(false);
-    if (!localFrom.success) {
-      expect(localFrom.error.issues.some((issue) => issue.path.includes("MAIL_FROM"))).toBe(true);
+    for (const key of ["MAIL_FROM_SUPPORT", "MAIL_FROM_SELLERS"] as const) {
+      const localFrom = envSchema.safeParse({
+        ...productionBaseline(),
+        [key]: "PlantHaat <no-reply@planthaat.local>",
+      });
+      expect(localFrom.success).toBe(false);
+      if (!localFrom.success) {
+        expect(localFrom.error.issues.some((issue) => issue.path.includes(key))).toBe(true);
+      }
+
+      const emptyFrom = envSchema.safeParse({ ...productionBaseline(), [key]: "" });
+      expect(emptyFrom.success).toBe(false);
+      if (!emptyFrom.success) {
+        expect(emptyFrom.error.issues.some((issue) => issue.path.includes(key))).toBe(true);
+      }
     }
 
-    const emptyFrom = envSchema.safeParse({ ...productionBaseline(), MAIL_FROM: "" });
-    expect(emptyFrom.success).toBe(false);
-    if (!emptyFrom.success) {
-      expect(emptyFrom.error.issues.some((issue) => issue.path.includes("MAIL_FROM"))).toBe(true);
+    for (const key of ["MAIL_REPLY_TO_SUPPORT", "MAIL_REPLY_TO_SELLERS"] as const) {
+      const missingReplyTo = envSchema.safeParse({ ...productionBaseline(), [key]: "" });
+      expect(missingReplyTo.success).toBe(false);
+      if (!missingReplyTo.success) {
+        expect(missingReplyTo.error.issues.some((issue) => issue.path.includes(key))).toBe(true);
+      }
     }
   });
 
@@ -149,7 +164,10 @@ describe("storage env validation", () => {
       BFF_SHARED_SECRET: "b".repeat(32),
       MAIL_PROVIDER: "resend",
       RESEND_API_KEY: "re_test_key",
-      MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
+      MAIL_FROM_SUPPORT: "PlantHaat <support@planthaat.example.com>",
+      MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
+      MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
+      MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
     });
     expect(result.success).toBe(true);
   });
@@ -234,7 +252,10 @@ describe("storage env validation", () => {
       BFF_SHARED_SECRET: "b".repeat(32),
       MAIL_PROVIDER: "resend",
       RESEND_API_KEY: "re_test_key",
-      MAIL_FROM: "PlantHaat <no-reply@planthaat.example.com>",
+      MAIL_FROM_SUPPORT: "PlantHaat <support@planthaat.example.com>",
+      MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
+      MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
+      MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
     };
     const missing = parsed(baseProduction);
     expect(missing.success).toBe(false);
@@ -249,3 +270,4 @@ describe("storage env validation", () => {
     expect(good.success).toBe(true);
   });
 });
+
