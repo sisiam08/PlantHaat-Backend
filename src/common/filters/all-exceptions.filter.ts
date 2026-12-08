@@ -130,9 +130,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (exception instanceof Prisma.PrismaClientValidationError) {
       return {
-        status: HttpStatus.BAD_REQUEST,
-        code: ErrorCode.VALIDATION_FAILED,
-        message: "Invalid database request",
+        status: HttpStatus.INTERNAL_SERVER_ERROR,
+        code: ErrorCode.INTERNAL_ERROR,
+        message: STATUS_DEFAULT_MESSAGE[HttpStatus.INTERNAL_SERVER_ERROR],
       };
     }
 
@@ -207,7 +207,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
           status: HttpStatus.CONFLICT,
           code: ErrorCode.CONFLICT,
           message: "A record with the same unique value already exists",
-          details: exception.meta,
         };
       case "P2025":
         return {
@@ -220,13 +219,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
           status: HttpStatus.BAD_REQUEST,
           code: ErrorCode.BAD_REQUEST,
           message: "Invalid reference to a related record",
-          details: exception.meta,
         };
       default:
         return {
-          status: HttpStatus.BAD_REQUEST,
-          code: ErrorCode.BAD_REQUEST,
-          message: "Database request failed",
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+          code: ErrorCode.INTERNAL_ERROR,
+          message: STATUS_DEFAULT_MESSAGE[HttpStatus.INTERNAL_SERVER_ERROR],
         };
     }
   }
