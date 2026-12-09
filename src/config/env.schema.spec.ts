@@ -33,6 +33,7 @@ function productionBaseline(): Record<string, string> {
     MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
     MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
     MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
+    REALTIME_PUBLIC_URL: "https://api.planthaat.example.com",
   };
 }
 
@@ -168,6 +169,7 @@ describe("storage env validation", () => {
       MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
       MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
       MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
+      REALTIME_PUBLIC_URL: "https://api.planthaat.example.com",
     });
     expect(result.success).toBe(true);
   });
@@ -256,6 +258,7 @@ describe("storage env validation", () => {
       MAIL_FROM_SELLERS: "PlantHaat <sellers@planthaat.example.com>",
       MAIL_REPLY_TO_SUPPORT: "support@planthaat.example.com",
       MAIL_REPLY_TO_SELLERS: "sellers@planthaat.example.com",
+      REALTIME_PUBLIC_URL: "https://api.planthaat.example.com",
     };
     const missing = parsed(baseProduction);
     expect(missing.success).toBe(false);
@@ -271,3 +274,45 @@ describe("storage env validation", () => {
   });
 });
 
+describe("realtime env validation", () => {
+  it("keeps the localhost default in development and test", () => {
+    for (const NODE_ENV of ["development", "test"] as const) {
+      const result = parsed({ NODE_ENV });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.REALTIME_PUBLIC_URL).toBe("http://localhost:5000");
+      }
+    }
+  });
+
+  it("rejects local or non-https realtime origins in production", () => {
+    const values = [
+      "http://localhost:5000",
+      "http://127.0.0.1:5000",
+      "http://[::1]:5000",
+      "https://localhost:5000",
+      "http://planthaat.local",
+      "http://backend.planthaat.example.com",
+    ];
+    for (const value of values) {
+      const result = envSchema.safeParse({
+        ...productionBaseline(),
+        REALTIME_PUBLIC_URL: value,
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some((issue) => issue.path.includes("REALTIME_PUBLIC_URL")),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("accepts a public https realtime origin in production", () => {
+    const result = envSchema.safeParse(productionBaseline());
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.REALTIME_PUBLIC_URL).toBe("https://api.planthaat.example.com");
+    }
+  });
+});

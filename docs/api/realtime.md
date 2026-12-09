@@ -75,3 +75,8 @@ services never call the gateway directly.
 
 `REALTIME_PUBLIC_URL`, `REALTIME_TICKET_TTL_SECONDS`, `REALTIME_MAX_AGE_SECONDS`,
 `REALTIME_MAX_CONNECTIONS_PER_USER` (see `.env.example`).
+
+In production `REALTIME_PUBLIC_URL` must be an explicit public HTTPS origin
+(for example `https://planthaat-backend.onrender.com`); missing, localhost or
+plain-HTTP values fail startup validation. The browser connects to the ticket
+`url`, so this must match the frontend `NEXT_PUBLIC_REALTIME_URL`.

@@ -95,7 +95,7 @@ export const envSchema = z.object({
   THROTTLE_TTL: z.coerce.number().int().positive().default(60),
   THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
 
-  REALTIME_PUBLIC_URL: z.string().min(1).default("http://localhost:5000"),
+  REALTIME_PUBLIC_URL: z.string().url().default("http://localhost:5000"),
   REALTIME_TICKET_TTL_SECONDS: z.coerce.number().int().positive().default(30),
   REALTIME_MAX_AGE_SECONDS: z.coerce.number().int().positive().default(900),
   REALTIME_MAX_CONNECTIONS_PER_USER: z.coerce.number().int().positive().default(5),
@@ -147,6 +147,15 @@ export const envSchema = z.object({
       add(
         "PUBLIC_API_BASE_URL",
         "PUBLIC_API_BASE_URL must be a public https URL in production",
+      );
+    }
+    if (
+      !value.REALTIME_PUBLIC_URL.startsWith("https://") ||
+      localOrigin(value.REALTIME_PUBLIC_URL)
+    ) {
+      add(
+        "REALTIME_PUBLIC_URL",
+        "REALTIME_PUBLIC_URL must be a public https URL in production",
       );
     }
     for (const key of ["STEADFAST_BASE_URL", "STEADFAST_QUOTE_URL"] as const) {
