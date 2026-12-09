@@ -353,6 +353,6 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   production `.next-prod` build passed.
 - Frontend `session-refresh` Playwright **9 passed / 1 skipped** (the existing server-side transient
   route test remains skipped). Protected session-expiry scenario **1/1 passed alone**; the combined
-  serial session-expired suite had one test-isolation/login-state failure. No 35–40 minute soak was
+  serial session-expired suite had one test-isolation/login-state failure. No 35-40 minute soak was
   run.
 - No deploy, push, or production migration was performed.

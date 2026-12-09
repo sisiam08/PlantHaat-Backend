@@ -1777,5 +1777,5 @@ database change.
 - **Verification:** auth-sessions e2e 9/9; backend unit 415/415; frontend Vitest 166/166;
   session-refresh Playwright 9 passed/1 skipped; protected session-expired scenario passed alone
   (combined serial suite had one test-isolation/login-state failure); typecheck/lint and production
-  build passed. No 35–40 minute soak. No deploy, push, dev/prod migration, or production verification.
+  build passed. No 35-40 minute soak. No deploy, push, dev/prod migration, or production verification.
 - **Local commits:** backend `08c68ee`, frontend `feb4cc6` (frontend also has local realtime `1dcf88c`).
