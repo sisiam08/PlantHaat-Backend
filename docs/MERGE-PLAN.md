@@ -45,7 +45,7 @@ cookie rename (old `ph_at`/`ph_rt` are read once as a fallback, then cleared).
 
 - Backend `.env` adds/keeps: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`,
   `CLOUDINARY_FOLDER` (must contain `/prod` in production), `BFF_SHARED_SECRET` (required in
-  production), `STORAGE_DRIVER=cloudinary` (production), `DATA_ENCRYPTION_KEY` (≥32 chars),
+  production), `STORAGE_DRIVER=cloudinary` (production), `DATA_ENCRYPTION_KEY` (base64 decoding to exactly 32 bytes),
   `JWT_ACCESS_SECRET` (non-default), `ADMIN_EMAIL`/`ADMIN_PASSWORD` (real, not test defaults),
   `APP_URL`/`API_URL`/`CORS_ORIGINS` (public https only). The schema now rejects dev-looking values.
 - Frontend `.env.local`/production: `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_REALTIME_URL`,
