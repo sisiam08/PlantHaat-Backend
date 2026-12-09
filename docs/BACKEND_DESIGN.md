@@ -88,12 +88,19 @@ Always use stable machine-readable `error.code` (SCREAMING_SNAKE). Full list in 
 JWT-based auth in **httpOnly cookies** with a short-lived access token and a long-lived rotating refresh token, so that an expired access token is renewed **silently** — the user never sees a failure and the frontend never hammers the API with doomed requests.
 
 ### 3.2 Tokens
+
+> **Current implementation (2026-12-09):** the canonical auth contract is
+> `auth/sessions.md`. The access cookie is intentionally long-lived for the refresh-session
+> lifetime (15-minute JWT inside), the web cookies are `ph_web_at`/`ph_web_rt`, and refresh
+> rotation is concurrency-safe via the encrypted successor fields
+> (`successorTokenEncrypted`, `successorGraceExpiresAt`). The older access-cookie/access-only-grace
+> wording below is historical design context; do not implement from it.
 | | Access token | Refresh token |
 |---|---|---|
 | Format | JWT HS256, claims `sub` (userId), `role`, `sid` (session id), `iss`, `aud`, `iat`, `exp` | Opaque: `<sessionId>.<48 random bytes base64url>` |
-| Lifetime | 15 min (`JWT_ACCESS_TTL=900`) | 30 days (`REFRESH_TTL_DAYS=30`), sliding on rotation |
+| Lifetime | 15 min (`JWT_ACCESS_TTL=900`) | Customer 30/90, seller 14/60, admin 7/30 days (sliding/absolute; settings registry) |
 | Secret | `JWT_ACCESS_SECRET` | none — only `sha256(secret part)` stored in `RefreshSession.tokenHash` |
-| Cookie | `ph_at`, `HttpOnly`, `Secure` (prod), `SameSite=Lax`, `Path=/`, `Max-Age=access TTL` | `ph_rt`, `HttpOnly`, `Secure` (prod), `SameSite=Lax`, `Path=/api/v1/auth`, `Max-Age=30d` |
+| Cookie | `ph_at`, `HttpOnly`, `Secure` (prod), `SameSite=Lax`, `Path=/`, `Max-Age=session lifetime` | `ph_rt`, `HttpOnly`, `Secure` (prod), `SameSite=Lax`, `Path=/api/v1/auth`, `Max-Age=session lifetime` |
 
 - Refresh cookie is scoped to `/api/v1/auth` so it is not sent with ordinary API calls.
 - Optional `COOKIE_DOMAIN` env (e.g. `.planthaat.com` when frontend and API are on sibling subdomains). In local dev leave unset.
@@ -115,7 +122,7 @@ JWT-based auth in **httpOnly cookies** with a short-lived access token and a lon
 4. Load user; not `ACTIVE` → `403 ACCOUNT_SUSPENDED`, revoke session.
 5. **Rotate atomically**: `updateMany({ where: { id, rotatedAt: null, revokedAt: null }, data: { rotatedAt: now, lastUsedAt: now } })`.
    - `count === 1` → create new session (same `familyId`, new token, `expiresAt = now + 30d`), set `replacedById`, issue new access token (`sid` = new session), set **both** cookies, return `200`.
-   - `count === 0` (token was already rotated) → **grace logic**: if `now - rotatedAt <= REFRESH_REUSE_GRACE_SECONDS` (default 10) it is a benign parallel request (several tabs/requests refreshed at once): issue a fresh **access token only** for the same user, do **not** touch the refresh cookie, return `200`. Otherwise it is token **reuse/theft**: revoke the entire family (`REUSE_DETECTED`), `401 REFRESH_TOKEN_REUSED`, clear cookies.
+   - `count === 0` (token was already rotated) → **grace logic**: if inside the effective grace window, return the same encrypted successor refresh token and a matching access token; every parallel caller gets the same `ph_rt` Set-Cookie. Outside grace it is token reuse/theft: revoke the entire family (`REUSE_DETECTED`), `401 REFRESH_TOKEN_REUSED`, clear cookies. The canonical implementation is `auth/sessions.md`.
 
 **Logout** (`POST /auth/logout`): revoke current session's family, clear cookies, always `204` even if no session.
 **Logout all** (`POST /auth/logout-all`): revoke all of the user's sessions.

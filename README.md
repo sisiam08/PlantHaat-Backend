@@ -149,6 +149,14 @@ real client IP. The BFF authenticates with `Authorization: Bearer <access token>
 `/auth/logout` as the `ph_rt` cookie. `BFF_SHARED_SECRET` is required in
 production.
 
+Refresh rotation is backend-authoritative. A rotated `RefreshSession` stores an
+AES-256-GCM-encrypted successor token and a bounded grace deadline, so parallel
+proxy/gateway/browser refreshes receive the same successor cookie; reuse outside
+grace still revokes the family. Canonical contract and migration details:
+`docs/auth/sessions.md`. The additive `20261209130000_refresh_successor_grace`
+migration must be applied before deploying this backend code; it was applied
+only to the test database during local verification.
+
 ## File storage
 
 `STORAGE_DRIVER=local` (default) writes to `${UPLOAD_DIR}/public` (served at

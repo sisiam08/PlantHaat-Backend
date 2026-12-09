@@ -60,10 +60,11 @@ new sessions/tokens.
 | `security.refresh.seller.maxDays` | 60 | seller absolute cap |
 | `security.refresh.admin.days` | 7 | admin sliding refresh lifetime |
 | `security.refresh.admin.maxDays` | 30 | admin absolute cap |
-| `security.refresh.graceSeconds` | 30 | accepted duplicate-refresh window for parallel requests/tabs |
+| `security.refresh.graceSeconds` | 30 | accepted duplicate-refresh window for parallel requests/tabs; the auth service applies a 5-second protocol floor |
 
 Validation rejects an absolute cap shorter than the sliding lifetime, non-positive lifetimes and a
-grace outside 0–300 s. Details and test steps: `auth/sessions.md`.
+grace outside 0–300 s. The persisted encrypted successor plus `successorGraceExpiresAt` is the
+canonical parallel-refresh mechanism; details and test steps: `auth/sessions.md`.
 
 ## Part 4 settlement, wallet and disputes � 2026-11-18
 

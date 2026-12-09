@@ -11,13 +11,13 @@ Backend (production values required; the API refuses to boot when they are dev-l
 |---|---|
 | `NODE_ENV` | `production` |
 | `PORT` | `5000` behind the proxy |
-| `DATABASE_URL` | production Postgres; migrations via `npm run db:migrate:all` |
+| `DATABASE_URL` | production Postgres; apply additive migrations through the owner-backed production procedure. `npm run db:migrate:all` is for dev + `planthaat_test` only. |
 | `APP_URL` | public `https://` URL, not localhost/.local |
 | `API_URL` | public `https://` URL |
 | `CORS_ORIGINS` | comma-separated public `https://` origins (no localhost) |
 | `BFF_SHARED_SECRET` | ≥32 chars, server-only |
 | `JWT_ACCESS_SECRET` | ≥32 chars, not `change-me`/`secret`/`test` |
-| `DATA_ENCRYPTION_KEY` | ≥32 chars, not a default |
+| `DATA_ENCRYPTION_KEY` | base64 decoding to exactly 32 bytes, not a default; encrypts PII and refresh successors |
 | `COURIER_SECRET_ENC_KEY` | base64 for exactly 32 bytes; previous keys via `COURIER_SECRET_ENC_PREVIOUS_KEYS` for rotation |
 | `STEADFAST_BASE_URL` / `STEADFAST_QUOTE_URL` | public `https://`; host must be in `STEADFAST_ALLOWED_HOSTS` |
 | `STEADFAST_ALLOWED_HOSTS` | explicit outbound host allowlist (`portal.packzy.com`, `steadfast.com.bd`) |
@@ -79,8 +79,9 @@ stored separately from it, never in the same bucket or backup set.
 4. Run `npm run db:status:all` and the courier e2e preflight.
 5. Delete the scratch restore and verify retention cleanup removes old webhook/attempt rows.
 
-Migration/rollback: every migration itend; do not drop data. Run `db:migrate:all` before
-deploying and `db:status:all` afterwards. Cookie rename rollback logs users in once (old code ignores
+Migration/rollback: every migration is additive; do not drop data. Run `db:migrate:all` for dev +
+`planthaat_test`, then use the owner-backed production migration procedure; verify production
+migration state through that procedure. `db:status:all` reports the dev/test databases; cookie rename rollback logs users in once (old code ignores
 `ph_web_*`); do not delete cookies server-side.
 
 ## 4. Email/SMS and notifications
@@ -128,3 +129,18 @@ deploying and `db:status:all` afterwards. Cookie rename rollback logs users in o
 4. Legal review of the four policy pages; replace the draft notice.
 5. Provide the production domain/accounts, SMTP credentials, and decide whether to enable Advance
    with a real receiving number after the isolated smoke run.
+
+## 2026-12-09 auth refresh deployment addendum
+
+- Migration `20261209130000_refresh_successor_grace` is additive and currently applied only to
+  `planthaat_test`. It is **not** applied to development or production. Apply it before deploying
+  the backend commit `08c68ee`; the previous backend ignores the nullable columns, so migration-first
+  is safe.
+- The new refresh architecture is backend-authoritative and concurrency-safe (encrypted successor
+  with bounded grace). It is **not deployed or pushed**. The production backend still runs the prior
+  release; the frontend fixes (`feb4cc6`) are also local only.
+- Rollout order: isolated test DB migration + tests ? production backup ? production migration ?
+  backend deploy ? frontend deploy ? verify health, auth refresh, checkout and realtime. Do not mark
+  the new migration or architecture production-active before those steps.
+- Rollback: the new columns can be left in place; reverting the backend makes them unused. Reverting
+  the frontend alone leaves the old token behavior, so roll back both sides together if needed.

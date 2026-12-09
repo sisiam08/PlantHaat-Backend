@@ -110,8 +110,11 @@ script. Never store the courier key in the same backup set as the database dump.
 
 ## `DATA_ENCRYPTION_KEY` (do last)
 
-`DATA_ENCRYPTION_KEY` encrypts seller payout account numbers into `SellerPayoutAccount.accountNumberEnc`.
-Changing the key without re-encrypting existing rows makes those rows unreadable.
+`DATA_ENCRYPTION_KEY` encrypts seller payout account numbers into
+`SellerPayoutAccount.accountNumberEnc` and the bounded refresh successor into
+`RefreshSession.successorTokenEncrypted`. Changing the key without re-encrypting existing rows makes
+those rows unreadable; a refresh grace request whose successor cannot be decrypted ends that session
+with `SESSION_EXPIRED` (re-login required).
 
 1. Keep the old key available for decryption; generate a new key.
 2. Add/execute a one-off re-encryption procedure that decrypts with the old key and re-encrypts with

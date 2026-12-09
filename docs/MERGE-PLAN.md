@@ -88,3 +88,12 @@ cookie rename (old `ph_at`/`ph_rt` are read once as a fallback, then cleared).
   `git status` and the merge dry-run. No conflicts are expected for the tracked feature work.
   `.gitignore`/`tsconfig.json` changes are tooling-generated (new dist dirs); the banner/placeholder/
   about changes are owner visual assets and must not be reverted.
+
+## 2026-12-09 auth refresh addendum
+
+The later commit `08c68ee` adds `20261209130000_refresh_successor_grace` (nullable
+`RefreshSession.successorTokenEncrypted` and `successorGraceExpiresAt`). It is additive and was
+applied only to `planthaat_test`. Production and dev were not migrated; the prior backend ignores the
+columns, so migration-first remains safe. Do not describe the new refresh architecture as deployed or
+production-verified. The canonical contract is `auth/sessions.md`; the rollout sequence is in
+`pre-launch.md` and `progress.md`.

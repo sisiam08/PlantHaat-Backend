@@ -1757,3 +1757,25 @@ database change.
   without changing `RESEND_API_KEY` or unrelated settings.
 - **Gap.** No customer order/payment/refund email call site exists today; when added it must use the
   `support` audience.
+
+## 2026-12-09 refresh-token rotation race
+
+- **Cause:** a stale rotated refresh token could survive a parallel proxy/gateway/browser refresh
+  pair; the next access cycle was rejected as `REFRESH_TOKEN_REUSED`, revoking the family. Production
+  logs showed two successful refreshes two seconds apart followed by reuse ~15 minutes later.
+- **Backend fix:** `/api/v1/auth/refresh` remains the single authority. The winning rotation stores
+  an AES-256-GCM-encrypted successor token and `successorGraceExpiresAt` on the old row; grace
+  callers receive the same successor cookie and access token. A five-second protocol floor applies,
+  successor hash/session/user checks run before use, and reuse outside grace still revokes the
+  family. Legacy rows remain valid and gain a successor on their next rotation.
+- **Frontend fix:** shared safe `Set-Cookie` parsing, deterministic refresh-cookie propagation,
+  retryable 503/`x-auth-refresh: transient` for transient gateway refresh failures, and server-driven
+  proactive expiry from `x-access-token-expires-at`/refresh responses. Session-expired UI is reserved
+  for definitive failures.
+- **Migration:** additive `20261209130000_refresh_successor_grace`; applied to `planthaat_test` only.
+  It must be applied before the backend deploy; old code ignores the new nullable columns.
+- **Verification:** auth-sessions e2e 9/9; backend unit 415/415; frontend Vitest 166/166;
+  session-refresh Playwright 9 passed/1 skipped; protected session-expired scenario passed alone
+  (combined serial suite had one test-isolation/login-state failure); typecheck/lint and production
+  build passed. No 35–40 minute soak. No deploy, push, dev/prod migration, or production verification.
+- **Local commits:** backend `08c68ee`, frontend `feb4cc6` (frontend also has local realtime `1dcf88c`).

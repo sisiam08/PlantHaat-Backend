@@ -339,3 +339,20 @@ afterwards. Login throttle is 10/min; serial runs only, pause or restart the API
   `planthaat_test` (46 migrations). Unit **59 / 401**. The two skips are the known catalog avatar/upload expectations.
 - **Sender identities (same day):** unit **59 / 405**; targeted `mail-resend` **4/4**, `auth` **11/11**,
   `seller-approval` **3/3**. Customer/seller/admin verification-reset and seller approval assert both From and Reply-To.
+
+## 2026-12-09 refresh rotation race verification
+
+- Additive migration `20261209130000_refresh_successor_grace` adds nullable
+  `RefreshSession.successorTokenEncrypted` and `successorGraceExpiresAt`. It was applied only to
+  `planthaat_test`; dev and production were not migrated.
+- Backend auth-sessions e2e **9/9**: parallel refreshes, encrypted successor storage, same-successor
+  grace, reuse outside grace, revocation, lifetimes and cleanup.
+- Backend full unit **60 suites / 415 tests** passed; backend typecheck/lint plus secret and
+  DB-write-guard checks passed.
+- Frontend Vitest **166/166**; typecheck passed; lint 0 errors / 19 pre-existing warnings;
+  production `.next-prod` build passed.
+- Frontend `session-refresh` Playwright **9 passed / 1 skipped** (the existing server-side transient
+  route test remains skipped). Protected session-expiry scenario **1/1 passed alone**; the combined
+  serial session-expired suite had one test-isolation/login-state failure. No 35–40 minute soak was
+  run.
+- No deploy, push, or production migration was performed.

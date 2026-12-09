@@ -48,9 +48,12 @@ keys are whitelisted.
   `/api/v1/auth`) for the browser. `JwtStrategy` also accepts
   `Authorization: Bearer <access token>` (used by the Next.js BFF and future
   mobile app).
-- Access tokens live 15 min; refresh tokens 30 days and rotate. `POST
-  /auth/refresh` returns `accessTokenExpiresAt` (epoch ms); login/register also
-  return the safe `user` object (same shape as `GET /auth/me`).
+- Access tokens live 15 min. Refresh sessions use role-specific sliding/absolute lifetimes
+  (customer 30/90, seller 14/60, admin 7/30 days) and rotate. `POST /auth/refresh` is the single
+  rotation authority; parallel callers inside the bounded grace window receive the same encrypted
+  successor refresh cookie. It returns `accessTokenExpiresAt` (epoch ms); login/register also
+  return the safe `user` object (same shape as `GET /auth/me`). Full contract and error codes:
+  `auth/sessions.md`.
 - State-changing requests are guarded by `OriginGuard`: cookie-authenticated
   non-GET requests need an allowed `Origin`; Bearer-authenticated requests and
   `@Public` routes do not.

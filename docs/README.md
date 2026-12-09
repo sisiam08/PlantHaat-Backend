@@ -5,17 +5,17 @@ Canonical docs for the backend repo (`feature/payments`). Documentation lives on
 | File | Purpose | Owner | Last verified |
 |---|---|---|---|
 | `BACKEND_CONTEXT.md` | Backend working rules, phase history, decisions/deviations, endpoint inventory | backend | 2026-11-18 (docs index added; historical log kept) |
-| `BACKEND_DESIGN.md` | Backend final-state design: architecture, domain rules, API, DB, security | backend | 2026-10-20 |
+| `BACKEND_DESIGN.md` | Backend final-state design: architecture, domain rules, API, DB, security | backend | 2026-12-09 (auth warning) |
 | `BACKEND_CHANGE_REQUESTS.md` | Additive backend changes requested by the frontend | backend (for frontend) | 2026-11-18 |
 | `UPLOAD_SYSTEM.md` | Upload/Cloudinary architecture, producer inventory, orphan safety, environment separation, production checklist | backend | 2026-11-19 |
 | `home-highlights-guide.md` | Admin-facing guide for Home Highlights: image sizes, overlay/button/schedule tips, limits | backend | 2026-11-19 |
-| `security/secret-rotation.md` | Secret findings and rotation order/effects | backend | 2026-11-19 |
-| `decisions-log.md` | Single chronological decision log (both tracks) | cross-cutting | 2026-11-18 |
+| `security/secret-rotation.md` | Secret findings and rotation order/effects | backend | 2026-12-09 |
+| `decisions-log.md` | Single chronological decision log (both tracks) | cross-cutting | 2026-12-09 |
 | `progress.md` | Single chronological implementation/resume log (payments + frontend consistency track) | cross-cutting | 2026-11-18 |
 | `api/conventions.md` | Envelope, pagination, auth, idempotency, money/date conventions | backend | 2026-11-18 |
 | `api/realtime.md` | Socket.IO `/realtime` ticket auth, events, limits, revocation | backend | 2026-11-18 |
 | `api/home-highlights.md` | Home Highlights data model, public/admin API, validation, scripts, frontend behavior | backend | 2026-11-19 |
-| `auth/sessions.md` | Access/refresh session model, cookies, refresh flows, security settings, short-TTL testing | backend | 2026-11-18 |
+| `auth/sessions.md` | Access/refresh session model, cookies, refresh flows, security settings, short-TTL testing | backend | 2026-12-09 |
 | `admin-audit.md` | Admin route inventory, duplicate/overlap findings, canonical owners, consolidation status | backend | 2026-11-20 |
 | `seller-audit.md` | Seller route inventory, duplicate/overlap findings, canonical owners, consolidation status | backend | 2026-11-21 |
 | `MERGE-PLAN.md` | Feature?main merge plan, migrations/env/rollout/rollback, dry-run result, owner files | backend | 2026-11-21 |
@@ -28,7 +28,7 @@ Canonical docs for the backend repo (`feature/payments`). Documentation lives on
 | `payments/live-report.md` | Advance live verification report (12/12 scenarios) | backend | 2026-11-18 |
 | `settings/reference.md` | Every settings key, old hard-coded value, wiring location and guards | backend | 2026-11-18 |
 | `settings/manual-test.md` | Owner manual test script for settings effects | backend | 2026-11-18 |
-| `testing/baseline.md` | Backend e2e baseline, known skips, safe test-running rules, isolated production settings stack | backend | 2026-11-18 |
+| `testing/baseline.md` | Backend e2e baseline, known skips, safe test-running rules, isolated production settings stack | backend | 2026-12-09 |
 | `AGENTS-root.md` | Versioned copy of the workspace-root `AGENTS.md` (the root file is the live agent config) | workspace | 2026-11-18 |
 
 ## Isolated settings/test stack
