@@ -7,7 +7,13 @@ import { Cron, CronExpression } from "@nestjs/schedule";
 
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
-import { randomToken, safeEqualHex, sha256Hex } from "../../common/utils/crypto";
+import {
+  randomToken,
+  safeEqualHex,
+  sha256Hex,
+  decryptAesGcm,
+  encryptAesGcm,
+} from "../../common/utils/crypto";
 import { hashPassword, verifyPassword } from "../../common/utils/password";
 import { normalizeBdPhone } from "../../common/utils/phone";
 import { AppConfigService } from "../../config/app-config.service";
@@ -34,6 +40,12 @@ const LOCK_MINUTES = 15;
 const EMAIL_VERIFICATION_TTL_SECONDS = 24 * 60 * 60;
 const PASSWORD_RESET_TTL_SECONDS = 60 * 60;
 const RESEND_COOLDOWN_SECONDS = 60;
+/**
+ * Refresh rotation is idempotent inside this floor even if an admin configures
+ * the reuse window lower. A zero-second window cannot make parallel browser,
+ * proxy and gateway refreshes safe.
+ */
+const MIN_ROTATION_GRACE_SECONDS = 5;
 
 const PUBLIC_USER_SELECT = {
   id: true,
@@ -103,7 +115,11 @@ export class AuthService {
     private readonly settings: SettingsService,
   ) {}
 
-  async register(dto: RegisterDto, meta: SessionMeta, locale: MailLocale = "bn"): Promise<AuthResult> {
+  async register(
+    dto: RegisterDto,
+    meta: SessionMeta,
+    locale: MailLocale = "bn",
+  ): Promise<AuthResult> {
     const email = dto.email.trim().toLowerCase();
     await this.ensureEmailAvailable(email);
     const phone = this.normalizePhone(dto.phone);
@@ -295,9 +311,25 @@ export class AuthService {
         familyId: session.familyId,
         absoluteExpiresAt,
       });
+      const graceSeconds = Math.max(policy.graceSeconds, MIN_ROTATION_GRACE_SECONDS);
+      const successorGraceExpiresAt = new Date(
+        Math.min(
+          now.getTime() + graceSeconds * 1000,
+          now.getTime() + tokens.refreshMaxAgeSeconds * 1000,
+        ),
+      );
       await this.prisma.refreshSession.update({
         where: { id: session.id },
-        data: { replacedById: tokens.sessionId },
+        data: {
+          replacedById: tokens.sessionId,
+          // Never store the raw successor. The encrypted value is only
+          // readable during the bounded grace protocol.
+          successorTokenEncrypted: encryptAesGcm(
+            tokens.refreshToken,
+            this.config.values.DATA_ENCRYPTION_KEY,
+          ),
+          successorGraceExpiresAt,
+        },
       });
       return {
         user: toPublicUser(user),
@@ -309,30 +341,134 @@ export class AuthService {
       };
     }
 
-    const current = await this.prisma.refreshSession.findUnique({
+    let current = await this.prisma.refreshSession.findUnique({
       where: { id: session.id },
-      select: { revokedAt: true, rotatedAt: true, replacedById: true },
+      select: {
+        revokedAt: true,
+        rotatedAt: true,
+        replacedById: true,
+        successorTokenEncrypted: true,
+        successorGraceExpiresAt: true,
+      },
     });
+
+    // The winner rotates the old row and then stores the encrypted successor
+    // in a second write. A concurrent loser can observe the intermediate row;
+    // wait briefly for the winner to finish instead of returning access-only
+    // or falsely treating a legitimate parallel refresh as reuse.
+    const graceMs = Math.max(policy.graceSeconds, MIN_ROTATION_GRACE_SECONDS) * 1000;
+    const waitForWinner = rotation.count === 0 && !session.rotatedAt;
+    for (let attempt = 0; waitForWinner && attempt < 25; attempt += 1) {
+      const rotatedAtMs = current?.rotatedAt?.getTime();
+      if (
+        current?.revokedAt ||
+        (rotatedAtMs !== undefined && now.getTime() - rotatedAtMs > graceMs) ||
+        (current?.rotatedAt && current.replacedById && current.successorTokenEncrypted)
+      ) {
+        break;
+      }
+      await sleep(10);
+      current = await this.prisma.refreshSession.findUnique({
+        where: { id: session.id },
+        select: {
+          revokedAt: true,
+          rotatedAt: true,
+          replacedById: true,
+          successorTokenEncrypted: true,
+          successorGraceExpiresAt: true,
+        },
+      });
+    }
 
     if (current?.revokedAt) {
       throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
     }
+    if (!current && waitForWinner) {
+      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+    }
 
     const rotatedAt = current?.rotatedAt ?? session.rotatedAt;
-    const graceMs = policy.graceSeconds * 1000;
     if (rotatedAt && now.getTime() - rotatedAt.getTime() <= graceMs) {
-      // Benign parallel refresh: the winner already received the successor
-      // refresh token. Return a matching access token without rotating again,
-      // and deliberately do not replace the browser's refresh cookie.
-      const sessionId = current?.replacedById ?? session.id;
+      const successorId = current?.replacedById;
+      const successor = successorId
+        ? await this.prisma.refreshSession.findUnique({
+            where: { id: successorId },
+            select: {
+              id: true,
+              userId: true,
+              tokenHash: true,
+              revokedAt: true,
+              expiresAt: true,
+            },
+          })
+        : null;
+
+      if (successorId && !successor) {
+        throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+      }
+      if (
+        successor &&
+        (successor.userId !== user.id ||
+          successor.revokedAt ||
+          successor.expiresAt.getTime() <= now.getTime())
+      ) {
+        throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+      }
+
+      if (
+        successor &&
+        current?.successorTokenEncrypted &&
+        current.successorGraceExpiresAt &&
+        current.successorGraceExpiresAt.getTime() > now.getTime()
+      ) {
+        let successorRefreshToken: string;
+        try {
+          successorRefreshToken = decryptAesGcm(
+            current.successorTokenEncrypted,
+            this.config.values.DATA_ENCRYPTION_KEY,
+          );
+        } catch {
+          this.logger.warn(`Refresh successor decryption failed for session ${successor.id}`);
+          throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+        }
+
+        const parsedSuccessor = parseRefreshToken(successorRefreshToken);
+        if (
+          !parsedSuccessor ||
+          parsedSuccessor.sessionId !== successor.id ||
+          !safeEqualHex(sha256Hex(parsedSuccessor.secret), successor.tokenHash)
+        ) {
+          this.logger.warn(`Refresh successor validation failed for session ${successor.id}`);
+          throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+        }
+
+        const access = await this.signAccessToken(user.id, user.role, successor.id);
+        const remainingSeconds = Math.max(
+          0,
+          Math.floor((successor.expiresAt.getTime() - now.getTime()) / 1000),
+        );
+        return {
+          user: toPublicUser(user),
+          accessToken: access.token,
+          accessTokenExpiresAt: access.expiresAt,
+          accessMaxAgeSeconds: remainingSeconds,
+          refreshToken: successorRefreshToken,
+          refreshMaxAgeSeconds: remainingSeconds,
+        };
+      }
+
+      // Backward compatibility for rows rotated before the encrypted-successor
+      // migration. New rotations always take the branch above.
+      const sessionId = successorId ?? session.id;
       const access = await this.signAccessToken(user.id, user.role, sessionId);
+      const fallbackExpiry = successor?.expiresAt ?? session.expiresAt;
       return {
         user: toPublicUser(user),
         accessToken: access.token,
         accessTokenExpiresAt: access.expiresAt,
         accessMaxAgeSeconds: Math.max(
           0,
-          Math.floor((session.expiresAt.getTime() - now.getTime()) / 1000),
+          Math.floor((fallbackExpiry.getTime() - now.getTime()) / 1000),
         ),
       };
     }
@@ -590,10 +726,7 @@ export class AuthService {
       },
     });
     const access = await this.signAccessToken(params.userId, params.role, session.id);
-    const maxAgeSeconds = Math.max(
-      0,
-      Math.floor((expiresAt.getTime() - now.getTime()) / 1000),
-    );
+    const maxAgeSeconds = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
     return {
       accessToken: access.token,
       refreshToken: `${session.id}.${secret}`,
@@ -635,9 +768,7 @@ export class AuthService {
     const absoluteOverride = this.testSeconds("AUTH_TEST_REFRESH_ABSOLUTE_SECONDS");
     const graceOverride = this.testSeconds("AUTH_TEST_REFRESH_GRACE_SECONDS");
 
-    const slidingDays = Number(
-      await this.settings.getNumber(`security.refresh.${roleKey}.days`),
-    );
+    const slidingDays = Number(await this.settings.getNumber(`security.refresh.${roleKey}.days`));
     const absoluteDays = Number(
       await this.settings.getNumber(`security.refresh.${roleKey}.maxDays`),
     );
@@ -651,14 +782,20 @@ export class AuthService {
         Math.floor(
           (Number.isFinite(slidingDays) && slidingDays > 0
             ? slidingDays
-            : this.config.values.REFRESH_TTL_DAYS) * 24 * 60 * 60,
+            : this.config.values.REFRESH_TTL_DAYS) *
+            24 *
+            60 *
+            60,
         ),
       absoluteSeconds:
         absoluteOverride ??
         Math.floor(
           (Number.isFinite(absoluteDays) && absoluteDays > 0
             ? absoluteDays
-            : this.config.values.REFRESH_TTL_DAYS) * 24 * 60 * 60,
+            : this.config.values.REFRESH_TTL_DAYS) *
+            24 *
+            60 *
+            60,
         ),
       graceSeconds:
         graceOverride ??
@@ -827,4 +964,8 @@ function addSeconds(date: Date, seconds: number): Date {
 
 function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60 * 1000);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

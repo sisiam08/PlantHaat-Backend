@@ -911,3 +911,15 @@
   `@types/passport-jwt` were not, so `tsc -p tsconfig.build.json` failed with TS2688. Those five type
   packages are now explicit production dependencies. This is a build requirement, not a runtime API
   change.
+
+### 2026-12-09 Refresh rotation concurrency
+
+- Refresh rotation is now idempotent within the bounded grace window. The rotated row stores an
+  AES-256-GCM-encrypted successor refresh token and a grace deadline, so every parallel caller
+  receives the same successor cookie instead of an access-only response that leaves the browser on
+  the old token. The raw token is never stored; successor hash validation still runs before use.
+- A five-second protocol floor applies even if the admin reuse setting is lower. Reuse outside the
+  effective grace still revokes the family; the same protocol is used by proxy, gateway and browser
+  refresh paths. No in-memory cross-instance lock is relied on.
+- Additive migration `20261209130000_refresh_successor_grace`; existing sessions remain valid and
+  migrate behavior on their next rotation.

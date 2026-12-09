@@ -112,9 +112,7 @@ describe("Auth sessions (e2e)", () => {
       expect(session.absoluteExpiresAt!.getTime()).toBeGreaterThan(
         now + (entry.absolute - 1) * day,
       );
-      expect(session.absoluteExpiresAt!.getTime()).toBeLessThan(
-        now + (entry.absolute + 1) * day,
-      );
+      expect(session.absoluteExpiresAt!.getTime()).toBeLessThan(now + (entry.absolute + 1) * day);
     }
   });
 
@@ -153,7 +151,7 @@ describe("Auth sessions (e2e)", () => {
     expect(after.revokedReason).toBe("ABSOLUTE_EXPIRY");
   });
 
-  it("lets two parallel refreshes with the same token both succeed", async () => {
+  it("lets two parallel refreshes with the same token both succeed with the same successor", async () => {
     const user = await createUser("CUSTOMER", "parallel");
     const { refresh } = await login(user.email);
 
@@ -162,10 +160,28 @@ describe("Auth sessions (e2e)", () => {
     expect(b.status).toBe(200);
     const cookiesA = extractCookie(a, "ph_rt");
     const cookiesB = extractCookie(b, "ph_rt");
-    expect([cookiesA, cookiesB].filter(Boolean)).toHaveLength(1);
+    expect(cookiesA).toBeTruthy();
+    expect(cookiesB).toBeTruthy();
+    expect(cookiesA).toBe(cookiesB);
 
+    const next = await refreshWith(cookiesA!).expect(200);
+    expect(extractCookie(next, "ph_rt")).toBeTruthy();
     await meWith(extractCookie(a, "ph_at")!).expect(200);
     await meWith(extractCookie(b, "ph_at")!).expect(200);
+  });
+
+  it("stores only an encrypted bounded successor on the rotated row", async () => {
+    const user = await createUser("CUSTOMER", "encrypted-successor");
+    const { refresh } = await login(user.email);
+    const rotated = await refreshWith(refresh).expect(200);
+    const successor = extractCookie(rotated, "ph_rt")!;
+    const old = await prisma.refreshSession.findFirstOrThrow({
+      where: { userId: user.id, rotatedAt: { not: null } },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(old.successorTokenEncrypted).toBeTruthy();
+    expect(old.successorTokenEncrypted).not.toContain(successor);
+    expect(old.successorGraceExpiresAt!.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("detects reuse only after the grace window and kills the whole family", async () => {
@@ -174,9 +190,9 @@ describe("Auth sessions (e2e)", () => {
     const rotated = await refreshWith(refresh).expect(200);
     const successor = extractCookie(rotated, "ph_rt")!;
 
-    // Within grace: benign duplicate.
+    // Within grace: benign duplicate gets the same successor, not access-only.
     const grace = await refreshWith(refresh).expect(200);
-    expect(extractCookie(grace, "ph_rt")).toBeUndefined();
+    expect(extractCookie(grace, "ph_rt")).toBe(successor);
 
     // Outside grace: reuse revokes every token in the family.
     await prisma.refreshSession.updateMany({

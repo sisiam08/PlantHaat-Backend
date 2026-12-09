@@ -7,10 +7,12 @@ Status: implemented on `redesign/phase2` (frontend) and `feature/payments` (back
 - **Access token**: short-lived JWT (`ph_at` cookie, also accepted as `Authorization: Bearer`).
   Default 15 minutes. It is never stored in JS storage.
 - **Refresh token**: opaque `sessionId.secret` (`ph_rt` cookie). Only its SHA-256 hash is stored
-  server-side in `RefreshSession`; the raw value exists only in the cookie.
+  server-side in `RefreshSession`; the raw value exists only in the cookie. For a bounded grace
+  window the rotated row keeps an AES-256-GCM-encrypted copy of the successor token so parallel
+  refreshes can all receive the same successor.
 - Each login/register creates a **family** (`familyId`). Every refresh rotates the token and creates
-  a new session row in the same family. The old row keeps `rotatedAt`/`replacedById` for reuse
-  detection and the grace window.
+  a new session row in the same family. The old row keeps `rotatedAt`/`replacedById`,
+  `successorTokenEncrypted`, and `successorGraceExpiresAt` for reuse detection and the grace window.
 - Each family has an **absolute** cap (`absoluteExpiresAt`) and a **sliding** expiry (`expiresAt` =
   min(now + sliding lifetime, absolute cap)). Refreshing extends the sliding expiry until the cap.
 
@@ -103,9 +105,13 @@ expiry: the session lifetime. **The session ends when the refresh session ends**
 `POST /api/v1/auth/refresh` (30 requests/minute per client):
 
 - Rotates the refresh token; reuse of a token **outside** the grace window revokes the whole family.
-- Inside the grace window, the immediately previous token is accepted and returns an access token for
-  the same successor session (no second rotation, no `ph_rt` Set-Cookie). This makes parallel requests
-  and multi-tab races benign.
+- Inside the grace window, the immediately previous token is accepted. The response returns the
+  **same successor refresh token and `ph_rt` Set-Cookie** for every caller, plus a matching access
+  token. This makes parallel requests, proxy/gateway races, and multi-tab races deterministic rather
+  than access-only. The successor is decrypted from `successorTokenEncrypted`; its hash is checked
+  against the successor row before use.
+- A five-second protocol floor applies to the grace window even if the admin setting is lower; reuse
+  outside the effective window still revokes the family.
 - Rejects revoked, expired, absolute-expired, suspended/deleted-user and mismatched-secret sessions.
 - Cookies are cleared on the error response **only for 401/403**. A 429 (throttle), 5xx or transport
   failure is transient and must not wipe a live session; that was a second early-logout cause under
@@ -205,3 +211,9 @@ run for the review.
 Additive migration `20261117203000_auth_session_absolute_expiry` adds nullable
 `RefreshSession.absoluteExpiresAt` and backfills existing rows with their current `expiresAt`
 (no live session is extended). Rollback: `ALTER TABLE "RefreshSession" DROP COLUMN "absoluteExpiresAt";`
+
+The later additive migration `20261209130000_refresh_successor_grace` adds nullable
+`RefreshSession.successorTokenEncrypted` and `RefreshSession.successorGraceExpiresAt`.
+Existing rows remain valid; they gain a recoverable successor on their next rotation. No live
+session is revoked or extended. The encrypted successor is never logged or returned outside the
+refresh grace protocol.

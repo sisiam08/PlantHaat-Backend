@@ -592,9 +592,12 @@ model RefreshSession {
   expiresAt         DateTime
   absoluteExpiresAt DateTime?
   rotatedAt         DateTime?
-  revokedAt         DateTime?
-  revokedReason     String?
-  replacedById      String?
+    revokedAt         DateTime?
+    revokedReason     String?
+    replacedById      String?
+    successorTokenEncrypted String?
+    successorGraceExpiresAt DateTime?
+
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

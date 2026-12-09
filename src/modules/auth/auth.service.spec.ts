@@ -3,7 +3,7 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 import type { JwtService } from "@nestjs/jwt";
 
 import { ErrorCode } from "../../common/errors/error-codes";
-import { sha256Hex } from "../../common/utils/crypto";
+import { encryptAesGcm, sha256Hex } from "../../common/utils/crypto";
 import { hashPassword } from "../../common/utils/password";
 import type { AppConfigService } from "../../config/app-config.service";
 import type { PrismaService } from "../../prisma/prisma.service";
@@ -16,6 +16,7 @@ const config = {
     REFRESH_TTL_DAYS: 30,
     JWT_ACCESS_TTL: 900,
     REFRESH_REUSE_GRACE_SECONDS: 20,
+    DATA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
     APP_URL: "http://localhost:3000",
   },
   isProduction: false,
@@ -103,7 +104,9 @@ describe("AuthService", () => {
       const prisma = createPrismaMock();
       prisma.user.findUnique.mockResolvedValue(null); // email available
       prisma.user.findFirst.mockResolvedValue(null); // phone available / not used
-      prisma.$transaction.mockImplementation(async (op) => (op as (tx: unknown) => unknown)(prisma));
+      prisma.$transaction.mockImplementation(async (op) =>
+        (op as (tx: unknown) => unknown)(prisma),
+      );
       prisma.user.create.mockResolvedValue({
         ...activeUser,
         id: "u-new",
@@ -146,7 +149,9 @@ describe("AuthService", () => {
     it("rejects a duplicate email with 409", async () => {
       const prisma = createPrismaMock();
       prisma.user.findUnique.mockResolvedValue({ id: "exists" });
-      prisma.$transaction.mockImplementation(async (op) => (op as (tx: unknown) => unknown)(prisma));
+      prisma.$transaction.mockImplementation(async (op) =>
+        (op as (tx: unknown) => unknown)(prisma),
+      );
       const service = createService(prisma);
 
       await expect(
@@ -159,7 +164,9 @@ describe("AuthService", () => {
       const prisma = createPrismaMock();
       prisma.user.findUnique.mockResolvedValue(null);
       prisma.user.findFirst.mockResolvedValue({ id: "phone-owner" });
-      prisma.$transaction.mockImplementation(async (op) => (op as (tx: unknown) => unknown)(prisma));
+      prisma.$transaction.mockImplementation(async (op) =>
+        (op as (tx: unknown) => unknown)(prisma),
+      );
       const service = createService(prisma);
 
       await expect(
@@ -176,7 +183,9 @@ describe("AuthService", () => {
       const prisma = createPrismaMock();
       prisma.user.findUnique.mockResolvedValue(null);
       prisma.user.findFirst.mockResolvedValue(null);
-      prisma.$transaction.mockImplementation(async (op) => (op as (tx: unknown) => unknown)(prisma));
+      prisma.$transaction.mockImplementation(async (op) =>
+        (op as (tx: unknown) => unknown)(prisma),
+      );
       prisma.user.create.mockResolvedValue({
         ...activeUser,
         id: "u-new",
@@ -400,8 +409,9 @@ describe("AuthService", () => {
       expect(prisma.refreshSession.create).toHaveBeenCalled();
     });
 
-    it("returns an access token only within the grace window", async () => {
+    it("returns the same successor within the grace window", async () => {
       const prisma = createPrismaMock();
+      const successorToken = "s2.successor-secret";
       prisma.refreshSession.findUnique
         .mockResolvedValueOnce({
           id: "s1",
@@ -416,6 +426,15 @@ describe("AuthService", () => {
           revokedAt: null,
           rotatedAt: new Date(),
           replacedById: "s2",
+          successorTokenEncrypted: encryptAesGcm(successorToken, config.values.DATA_ENCRYPTION_KEY),
+          successorGraceExpiresAt: new Date(Date.now() + 20_000),
+        })
+        .mockResolvedValueOnce({
+          id: "s2",
+          userId: "u1",
+          tokenHash: sha256Hex("successor-secret"),
+          revokedAt: null,
+          expiresAt: future,
         });
       prisma.refreshSession.updateMany.mockResolvedValue({ count: 0 });
       const service = createService(prisma);
@@ -423,7 +442,7 @@ describe("AuthService", () => {
       const result = await service.refresh("s1.secret", {});
 
       expect(result.accessToken).toBe("signed-access-token");
-      expect(result.refreshToken).toBeUndefined();
+      expect(result.refreshToken).toBe(successorToken);
       expect(prisma.refreshSession.create).not.toHaveBeenCalled();
     });
 
@@ -516,7 +535,13 @@ describe("AuthService", () => {
     it("lists active sessions with an isCurrent flag", async () => {
       const prisma = createPrismaMock();
       prisma.refreshSession.findMany.mockResolvedValue([
-        { id: "s1", userAgent: null, ipAddress: null, lastUsedAt: new Date(), createdAt: new Date() },
+        {
+          id: "s1",
+          userAgent: null,
+          ipAddress: null,
+          lastUsedAt: new Date(),
+          createdAt: new Date(),
+        },
       ]);
       const service = createService(prisma);
 
