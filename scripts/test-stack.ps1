@@ -31,7 +31,7 @@ function Wait-Health([string]$url, [int]$seconds = 90) {
 switch ($Action) {
   "seed" {
     Push-Location $backend
-    try { & npm.cmd run db:seed:test-stack } finally { Pop-Location }
+    try { & npm.cmd run db:seed:test-fixtures all } finally { Pop-Location }
   }
   "start" {
     # Production builds first: the specs must not wait on compile-on-demand.
@@ -39,12 +39,8 @@ switch ($Action) {
     try {
       & npm.cmd run build
       if ($LASTEXITCODE -ne 0) { Write-Output "Backend build failed"; exit 1 }
-      & npm.cmd run db:seed:test-stack
-      if ($LASTEXITCODE -ne 0) { Write-Output "Test seed failed"; exit 1 }
-      & npm.cmd run db:seed:e2e-demo
-      if ($LASTEXITCODE -ne 0) { Write-Output "E2E demo seed failed"; exit 1 }
-      & npm.cmd run db:seed:delivery-test-stack
-      if ($LASTEXITCODE -ne 0) { Write-Output "Delivery fixture seed failed"; exit 1 }
+      & npm.cmd run db:seed:test-fixtures all
+      if ($LASTEXITCODE -ne 0) { Write-Output "Test fixture seed failed"; exit 1 }
     } finally { Pop-Location }
     Push-Location $frontend
     try {

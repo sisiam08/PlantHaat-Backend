@@ -5,19 +5,10 @@
  * settings (Advance ON, bKash/Nagad ON with fake numbers). Never run against
  * the dev database; refuses unless DATABASE_URL contains "test".
  */
-import { config as loadEnv } from "dotenv";
-import { resolve } from "node:path";
-
+import { assertDatabaseWriteAllowed } from "../scripts/lib/db-write-guard";
 import { hashPassword } from "../src/common/utils/password";
 import { Prisma, PrismaClient } from "../src/generated/prisma/client";
 import { createPrismaClient } from "../src/prisma/prisma-client";
-
-loadEnv({ path: resolve(".env.test"), override: true });
-
-const DATABASE_URL = process.env.DATABASE_URL ?? "";
-if (!/test/i.test(DATABASE_URL)) {
-  throw new Error("Refusing to seed the test stack: DATABASE_URL does not contain 'test'");
-}
 
 const ADMIN = { email: "admin@teststack.local", password: "TestAdmin123!", name: "Test Admin" };
 const BUYERS = [
@@ -68,7 +59,8 @@ async function upsertUser(prisma: PrismaClient, email: string, name: string, rol
   });
 }
 
-async function main(): Promise<void> {
+export async function seedTestStack(): Promise<void> {
+  assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
   const prisma = createPrismaClient();
   try {
     const district = await prisma.district.upsert({
@@ -397,8 +389,3 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});

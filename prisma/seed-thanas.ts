@@ -1,10 +1,7 @@
-import "dotenv/config";
-
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import type { PrismaClient } from "../src/generated/prisma/client";
-import { createPrismaClient } from "../src/prisma/prisma-client";
 import {
   DHAKA_DISTRICT_NAME,
   ourDistrictNameFromSteadfastName,
@@ -121,24 +118,4 @@ export async function seedThanas(prisma: PrismaClient): Promise<number> {
   }
   return count;
 }
-
-async function main(): Promise<void> {
-  const prisma = createPrismaClient();
-  try {
-    const locations = await seedSteadfastLocations(prisma);
-    const thanas = await seedThanas(prisma);
-    console.log(`Seeded ${locations} Steadfast locations and ${thanas} thanas.`);
-  } finally {
-    await prisma.$disconnect();
-  }
-}
-
-if (process.argv[1]?.replace(/\\/g, "/").endsWith("/prisma/seed-thanas.ts")) {
-  void main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exitCode = 1;
-  });
-}
-
-
 

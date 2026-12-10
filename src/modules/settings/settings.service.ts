@@ -6,7 +6,13 @@ import { ErrorCode } from "../../common/errors/error-codes";
 import { PrismaService } from "../../prisma/prisma.service";
 import { UploadsService } from "../uploads/uploads.service";
 import { applySettingChange } from "./settings-history";
-import { effectiveAdvanceFrom, SETTING_DEFAULTS, SETTINGS_REGISTRY, validateSettingsMap } from "./settings-registry";
+import {
+  effectiveAdvanceFrom,
+  RETIRED_SETTING_KEYS,
+  SETTING_DEFAULTS,
+  SETTINGS_REGISTRY,
+  validateSettingsMap,
+} from "./settings-registry";
 
 const CACHE_TTL_MS = 30_000;
 
@@ -98,7 +104,9 @@ export class SettingsService {
       const rows = await tx.systemSetting.findMany({ select: { key: true, value: true } });
       const current = {
         ...SETTING_DEFAULTS,
-        ...Object.fromEntries(rows.map((row) => [row.key, row.value])),
+        ...Object.fromEntries(
+          rows.filter((row) => !RETIRED_SETTING_KEYS.has(row.key)).map((row) => [row.key, row.value]),
+        ),
       };
       previous = current;
       try {
@@ -157,7 +165,9 @@ export class SettingsService {
       select: { key: true, value: true },
     });
     const map = new Map<string, unknown>(Object.entries(SETTING_DEFAULTS));
-    for (const row of rows) map.set(row.key, row.value);
+    for (const row of rows) {
+      if (!RETIRED_SETTING_KEYS.has(row.key)) map.set(row.key, row.value);
+    }
     this.cache = map;
     this.loadedAt = Date.now();
     return map;

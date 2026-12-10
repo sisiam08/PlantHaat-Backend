@@ -20,6 +20,7 @@ import { CodRiskService } from "../cod-risk/cod-risk.service";
 import { CourierClaimService } from "../courier/courier-claim.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
+import { applyFullRefundReviewPolicy } from "../reviews/review-refund-policy";
 import { SettingsService } from "../settings/settings.service";
 import {
   RefundPolicyService,
@@ -32,12 +33,22 @@ import {
   ACTIVE_REFUND_CASE_STATUSES,
   lockRefundShopOrder,
 } from "./lib/refund-case-lock";
+import { hasCompletedItemRefund } from "./lib/item-refund-policy";
 import { SettingsReauthService } from "../settings/settings-reauth.service";
 
 const ACTIVE_STATUSES: RefundCaseStatus[] = ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE"];
 const POLICY_CAUSES = ["CUSTOMER", "SELLER", "COURIER"] as const;
 
 const CUSTOMER_CASE_INCLUDE = {
+  orderItem: {
+    select: {
+      id: true,
+      productName: true,
+      variantName: true,
+      quantity: true,
+      lineTotal: true,
+    },
+  },
   shopOrder: {
     select: {
       id: true,
@@ -54,7 +65,7 @@ type CustomerCaseRow = Prisma.RefundCaseGetPayload<{ include: typeof CUSTOMER_CA
 
 function maskPhone(value: string | null | undefined): string | null {
   if (!value) return null;
-  return value.length > 5 ? `${value.slice(0, 3)}${"•".repeat(Math.max(0, value.length - 5))}${value.slice(-2)}` : "••••";
+  return value.length > 5 ? `${value.slice(0, 3)}${"â€¢".repeat(Math.max(0, value.length - 5))}${value.slice(-2)}` : "â€¢â€¢â€¢â€¢";
 }
 
 @Injectable()
@@ -200,6 +211,7 @@ export class RefundCaseService {
     customerId: string,
     input: {
       shopOrderId: string;
+      orderItemId?: string;
       reasonCode: string;
       reasonText: string;
       idempotencyKey?: string;
@@ -229,6 +241,29 @@ export class RefundCaseService {
         if (!shopOrder) {
           throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
         }
+        const orderItems = await tx.orderItem.findMany({
+          where: input.orderItemId
+            ? { id: input.orderItemId, shopOrderId: shopOrder.id }
+            : { shopOrderId: shopOrder.id },
+          select: { id: true, lineTotal: true },
+          take: 2,
+        });
+        if (orderItems.length === 0) {
+          throw AppException.notFound(ErrorCode.NOT_FOUND, "Order item not found");
+        }
+        if (orderItems.length > 1) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "Choose the product to refund",
+          );
+        }
+        const orderItem = orderItems[0];
+        if (await hasCompletedItemRefund(tx, orderItem.id)) {
+          throw AppException.badRequest(
+            ErrorCode.REFUND_REQUEST_NOT_ALLOWED,
+            "This item has already been refunded",
+          );
+        }
 
         const byKey = await tx.refundCase.findFirst({
           where: {
@@ -252,8 +287,11 @@ export class RefundCaseService {
         await this.adoptOneForShopOrder(tx, shopOrder.id);
         const active = await tx.refundCase.findFirst({
           where: {
-            shopOrderId: shopOrder.id,
             status: { in: [...ACTIVE_REFUND_CASE_STATUSES] },
+            OR: [
+              { orderItemId: orderItem.id },
+              { orderItemId: null, shopOrderId: shopOrder.id },
+            ],
           },
           include: CUSTOMER_CASE_INCLUDE,
         });
@@ -300,6 +338,7 @@ export class RefundCaseService {
         const created = await tx.refundCase.create({
           data: {
             shopOrderId: shopOrder.id,
+            orderItemId: orderItem.id,
             refundObligationId: obligation?.id ?? null,
             refundId: legacyRefund?.id ?? null,
             source: "CUSTOMER_REQUEST",
@@ -317,7 +356,7 @@ export class RefundCaseService {
           include: CUSTOMER_CASE_INCLUDE,
         });
         return { row: created, created: true };
-      });
+      }, { timeout: 15_000 });
 
       if (!result.created) return this.customerView(result.row);
       await this.audit.record({
@@ -349,8 +388,15 @@ export class RefundCaseService {
         if (byKey) return this.customerView(byKey);
         const active = await this.prisma.refundCase.findFirst({
           where: {
-            shopOrderId: input.shopOrderId,
             status: { in: [...ACTIVE_REFUND_CASE_STATUSES] },
+            ...(input.orderItemId
+              ? {
+                  OR: [
+                    { orderItemId: input.orderItemId },
+                    { orderItemId: null, shopOrderId: input.shopOrderId },
+                  ],
+                }
+              : { shopOrderId: input.shopOrderId }),
           },
           include: CUSTOMER_CASE_INCLUDE,
         });
@@ -364,6 +410,16 @@ export class RefundCaseService {
     const amountConfirmed = ["CONFIRMED", "PAYABLE", "PAID"].includes(row.status);
     return {
       id: row.id,
+      orderItemId: row.orderItemId,
+      orderItem: row.orderItem
+        ? {
+            id: row.orderItem.id,
+            productName: row.orderItem.productName,
+            variantName: row.orderItem.variantName,
+            quantity: row.orderItem.quantity,
+            lineTotal: row.orderItem.lineTotal.toFixed(2),
+          }
+        : null,
       status: row.status,
       requestedAt: row.requestedAt,
       callDueBy: row.callDueBy,
@@ -410,6 +466,7 @@ export class RefundCaseService {
     tx: Prisma.TransactionClient,
     input: {
       shopOrderId: string;
+      orderItemId?: string | null;
       refundId: string;
       amount: Prisma.Decimal;
       reason: string;
@@ -424,16 +481,26 @@ export class RefundCaseService {
     if (!shopOrder) {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     }
+    const orderItem = input.orderItemId
+      ? await tx.orderItem.findFirst({
+          where: { id: input.orderItemId, shopOrderId: input.shopOrderId },
+          select: { lineTotal: true },
+        })
+      : null;
+    if (input.orderItemId && !orderItem) {
+      throw AppException.notFound(ErrorCode.NOT_FOUND, "Order item not found");
+    }
     const requestedAt = new Date();
     const deadlines = await this.workingDays.requestDeadlines(requestedAt);
-    const productRefund = Prisma.Decimal.min(input.amount, shopOrder.subtotal);
-    const deliveryRefunded = Prisma.Decimal.max(
-      input.amount.minus(productRefund),
-      new Prisma.Decimal(0),
-    );
+    const refundable = orderItem?.lineTotal ?? shopOrder.subtotal;
+    const productRefund = Prisma.Decimal.min(input.amount, refundable);
+    const deliveryRefunded = orderItem
+      ? new Prisma.Decimal(0)
+      : Prisma.Decimal.max(input.amount.minus(productRefund), new Prisma.Decimal(0));
     const row = await tx.refundCase.create({
       data: {
         shopOrderId: input.shopOrderId,
+        orderItemId: input.orderItemId ?? null,
         refundId: input.refundId,
         source: "COMPLAINT",
         status: input.paidAt ? "PAID" : "CALL_PENDING",
@@ -450,6 +517,9 @@ export class RefundCaseService {
         deliveryRefunded,
       },
     });
+    if (input.paidAt) {
+      await applyFullRefundReviewPolicy(tx, input.shopOrderId, row.orderItemId);
+    }
     return row.id;
   }
 
@@ -458,6 +528,15 @@ export class RefundCaseService {
       where: { id },
       include: {
         calls: { orderBy: { createdAt: "desc" } },
+        orderItem: {
+          select: {
+            id: true,
+            productName: true,
+            variantName: true,
+            quantity: true,
+            lineTotal: true,
+          },
+        },
         shopOrder: {
           include: {
             order: {
@@ -586,6 +665,15 @@ export class RefundCaseService {
       where: { id },
       include: {
         calls: { where: { outcome: "CONFIRMED" }, take: 1 },
+        orderItem: {
+          select: {
+            id: true,
+            productName: true,
+            variantName: true,
+            quantity: true,
+            lineTotal: true,
+          },
+        },
         shopOrder: {
           include: {
             order: {
@@ -832,6 +920,7 @@ export class RefundCaseService {
       const row = await tx.refundCase.findUnique({
         where: { id },
         include: {
+          orderItem: { select: { lineTotal: true } },
           shopOrder: {
             include: {
               shop: { select: { sellerProfileId: true } },
@@ -844,6 +933,24 @@ export class RefundCaseService {
       if (row.status === "PAID") return false;
       if (row.status !== "PAYABLE" && row.status !== "CONFIRMED") {
         throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case is not payable");
+      }
+      if (row.orderItem && row.customerRefund.gt(row.orderItem.lineTotal)) {
+        throw AppException.badRequest(
+          ErrorCode.VALIDATION_FAILED,
+          "Refund amount exceeds the item refundable amount",
+        );
+      }
+      if (
+        row.orderItemId &&
+        (await hasCompletedItemRefund(tx, row.orderItemId, {
+          refundCaseId: id,
+          refundId: row.refundId,
+        }))
+      ) {
+        throw AppException.conflict(
+          ErrorCode.REFUND_INVALID_STATUS,
+          "This item already has a completed refund",
+        );
       }
       let paidTrxKey: string | null = null;
       if (trxId) {
@@ -980,6 +1087,7 @@ export class RefundCaseService {
       if (updated.count === 0) {
         throw AppException.conflict(ErrorCode.REFUND_INVALID_STATUS, "Refund case changed; reload it");
       }
+      await applyFullRefundReviewPolicy(tx, row.shopOrderId, row.orderItemId);
       await this.resolveDeadlineIssues(tx, row.shopOrderId);
       return true;
       });
@@ -1331,6 +1439,7 @@ export class RefundCaseService {
   private policyInput(
     row: {
       stage: RefundPolicyStage;
+      orderItem?: { lineTotal: Prisma.Decimal } | null;
       shopOrder: {
         subtotal: Prisma.Decimal;
         deliveryCharge: Prisma.Decimal;
@@ -1343,14 +1452,22 @@ export class RefundCaseService {
     cause: RefundCause,
     sellerCreditRemaining = new Prisma.Decimal(0),
   ): RefundPolicyInput {
+    const itemTotal = row.orderItem?.lineTotal;
+    const platformFee =
+      itemTotal && row.shopOrder.subtotal.gt(0)
+        ? row.shopOrder.commissionAmount
+            .mul(itemTotal)
+            .div(row.shopOrder.subtotal)
+            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+        : row.shopOrder.commissionAmount;
     return {
       paymentMethod: row.shopOrder.order.paymentMethod as RefundPaymentMethod,
       stage: row.stage,
       cause,
-      productTotal: row.shopOrder.subtotal,
-      deliveryChargePaid: row.shopOrder.deliveryCharge,
-      freeDelivery: row.shopOrder.freeDeliveryApplied,
-      platformFee: row.shopOrder.commissionAmount,
+      productTotal: itemTotal ?? row.shopOrder.subtotal,
+      deliveryChargePaid: itemTotal ? new Prisma.Decimal(0) : row.shopOrder.deliveryCharge,
+      freeDelivery: itemTotal ? true : row.shopOrder.freeDeliveryApplied,
+      platformFee,
       sellerCreditRemaining,
       pickedUpSource: row.shopOrder.pickedUpSource ?? null,
       actualCourierCharge: null,
@@ -1489,6 +1606,7 @@ export class RefundCaseService {
         .create({
           data: {
             shopOrderId,
+            orderItemId: refund.orderItemId,
             refundId: refund.id,
             source: refund.complaintId ? "COMPLAINT" : "LEGACY_REFUND",
             status,

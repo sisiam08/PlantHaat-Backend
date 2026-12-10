@@ -26,6 +26,9 @@ export interface SettingDefinition {
   wired?: boolean;
 }
 
+/** Rows intentionally ignored after a business rule no longer uses the setting. */
+export const RETIRED_SETTING_KEYS = new Set(["review.windowDays"]);
+
 export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "payment.cod.enabled", type: "boolean", default: true, group: "payments", labelEn: "Cash on delivery enabled", labelBn: "ক্যাশ অন ডেলিভারি চালু", isPublic: true, wired: true },
   { key: "payment.advance.enabled", type: "boolean", default: false, group: "payments", labelEn: "Advance payment enabled", labelBn: "অ্যাডভান্স পেমেন্ট চালু", isPublic: true, wired: true },
@@ -66,7 +69,6 @@ export const SETTINGS_REGISTRY: SettingDefinition[] = [
   { key: "payout.processingText", type: "string", default: "Payouts are processed within 2 business days.", group: "payouts", labelEn: "Payout processing text", labelBn: "পেআউট প্রসেসিং বার্তা", isPublic: true },
   { key: "checkout.maxQtyPerItem", type: "number", default: 20, group: "orders", labelEn: "Max quantity per item", labelBn: "Max quantity per item", wired: true },
   { key: "order.sellerConfirmTimeoutHours", type: "number", default: 48, group: "orders", labelEn: "Seller confirm timeout (hours)", labelBn: "Seller confirm timeout (hours)", wired: true },
-  { key: "review.windowDays", type: "number", default: 14, group: "orders", labelEn: "Review window (days)", labelBn: "Review window (days)", wired: true },
   { key: "product.autoApprove", type: "boolean", default: true, group: "orders", labelEn: "Auto-approve products", labelBn: "Auto-approve products", wired: true },
   { key: "payout.holdHours", type: "number", default: 48, group: "payouts", labelEn: "Payout hold (hours, retired)", labelBn: "????? ????? (?????, ?????)", helpEn: "Deprecated alias of return.windowHours. Edit the single hold in Settings ? Orders.", helpBn: "return.windowHours-?? ????? ?????? ??? ??????? Settings ? Orders-? ???????? ?????", wired: false },
   { key: "codRisk.watchAfter", type: "number", default: 2, group: "orders", labelEn: "COD risk watch after failures", labelBn: "COD risk watch after failures", wired: true },

@@ -32,10 +32,16 @@ function decimal(value: string) {
 function createPrismaMock() {
   const tx = {
     $executeRaw: mockFn().mockResolvedValue(1),
-    refund: { findUnique: mockFn(), update: mockFn() },
-    shopOrder: { findUniqueOrThrow: mockFn() },
+    refund: { findUnique: mockFn(), findFirst: mockFn(), update: mockFn() },
+    refundCase: { findFirst: mockFn() },
+    shopOrder: {
+      findUnique: mockFn().mockResolvedValue({ subtotal: new Prisma.Decimal(1000) }),
+      findUniqueOrThrow: mockFn(),
+    },
   };
   tx.refund.findUnique.mockResolvedValue({ ...baseRefund, refundCase: null });
+  tx.refund.findFirst.mockResolvedValue(null);
+  tx.refundCase.findFirst.mockResolvedValue(null);
   const prismaMock = {
     tx,
     refund: { findUnique: mockFn(), update: mockFn(), findMany: mockFn(), count: mockFn() },

@@ -22,7 +22,7 @@ async function main(): Promise<void> {
     if (reviews.length === 0) {
       console.log("No demo reviews found; nothing to clean up.");
     } else {
-      const pairs = new Map<string, { productId: string; shopId: string }>();
+      const pairs = new Map<string, { productId: string | null; shopId: string }>();
       for (const review of reviews) {
         pairs.set(`${review.productId}:${review.shopId}`, {
           productId: review.productId,

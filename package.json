@@ -24,15 +24,15 @@
     "db:seed": "node scripts/db-write-guard.mjs --allow-dev && prisma db seed",
     "db:seed:demo": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo.ts",
     "db:fetch:thanas": "node scripts/db-write-guard.mjs --allow-dev && tsx ./scripts/fetch-steadfast-thanas.ts",
-    "db:seed:thanas": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-thanas.ts",
     "db:seed:demo:reviews": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo-reviews.ts",
     "db:seed:demo:reviews:cleanup": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo-reviews-cleanup.ts",
-    "db:seed:test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./prisma/seed-test-stack.ts",
+    "db:seed:test-fixtures": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts",
+    "db:seed:test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts base",
     "db:set-category-kinds": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/set-category-kinds.ts",
-    "db:seed:delivery-test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-delivery-test-stack.ts",
+    "db:seed:delivery-test-stack": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts delivery",
     "db:audit:holiday-dates": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && node --env-file=.env.test --import tsx scripts/audit-holiday-dates.ts",
-    "db:seed:dashboard-kit": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-dashboard-kit.ts",
-    "db:seed:dashboard-kit:cleanup": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-dashboard-kit-cleanup.ts",
+    "db:seed:dashboard-kit": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts dashboard",
+    "db:seed:dashboard-kit:cleanup": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts dashboard-cleanup",
     "home:highlights:import": "node scripts/db-write-guard.mjs --allow-dev && tsx scripts/import-home-highlights.ts",
     "home:highlights:import:remove": "node scripts/db-write-guard.mjs --allow-dev && tsx scripts/remove-home-highlights-import.ts",
     "docs:export": "npm run build && node --import tsx dist/openapi.export.js",
@@ -46,8 +46,8 @@
     "postinstall": "prisma generate",
     "db:migrate:all": "node scripts/db-migrate-all.mjs deploy",
     "db:status:all": "node scripts/db-migrate-all.mjs status",
-    "db:seed:e2e-demo": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-e2e-demo.ts",
-    "db:seed:e2e-demo:cleanup": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-e2e-demo-cleanup.ts"
+    "db:seed:e2e-demo": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts browser",
+    "db:seed:e2e-demo:cleanup": "node scripts/db-write-guard.mjs --env-file=.env.test --test-only && tsx ./scripts/seed-test-fixtures.ts browser-cleanup"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1149.0",
@@ -92,7 +92,6 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@nestjs/testing": "^11.2.7",
-    "@prisma/compute-sdk": "latest",
     "@types/jest": "^30.0.0",
     "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^7.2.1",
@@ -109,4 +108,3 @@
     "typescript-eslint": "^8.71.1"
   }
 }
-

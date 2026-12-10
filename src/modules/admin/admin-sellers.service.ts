@@ -11,6 +11,8 @@ import { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { OrdersService } from "../orders/orders.service";
+import { lockRefundShopOrder } from "../refunds/lib/refund-case-lock";
+import { hasCompletedItemRefund } from "../refunds/lib/item-refund-policy";
 import { STORAGE_SERVICE, type StorageService } from "../uploads/storage/storage.types";
 import type { BulkCancelOrdersDto } from "./dto/bulk-cancel-orders.dto";
 import type { QuerySellersDto } from "./dto/query-sellers.dto";
@@ -302,22 +304,64 @@ export class AdminSellersService {
           select: { id: true },
         });
         if (paid) {
-          const existing = await this.prisma.refund.findFirst({
-            where: { shopOrderId: shopOrder.id, status: { not: "REJECTED" } },
-            select: { id: true },
-          });
-          if (!existing) {
-            await this.prisma.refund.create({
-              data: {
-                shopOrderId: shopOrder.id,
-                paymentId: paid.id,
-                amount: shopOrder.total,
-                reason: dto.reason,
-                status: "REQUESTED",
-                requestedById: actor.id,
-              },
+          await this.prisma.$transaction(async (tx) => {
+            await lockRefundShopOrder(tx, shopOrder.id);
+            const items = await tx.orderItem.findMany({
+              where: { shopOrderId: shopOrder.id },
+              select: { id: true, lineTotal: true },
             });
-          }
+            if (items.length === 0) {
+              const existing = await tx.refund.findFirst({
+                where: { shopOrderId: shopOrder.id, status: { not: "REJECTED" } },
+                select: { id: true },
+              });
+              if (!existing) {
+                await tx.refund.create({
+                  data: {
+                    shopOrderId: shopOrder.id,
+                    paymentId: paid.id,
+                    amount: shopOrder.total,
+                    reason: dto.reason,
+                    status: "REQUESTED",
+                    requestedById: actor.id,
+                  },
+                });
+              }
+              return;
+            }
+            for (const item of items) {
+              if (await hasCompletedItemRefund(tx, item.id)) continue;
+              const existing =
+                (await tx.refundCase.findFirst({
+                  where: {
+                    orderItemId: item.id,
+                    status: {
+                      in: ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE", "PAID"],
+                    },
+                  },
+                  select: { id: true },
+                })) ??
+                (await tx.refund.findFirst({
+                  where: {
+                    orderItemId: item.id,
+                    status: { in: ["REQUESTED", "APPROVED", "PROCESSED"] },
+                  },
+                  select: { id: true },
+                }));
+              if (existing) continue;
+              await tx.refund.create({
+                data: {
+                  shopOrderId: shopOrder.id,
+                  orderItemId: item.id,
+                  paymentId: paid.id,
+                  amount: item.lineTotal,
+                  reason: dto.reason,
+                  status: "REQUESTED",
+                  requestedById: actor.id,
+                },
+              });
+            }
+          });
         }
       } catch {
         skipped += 1;

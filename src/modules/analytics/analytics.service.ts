@@ -649,11 +649,11 @@ export class AnalyticsService {
 
       const ratingRows = await this.prisma.review.groupBy({
         by: ["rating"],
-        where: { status: "VISIBLE" },
+        where: { status: "VISIBLE", refundHiddenAt: null },
         _count: { _all: true },
       });
       const ratingAgg = await this.prisma.review.aggregate({
-        where: { status: "VISIBLE" },
+        where: { status: "VISIBLE", refundHiddenAt: null },
         _avg: { rating: true },
         _count: { _all: true },
       });
@@ -1050,11 +1050,11 @@ export class AnalyticsService {
 
       const ratingRows = await this.prisma.review.groupBy({
         by: ["rating"],
-        where: { shopId: shop.id, status: "VISIBLE" },
+        where: { shopId: shop.id, status: "VISIBLE", refundHiddenAt: null },
         _count: { _all: true },
       });
       const ratingAgg = await this.prisma.review.aggregate({
-        where: { shopId: shop.id, status: "VISIBLE" },
+        where: { shopId: shop.id, status: "VISIBLE", refundHiddenAt: null },
         _avg: { rating: true },
         _count: { _all: true },
       });

@@ -1,16 +1,5 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  HttpStatus,
-  Param,
-  Patch,
-  Post,
-  Query,
-} from "@nestjs/common";
-import { ApiNoContentResponse, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
+import { ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import { Public } from "../../common/decorators/public.decorator";
@@ -67,12 +56,4 @@ export class ReviewsController {
     return this.reviewsService.update(customerId, id, dto);
   }
 
-  @Roles(Role.CUSTOMER, Role.SELLER)
-  @Delete("reviews/:id")
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: "Delete your review" })
-  @ApiNoContentResponse({ description: "Review deleted" })
-  async remove(@CurrentUser("id") customerId: string, @Param("id") id: string) {
-    await this.reviewsService.remove(customerId, id);
-  }
 }

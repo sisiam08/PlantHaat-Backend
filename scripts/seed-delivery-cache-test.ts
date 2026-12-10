@@ -17,7 +17,7 @@ if (!/test/i.test(DATABASE_URL)) {
   throw new Error("Refusing to seed delivery cache: DATABASE_URL does not contain 'test'");
 }
 
-async function main(): Promise<void> {
+export async function seedDeliveryCache(): Promise<void> {
   const prisma = createPrismaClient();
   try {
     const old = new Date(Date.now() - 40 * 86_400_000);
@@ -66,5 +66,3 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 }
-
-void main();

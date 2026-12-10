@@ -4,7 +4,7 @@ import { ReportStatus, ReviewStatus } from "../../../generated/prisma/enums";
 
 export class ReviewDto {
   @ApiProperty() id!: string;
-  @ApiProperty() productId!: string;
+  @ApiProperty({ nullable: true, type: String }) productId!: string | null;
   @ApiProperty() shopId!: string;
   @ApiProperty() customerId!: string;
   @ApiProperty() orderItemId!: string;
@@ -12,11 +12,21 @@ export class ReviewDto {
   @ApiProperty({ nullable: true, type: String }) title!: string | null;
   @ApiProperty({ nullable: true, type: String }) comment!: string | null;
   @ApiProperty({ enum: Object.values(ReviewStatus) }) status!: ReviewStatus;
+  @ApiProperty({ nullable: true, type: String, format: "date-time" })
+  refundHiddenAt!: string | null;
   @ApiProperty({ nullable: true, type: String }) sellerReply!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" })
   sellerRepliedAt!: string | null;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
   @ApiProperty({ type: String, format: "date-time" }) updatedAt!: string;
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    description: "Last instant the reviewing customer may edit; fixed from createdAt.",
+  })
+  editableUntil!: string;
+  @ApiProperty({ description: "Whether the seven-day customer editing window is currently open" })
+  canEdit!: boolean;
 }
 
 export class ReviewImageDto {
@@ -33,7 +43,7 @@ export class ReviewProductRefDto {
 
 export class SellerReviewListItemDto {
   @ApiProperty() id!: string;
-  @ApiProperty() productId!: string;
+  @ApiProperty({ nullable: true, type: String }) productId!: string | null;
   @ApiProperty() shopId!: string;
   @ApiProperty() customerId!: string;
   @ApiProperty() orderItemId!: string;
@@ -41,6 +51,8 @@ export class SellerReviewListItemDto {
   @ApiProperty({ nullable: true, type: String }) title!: string | null;
   @ApiProperty({ nullable: true, type: String }) comment!: string | null;
   @ApiProperty({ enum: Object.values(ReviewStatus) }) status!: ReviewStatus;
+  @ApiProperty({ nullable: true, type: String, format: "date-time" })
+  refundHiddenAt!: string | null;
   @ApiProperty({ nullable: true, type: String }) sellerReply!: string | null;
   @ApiProperty({ nullable: true, type: String, format: "date-time" })
   sellerRepliedAt!: string | null;

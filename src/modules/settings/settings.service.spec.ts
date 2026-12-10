@@ -37,6 +37,15 @@ describe("SettingsService", () => {
     await expect(service.getNumber("commission.default")).resolves.toBe(10);
   });
 
+  it("ignores retired review-window rows without deleting them", async () => {
+    const { prisma, rows } = fakePrisma();
+    rows.set("review.windowDays", 60);
+    const service = new SettingsService(prisma);
+    await expect(service.get("review.windowDays")).resolves.toBeUndefined();
+    await expect(service.getAll()).resolves.not.toHaveProperty("review.windowDays");
+    expect(rows.get("review.windowDays")).toBe(60);
+  });
+
   it("invalidates cache after write and returns the new value", async () => {
     const { prisma } = fakePrisma();
     const service = new SettingsService(prisma);

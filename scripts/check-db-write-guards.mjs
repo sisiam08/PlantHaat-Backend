@@ -35,7 +35,7 @@ const writeCommands = [
   "db:seed",
   "db:seed:demo",
   "db:fetch:thanas",
-  "db:seed:thanas",
+  "db:seed:test-fixtures",
   "db:seed:demo:reviews",
   "db:seed:demo:reviews:cleanup",
   "db:seed:test-stack",

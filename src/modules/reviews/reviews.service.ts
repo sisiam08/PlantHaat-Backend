@@ -9,8 +9,10 @@ import type { Prisma } from "../../generated/prisma/client";
 import type { ReportStatus } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
-import { SettingsService } from "../settings/settings.service";
+import { lockRefundShopOrder } from "../refunds/lib/refund-case-lock";
 import { UploadsService } from "../uploads/uploads.service";
+import { editableUntil, isReviewEditable } from "./review-policy";
+import { isFullRefundCompleted } from "./review-refund-policy";
 import type {
   CreateReviewDto,
   QueryProductReviewsDto,
@@ -20,8 +22,6 @@ import type {
   UpdateReviewDto,
 } from "./dto/review.dto";
 import { recomputeReviewRatings } from "./review-ratings";
-
-const REVIEW_EDIT_WINDOW_DAYS = 7;
 
 type ReviewSort = "newest" | "highest" | "lowest";
 
@@ -67,7 +67,6 @@ function decodeReviewCursor(cursor: string, sort: ReviewSort): ReviewCursor {
 export class ReviewsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly settings: SettingsService,
     private readonly audit: AuditService,
     private readonly uploads: UploadsService,
   ) {}
@@ -77,7 +76,7 @@ export class ReviewsService {
       where: { id: orderItemId },
       include: { shopOrder: true, review: { select: { id: true } } },
     });
-    if (!orderItem || !orderItem.productId || !orderItem.variantId) {
+    if (!orderItem || orderItem.productName.trim().length === 0) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Order item not found");
     }
     const shopOrder = orderItem.shopOrder;
@@ -94,39 +93,58 @@ export class ReviewsService {
         "You can review only delivered items",
       );
     }
-    const windowDays = await this.settings.getNumber("review.windowDays");
-    const deliveredAt = shopOrder.deliveredAt;
-    if (!deliveredAt || Date.now() > deliveredAt.getTime() + windowDays * 86_400_000) {
-      throw AppException.badRequest(ErrorCode.REVIEW_WINDOW_CLOSED, "The review window has closed");
-    }
     if (orderItem.review) {
       throw AppException.conflict(ErrorCode.REVIEW_ALREADY_EXISTS, "This item is already reviewed");
     }
 
-    const review = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.review.create({
-        data: {
-          productId: orderItem.productId!,
-          shopId: shopOrder.shopId,
-          customerId,
-          orderItemId,
-          rating: dto.rating,
-          title: dto.title ?? null,
-          comment: dto.comment ?? null,
-          images: dto.images?.length ? { create: dto.images.map((url) => ({ url })) } : undefined,
-        },
-      });
-      await this.uploads.attachAssetsInTransaction(tx, dto.images ?? []);
-      await recomputeReviewRatings(tx, orderItem.productId!, shopOrder.shopId);
-      return created;
-    });
-    return review;
+    try {
+      const review = await this.prisma.$transaction(async (tx) => {
+        await lockRefundShopOrder(tx, shopOrder.id);
+        if (
+          await isFullRefundCompleted(
+            tx,
+            shopOrder.id,
+            orderItem.id,
+            orderItem.lineTotal,
+          )
+        ) {
+          throw AppException.badRequest(
+            ErrorCode.REVIEW_NOT_ALLOWED,
+            "This purchase has been fully refunded",
+          );
+        }
+        const created = await tx.review.create({
+          data: {
+            productId: orderItem.productId,
+            shopId: shopOrder.shopId,
+            customerId,
+            orderItemId,
+            rating: dto.rating,
+            title: dto.title ?? null,
+            comment: dto.comment ?? null,
+            images: dto.images?.length ? { create: dto.images.map((url) => ({ url })) } : undefined,
+          },
+        });
+        await this.uploads.attachAssetsInTransaction(tx, dto.images ?? []);
+        await recomputeReviewRatings(tx, orderItem.productId, shopOrder.shopId);
+        return created;
+      }, { timeout: 15_000 });
+      return withReviewPolicy(review);
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") {
+        throw AppException.conflict(ErrorCode.REVIEW_ALREADY_EXISTS, "This item is already reviewed");
+      }
+      throw error;
+    }
   }
 
   async update(customerId: string, reviewId: string, dto: UpdateReviewDto) {
     const review = await this.getOwned(customerId, reviewId);
-    if (Date.now() > review.createdAt.getTime() + REVIEW_EDIT_WINDOW_DAYS * 86_400_000) {
-      throw AppException.badRequest(ErrorCode.REVIEW_WINDOW_CLOSED, "A review can only be edited within 7 days");
+    if (!isReviewEditable(review.createdAt)) {
+      throw AppException.badRequest(
+        ErrorCode.REVIEW_WINDOW_CLOSED,
+        "A review can only be edited within 7 days of submission",
+      );
     }
     const previousImages =
       dto.images !== undefined
@@ -158,20 +176,8 @@ export class ReviewsService {
       const next = new Set(dto.images);
       await this.uploads.deleteAssets(previousImages.filter((url) => !next.has(url)));
     }
-    return this.prisma.review.findUniqueOrThrow({ where: { id: reviewId } });
-  }
-
-  async remove(customerId: string, reviewId: string): Promise<void> {
-    const review = await this.getOwned(customerId, reviewId);
-    const images = await this.prisma.reviewImage.findMany({
-      where: { reviewId },
-      select: { url: true },
-    });
-    await this.prisma.$transaction(async (tx) => {
-      await tx.review.delete({ where: { id: reviewId } });
-      await recomputeReviewRatings(tx, review.productId, review.shopId);
-    });
-    await this.uploads.deleteAssets(images.map((image) => image.url));
+    const updated = await this.prisma.review.findUniqueOrThrow({ where: { id: reviewId } });
+    return withReviewPolicy(updated);
   }
 
   async listForProduct(slug: string, query: QueryProductReviewsDto) {
@@ -182,7 +188,11 @@ export class ReviewsService {
     if (!product) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Product not found");
     }
-    const base: Prisma.ReviewWhereInput = { productId: product.id, status: "VISIBLE" };
+    const base: Prisma.ReviewWhereInput = {
+      productId: product.id,
+      status: "VISIBLE",
+      refundHiddenAt: null,
+    };
     const filtered: Prisma.ReviewWhereInput = {
       ...base,
       ...(query.rating ? { rating: query.rating } : {}),
@@ -273,6 +283,7 @@ export class ReviewsService {
             include: { author: { select: { id: true, name: true, avatarUrl: true, deletedAt: true } } },
           },
           product: { select: { id: true, name: true, slug: true } },
+          orderItem: { select: { productId: true, productName: true } },
         },
       }),
       this.prisma.review.count({ where }),
@@ -280,6 +291,11 @@ export class ReviewsService {
     return paginate(
       rows.map((row) => ({
         ...row,
+        product: row.product ?? {
+          id: row.orderItem.productId ?? "",
+          name: row.orderItem.productName,
+          slug: "",
+        },
         replies: row.replies.map((reply) => ({
           ...reply,
           author: reply.author.deletedAt
@@ -325,7 +341,8 @@ export class ReviewsService {
         data: { sellerReply: dto.reply, sellerRepliedAt: new Date() },
       });
     });
-    return this.prisma.review.findUniqueOrThrow({ where: { id: reviewId } });
+    const updated = await this.prisma.review.findUniqueOrThrow({ where: { id: reviewId } });
+    return withReviewPolicy(updated);
   }
 
   async report(_sellerUserId: string, reviewId: string, dto: ReportReviewDto) {
@@ -366,7 +383,7 @@ export class ReviewsService {
       where: { id: { in: reviewIds } },
       include: { shop: { select: { id: true, name: true } } },
     });
-    const byId = new Map(reviews.map((review) => [review.id, review]));
+    const byId = new Map(reviews.map((review) => [review.id, withReviewPolicy(review)]));
     return paginate(
       rows.map((row) => ({
         ...row,
@@ -470,6 +487,7 @@ function reviewKeyset(sort: ReviewSort, cursor: ReviewCursor): Prisma.ReviewWher
 }
 
 function toReviewItem(row: {
+  createdAt: Date;
   images: unknown;
   customer: { id: string; name: string; avatarUrl: string | null; deletedAt: Date | null };
   _count: { replies: number };
@@ -484,5 +502,18 @@ function toReviewItem(row: {
         avatarUrl: row.customer.avatarUrl,
         deleted: false,
       };
-  return { ...rest, customer, replyCount: _count.replies };
+  return withReviewPolicy({
+    ...rest,
+    createdAt: row.createdAt,
+    customer,
+    replyCount: _count.replies,
+  });
+}
+
+function withReviewPolicy<T extends { createdAt: Date }>(row: T) {
+  return {
+    ...row,
+    editableUntil: editableUntil(row.createdAt),
+    canEdit: isReviewEditable(row.createdAt),
+  };
 }

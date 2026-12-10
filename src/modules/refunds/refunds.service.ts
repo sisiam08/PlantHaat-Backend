@@ -10,8 +10,10 @@ import type { Prisma } from "../../generated/prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { LedgerService } from "../ledger/ledger.service";
+import { applyFullRefundReviewPolicy } from "../reviews/review-refund-policy";
 import type { ProcessRefundDto, QueryRefundsDto, RejectRefundDto } from "./dto/refund.dto";
 import { lockRefundShopOrder } from "./lib/refund-case-lock";
+import { hasCompletedItemRefund } from "./lib/item-refund-policy";
 
 @Injectable()
 export class RefundsService {
@@ -55,7 +57,10 @@ export class RefundsService {
       await lockRefundShopOrder(tx, refund.shopOrderId);
       const current = await tx.refund.findUnique({
         where: { id },
-        include: { refundCase: { select: { id: true } } },
+        include: {
+          orderItem: { select: { lineTotal: true } },
+          refundCase: { select: { id: true } },
+        },
       });
       if (!current) {
         throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");
@@ -71,6 +76,20 @@ export class RefundsService {
           ErrorCode.REFUND_INVALID_STATUS,
           "Refund is not requestable",
         );
+      }
+      if (current.orderItemId) {
+        if (current.amount.gt(current.orderItem?.lineTotal ?? 0)) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "Refund amount exceeds the item refundable amount",
+          );
+        }
+        if (await hasCompletedItemRefund(tx, current.orderItemId, { refundId: id })) {
+          throw AppException.conflict(
+            ErrorCode.REFUND_INVALID_STATUS,
+            "This item already has a completed refund",
+          );
+        }
       }
       return tx.refund.update({
         where: { id },
@@ -156,7 +175,10 @@ export class RefundsService {
       await lockRefundShopOrder(tx, refund.shopOrderId);
       const current = await tx.refund.findUnique({
         where: { id },
-        include: { refundCase: { select: { id: true } } },
+        include: {
+          orderItem: { select: { lineTotal: true } },
+          refundCase: { select: { id: true } },
+        },
       });
       if (!current) {
         throw AppException.notFound(ErrorCode.NOT_FOUND, "Refund not found");
@@ -172,6 +194,20 @@ export class RefundsService {
           ErrorCode.REFUND_INVALID_STATUS,
           "Refund cannot be processed",
         );
+      }
+      if (current.orderItemId) {
+        if (current.amount.gt(current.orderItem?.lineTotal ?? 0)) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "Refund amount exceeds the item refundable amount",
+          );
+        }
+        if (await hasCompletedItemRefund(tx, current.orderItemId, { refundId: id })) {
+          throw AppException.conflict(
+            ErrorCode.REFUND_INVALID_STATUS,
+            "This item already has a completed refund",
+          );
+        }
       }
       await tx.refund.update({
         where: { id },
@@ -257,6 +293,7 @@ export class RefundsService {
           createdById: actor.id,
         });
       }
+      await applyFullRefundReviewPolicy(tx, refund.shopOrderId, refund.orderItemId);
     });
 
     await this.audit.record({
@@ -276,6 +313,7 @@ export class RefundsService {
     const refund = await this.prisma.refund.findUnique({
       where: { id },
       include: {
+        orderItem: { select: { lineTotal: true } },
         shopOrder: {
           select: { commissionAmount: true, shop: { select: { sellerProfileId: true } } },
         },

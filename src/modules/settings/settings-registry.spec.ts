@@ -1,4 +1,5 @@
 import {
+  RETIRED_SETTING_KEYS,
   SETTINGS_REGISTRY,
   SETTING_DEFAULTS,
   maskSensitive,
@@ -19,6 +20,13 @@ describe("settings registry", () => {
       expect(setting.labelBn.length).toBeGreaterThan(0);
       expect(SETTING_DEFAULTS[setting.key]).toEqual(setting.default);
     }
+  });
+
+  it("does not expose the retired review-window setting", () => {
+    expect(RETIRED_SETTING_KEYS.has("review.windowDays")).toBe(true);
+    expect(SETTINGS_REGISTRY.some((setting) => setting.key === "review.windowDays")).toBe(false);
+    expect(SETTING_DEFAULTS).not.toHaveProperty("review.windowDays");
+    expect(() => validateSettingValue("review.windowDays", 14)).toThrow(/Unknown setting/);
   });
 
   it("rejects invalid business values", () => {

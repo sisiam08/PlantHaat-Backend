@@ -16,6 +16,10 @@ export class CreateCustomerRefundDto {
   @IsUUID()
   shopOrderId!: string;
 
+  @IsOptional()
+  @IsUUID()
+  orderItemId?: string;
+
   @IsIn(CUSTOMER_REFUND_REASONS)
   reasonCode!: CustomerRefundReason;
 

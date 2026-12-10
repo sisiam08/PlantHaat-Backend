@@ -30,7 +30,7 @@ const PRODUCT_SLUGS = [
   "dashboard-kit-echeveria",
 ];
 
-async function main(): Promise<void> {
+export async function cleanupDashboardKit(): Promise<void> {
   const prisma = createPrismaClient();
   try {
     const shop = await prisma.shop.findUnique({ where: { slug: SHOP_SLUG } });
@@ -109,8 +109,3 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});

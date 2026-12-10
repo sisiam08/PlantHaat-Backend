@@ -6,10 +6,8 @@ assertDatabaseWriteAllowed({ envFile: ".env.test", testOnly: true });
  * (header-nav, access-control, session, auth-redirect, design-conformance,
  * performance). Test database only; idempotent; safe to re-run.
  *
- * Run through `scripts/test-stack.ps1 start` (after db:seed:test-stack) or:
- *   node scripts/db-test-guard.mjs && tsx scripts/seed-e2e-demo.ts
- * Cleanup:
- *   node scripts/db-test-guard.mjs && tsx scripts/seed-e2e-demo-cleanup.ts
+ * Run through `scripts/seed-test-fixtures.ts browser` or
+ * `scripts/test-stack.ps1 start`. Cleanup uses the `browser-cleanup` mode.
  */
 import { config as loadEnv } from "dotenv";
 import { resolve } from "node:path";
@@ -53,7 +51,7 @@ async function upsertUser(
   });
 }
 
-async function main() {
+export async function seedE2eDemo() {
   const prisma = createPrismaClient();
   try {
     const district = await prisma.district.upsert({
@@ -197,8 +195,3 @@ async function main() {
     await prisma.$disconnect();
   }
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});

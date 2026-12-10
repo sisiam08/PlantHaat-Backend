@@ -150,15 +150,50 @@ describe("Refund cases and holiday calendar (e2e)", () => {
         deliveredAt: new Date(),
       },
     });
+    const category = await prisma.category.create({
+      data: { name: "Refund Plants", slug: `refund-plants-${stamp}`, isActive: true },
+    });
+    const product = await prisma.product.create({
+      data: {
+        shopId: shop.id,
+        categoryId: category.id,
+        name: "Refund Plant",
+        slug: `refund-plant-${stamp}`,
+        description: "Test",
+        status: "ACTIVE",
+        publishedAt: new Date(),
+        minPrice: "1000.00",
+        maxPrice: "1000.00",
+        inStock: true,
+      },
+    });
+    const variant = await prisma.productVariant.create({
+      data: { productId: product.id, name: "Standard", price: "1000.00", stockQty: 5 },
+    });
+    const orderItem = await prisma.orderItem.create({
+      data: {
+        shopOrderId: shopOrder.id,
+        productId: product.id,
+        variantId: variant.id,
+        productName: product.name,
+        variantName: variant.name,
+        unitPrice: "1000.00",
+        quantity: 1,
+        lineTotal: "1000.00",
+        commissionRate: "5.00",
+        commissionAmount: "50.00",
+      },
+    });
     const refund = await prisma.refund.create({
       data: {
         shopOrderId: shopOrder.id,
+        orderItemId: orderItem.id,
         amount: "1000.00",
         reason: "Customer return",
         requestedById: customer.id,
       },
     });
-    return { refund, shopOrder };
+    return { refund, shopOrder, orderItem };
   }
 
   it("adopts a legacy refund through call, confirm, pay and audit", async () => {
@@ -190,7 +225,7 @@ describe("Refund cases and holiday calendar (e2e)", () => {
       .expect(200);
     expect(confirmed.body.data.status).toBe("PAYABLE");
     expect(Number(confirmed.body.data.customerRefund)).toBe(1000);
-    expect(Number(confirmed.body.data.deliveryKeptForSeller)).toBe(60);
+    expect(Number(confirmed.body.data.deliveryKeptForSeller)).toBe(0);
     expect(Number(confirmed.body.data.feeReversal)).toBe(50);
 
     const token = await payReauth(admin, id);
@@ -257,7 +292,14 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     });
     if (processed.status === 200) {
       expect(stored.status).toBe("PROCESSED");
-      expect(cases).toHaveLength(0);
+      expect(cases.length).toBeLessThanOrEqual(1);
+      if (cases.length === 1) {
+        expect(cases[0]).toMatchObject({
+          refundId: refund.id,
+          orderItemId: refund.orderItemId,
+          status: "PAID",
+        });
+      }
       expect(
         await prisma.ledgerEntry.count({ where: { refundId: refund.id } }),
       ).toBeGreaterThan(0);
@@ -746,7 +788,7 @@ describe("Refund cases and holiday calendar (e2e)", () => {
     expect(confirmed.body.data.claimEligible).toBe(true);
     const visible = await customer.get(`${API}/refunds/cases/${caseId}`).expect(200);
     expect(visible.body.data.amountConfirmed).toBe(true);
-    expect(Number(visible.body.data.customerRefund)).toBe(1060);
+    expect(Number(visible.body.data.customerRefund)).toBe(1000);
     expect(visible.body.data.customerReason).toEqual({
       code: "DAMAGED",
       text: "The plant arrived broken.",

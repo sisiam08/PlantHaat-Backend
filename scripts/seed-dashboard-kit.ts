@@ -65,7 +65,7 @@ const PRODUCTS = [
 const DISTRICTS = ["Dhaka", "Chattogram", "Sylhet", "Khulna", "Rajshahi"];
 const OPEN_STATUSES = ["OPEN", "SELLER_RESPONDED", "UNDER_REVIEW"] as const;
 
-async function main(): Promise<void> {
+export async function seedDashboardKit(): Promise<void> {
   const prisma: PrismaClient = createPrismaClient();
   try {
     const existing = await prisma.shop.findUnique({ where: { slug: SHOP_SLUG } });
@@ -530,8 +530,3 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});

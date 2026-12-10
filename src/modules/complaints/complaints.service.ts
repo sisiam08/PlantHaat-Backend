@@ -13,6 +13,7 @@ import { AuditService } from "../audit/audit.service";
 import { LedgerService } from "../ledger/ledger.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { OrdersService } from "../orders/orders.service";
+import { applyFullRefundReviewPolicy } from "../reviews/review-refund-policy";
 import { RefundCaseService } from "../refunds/refund-case.service";
 import { lockRefundShopOrder } from "../refunds/lib/refund-case-lock";
 import { SettingsService } from "../settings/settings.service";
@@ -564,18 +565,35 @@ export class ComplaintsService {
         return { complaint: await tx.complaint.findUniqueOrThrow({ where: { id } }), replay: false };
       }
 
+      const orderItem = complaint.orderItemId
+        ? await tx.orderItem.findFirst({
+            where: { id: complaint.orderItemId, shopOrderId: shopOrder.id },
+            select: { lineTotal: true },
+          })
+        : null;
+      const maxAmount = orderItem?.lineTotal ?? shopOrder.total;
       const isFull = dto.decision === "REFUND_FULL";
       const refundAmount = isFull
-        ? new Prisma.Decimal(shopOrder.total)
+        ? maxAmount
         : new Prisma.Decimal(dto.refundAmount ?? 0);
-      if (refundAmount.lte(0) || refundAmount.gt(shopOrder.total)) {
+      if (refundAmount.lte(0) || refundAmount.gt(maxAmount)) {
         throw AppException.badRequest(
           ErrorCode.VALIDATION_FAILED,
-          "Refund amount must be between 0.01 and the order total",
+          "Refund amount must be between 0.01 and the refundable amount",
         );
       }
       const activeCase = await tx.refundCase.findFirst({
-        where: { shopOrderId: shopOrder.id },
+        where: {
+          status: { in: ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE", "PAID"] },
+          ...(complaint.orderItemId
+            ? {
+                OR: [
+                  { orderItemId: complaint.orderItemId },
+                  { orderItemId: null, shopOrderId: shopOrder.id },
+                ],
+              }
+            : { shopOrderId: shopOrder.id }),
+        },
         select: { id: true },
       });
       if (activeCase) {
@@ -584,9 +602,34 @@ export class ComplaintsService {
           "This refund is managed by the refund workbench",
         );
       }
+      const completed =
+        (complaint.orderItemId
+          ? ((await tx.refundCase.findFirst({
+              where: { orderItemId: complaint.orderItemId, status: "PAID" },
+              select: { id: true },
+            })) ??
+            (await tx.refund.findFirst({
+              where: { orderItemId: complaint.orderItemId, status: "PROCESSED" },
+              select: { id: true },
+            })))
+          : ((await tx.refundCase.findFirst({
+              where: { shopOrderId: shopOrder.id, status: "PAID" },
+              select: { id: true },
+            })) ??
+            (await tx.refund.findFirst({
+              where: { shopOrderId: shopOrder.id, status: "PROCESSED" },
+              select: { id: true },
+            }))));
+      if (completed) {
+        throw AppException.badRequest(
+          ErrorCode.REFUND_REQUEST_NOT_ALLOWED,
+          "This item has already been refunded",
+        );
+      }
       const refund = await tx.refund.create({
         data: {
           shopOrderId: shopOrder.id,
+          orderItemId: complaint.orderItemId ?? null,
           complaintId: id,
           amount: refundAmount,
           reason: dto.reason,
@@ -600,6 +643,7 @@ export class ComplaintsService {
       });
       const caseId = await this.refundCases.createComplaintCase(tx, {
         shopOrderId: shopOrder.id,
+        orderItemId: complaint.orderItemId,
         refundId: refund.id,
         amount: refundAmount,
         reason: dto.reason,
@@ -639,6 +683,7 @@ export class ComplaintsService {
           where: { id: caseId },
           data: { status: "PAID", paidAt: new Date(), paidBy: actor.id, feeReversal },
         });
+        await applyFullRefundReviewPolicy(tx, shopOrder.id, refundCase.orderItemId);
       }
       await tx.complaint.update({
         where: { id },
@@ -710,7 +755,17 @@ export class ComplaintsService {
       await lockRefundShopOrder(tx, complaint.shopOrderId);
       if (dto.status === "RESOLVED_REFUND") {
         const activeCase = await tx.refundCase.findFirst({
-          where: { shopOrderId: complaint.shopOrderId },
+          where: {
+            status: { in: ["REQUESTED", "CALL_PENDING", "CONFIRMED", "PAYABLE", "PAID"] },
+            ...(complaint.orderItemId
+              ? {
+                  OR: [
+                    { orderItemId: complaint.orderItemId },
+                    { orderItemId: null, shopOrderId: complaint.shopOrderId },
+                  ],
+                }
+              : { shopOrderId: complaint.shopOrderId }),
+          },
           select: { id: true },
         });
         if (activeCase) {
@@ -730,14 +785,27 @@ export class ComplaintsService {
         },
       });
       if (dto.status === "RESOLVED_REFUND") {
+        const orderItem = complaint.orderItemId
+          ? await tx.orderItem.findFirst({
+              where: { id: complaint.orderItemId, shopOrderId: complaint.shopOrderId },
+              select: { lineTotal: true },
+            })
+          : null;
+        const maxAmount = orderItem?.lineTotal ?? complaint.shopOrder.total;
+        const amount =
+          dto.refundAmount !== undefined ? new Prisma.Decimal(dto.refundAmount) : maxAmount;
+        if (amount.lte(0) || amount.gt(maxAmount)) {
+          throw AppException.badRequest(
+            ErrorCode.VALIDATION_FAILED,
+            "Refund amount exceeds the refundable amount",
+          );
+        }
         const refund = await tx.refund.create({
           data: {
             shopOrderId: complaint.shopOrderId,
+            orderItemId: complaint.orderItemId ?? null,
             complaintId: id,
-            amount:
-              dto.refundAmount !== undefined
-                ? new Prisma.Decimal(dto.refundAmount)
-                : complaint.shopOrder.total,
+            amount,
             reason: dto.resolutionNote ?? "Complaint resolved with refund",
             status: "REQUESTED",
             requestedById: actor.id,
@@ -745,6 +813,7 @@ export class ComplaintsService {
         });
         await this.refundCases.createComplaintCase(tx, {
           shopOrderId: complaint.shopOrderId,
+          orderItemId: complaint.orderItemId,
           refundId: refund.id,
           amount: refund.amount,
           reason: refund.reason,

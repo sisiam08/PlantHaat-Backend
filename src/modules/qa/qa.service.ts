@@ -356,7 +356,7 @@ export class QaService {
   async replyToReview(userId: string, reviewId: string, body: string) {
     await this.requireVerified(userId);
     const review = await this.prisma.review.findFirst({
-      where: { id: reviewId, status: "VISIBLE" },
+      where: { id: reviewId, status: "VISIBLE", refundHiddenAt: null },
       select: {
         id: true,
         customerId: true,
@@ -380,8 +380,8 @@ export class QaService {
         data: {
           reviewId,
           replyId: reply.id,
-          productId: review.product.id,
-          productSlug: review.product.slug,
+          productId: review.product?.id ?? null,
+          productSlug: review.product?.slug ?? null,
         },
       });
     }

@@ -36,7 +36,7 @@ async function ensureLocation(
   });
 }
 
-async function main(): Promise<void> {
+export async function seedDeliveryStack(): Promise<void> {
   const prisma = createPrismaClient();
   try {
     await ensureLocation(prisma, 1, "Dhaka City", "DHAKA_CITY");
@@ -289,10 +289,5 @@ async function main(): Promise<void> {
     await prisma.$disconnect();
   }
 }
-
-void main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
 
 

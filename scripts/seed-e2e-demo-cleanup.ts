@@ -22,7 +22,7 @@ const EMAILS = ["admin@planthaat.local", "customer1@planthaat.test", "seller1@pl
 const SHOP_SLUG = "demo-nursery";
 const PRODUCT_SLUG = "money-tree-bonsai-xokk";
 
-async function main() {
+export async function cleanupE2eDemo() {
   const prisma = createPrismaClient();
   try {
     const users = await prisma.user.findMany({
@@ -66,8 +66,3 @@ async function main() {
     await prisma.$disconnect();
   }
 }
-
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
