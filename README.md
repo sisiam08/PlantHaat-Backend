@@ -73,3 +73,8 @@ Build with the full toolchain, apply migrations, seed, then run the ESM output t
 The currently documented auth migration `20261209130000_refresh_successor_grace` is additive;
 check database status before deploying current source. See [docs/system-design.md](docs/system-design.md)
 and [docs/progress.md](docs/progress.md) for rollout status and known limitations.
+
+In production the API creates the configured `ADMIN_EMAIL` account on startup when it is
+missing. Existing accounts are never modified, and a non-admin account with that email aborts
+startup with an actionable error. The baseline seed is still a separate, write-guarded command
+for reference data (districts, categories, settings).

@@ -8,6 +8,11 @@ belong in `api.md`; development history belongs in `progress.md`.
 - NestJS 11, TypeScript strict, ESM, Prisma 7, PostgreSQL via `@prisma/adapter-pg`.
 - Bootstrap configures raw request bodies, helmet, CORS, cookies, static uploads and
   Swagger, then listens on `PORT`.
+- In production, `AdminBootstrapService` runs on application bootstrap (after Prisma
+  connects) and idempotently ensures the configured `ADMIN_EMAIL` account exists. It creates
+  a missing ACTIVE `ADMIN` with the existing Argon2id hashing, leaves an existing admin
+  untouched, refuses to promote a non-admin (failing startup with an actionable message), and
+  resolves concurrent creates through the unique email (`P2002` re-read).
 - Global prefix `/api/v1`.
 - Global guards: throttler, origin, JWT and roles.
 - Global filter/interceptors: exception filter, logging and response envelope.
@@ -425,6 +430,10 @@ Realtime:
   retain every existing scenario, ID, marker, relationship and cleanup path.
 - Production baseline seed entry point is `prisma/seed.ts`. `seed-thanas.ts` is an internal
   helper module, not a separate seed command.
+- `prisma/seed-admin.ts` is an internal helper used by `prisma/seed.ts` and the runtime
+  bootstrap policy. Seeding uses the same create-only policy: an existing admin is left
+  untouched and a non-admin with the configured email is refused, never promoted. The seed
+  command remains behind the database write guard.
 
 ## 12. Current Limitations and Decisions
 

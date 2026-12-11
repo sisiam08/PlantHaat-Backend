@@ -3402,3 +3402,11 @@ Redesign Aâ€“G; cart/checkout fixes; Settings registry + admin Settings UI 
 - The earlier `/auth/register/seller` 500 was not reproducible: the two affected tests passed in isolation (2/2) and the complete seller-onboarding suite passed 11/11 on a clean run. The earlier failures only appeared in memory-constrained full runs (host had <1 GB free and a 2x-slower suite) and moved between tests/errors; no auth code path was changed.
 - Re-ran against the guarded `planthaat_test` database: seller-onboarding **11/11**, product-kinds + product-aggregate **19/19**, settlement payout-destination **5/5**. Unit: product-kind validation + sellers + admin **25/25**. Backend typecheck, build and lint passed (secret check + DB-write guard check clean).
 - No Prisma schema or migration change is present; no migration is required. No production DB, migration, secret, deployment, commit, push or destructive Git operation was performed.
+
+## 2026-12-11 Automatic admin bootstrap
+
+- Root cause of the missing production admin: the Nest startup path never created an admin. `seedAdmin` lived only in `prisma/seed.ts`, which is not built into `dist` and is not run by `node --import tsx dist/main.js`; the seed command is also write-guarded for non-test databases.
+- Added `AdminBootstrapService` (registered in `AdminModule`, `OnApplicationBootstrap`) gated to `NODE_ENV=production`. It awaits Prisma `$connect`, then uses the shared `ensureAdminAccount` policy: trim/lowercase the email, create a missing ACTIVE ADMIN with the existing Argon2id `hashPassword`, leave an existing ADMIN untouched, refuse a non-admin with an actionable error that fails startup, and re-read on `P2002` to accept only a concurrently created ADMIN.
+- Hardened `prisma/seed.ts` via `prisma/seed-admin.ts` to use the same create-only policy (no promotion, no name/status/role/password overwrite). The write guard and seed command are unchanged.
+- Tests: shared policy 8, service lifecycle 4, seed policy 5 (17 total); full backend suite 66 suites / 467 tests; typecheck, lint (secret + DB guard checks) and build passed. A BFF E2E boot check passed 4/4, confirming the provider is a no-op outside production.
+- No migration, production DB access, seed execution, deploy, commit or push. The production account is only created after the owner deploys and restarts the API.

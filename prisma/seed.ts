@@ -1,32 +1,14 @@
 import "dotenv/config";
 
-import argon2 from "argon2";
-
 import { Prisma, PrismaClient } from "../src/generated/prisma/client";
 import { createPrismaClient } from "../src/prisma/prisma-client";
 import { DISTRICTS } from "./data/bd-districts";
 import { DEFAULT_CATEGORIES } from "./data/categories";
 import { DEFAULT_SETTINGS } from "./data/settings";
+import { seedAdmin } from "./seed-admin";
 import { seedSteadfastLocations, seedThanas } from "./seed-thanas";
 
 const GLOBAL_COMMISSION_RATE_PERCENT = 10;
-const WEAK_PASSWORD_MARKERS = ["change-me", "password", "12345678", "admin", "qwerty"];
-
-function requireEnv(key: string): string {
-  const value = process.env[key];
-  if (!value || value.trim().length === 0) {
-    throw new Error(`${key} is required to run the seed`);
-  }
-  return value.trim();
-}
-
-function isWeakPassword(password: string): boolean {
-  if (password.length < 8) {
-    return true;
-  }
-  const lower = password.toLowerCase();
-  return WEAK_PASSWORD_MARKERS.some((marker) => lower.includes(marker));
-}
 
 async function seedDistricts(prisma: PrismaClient): Promise<number> {
   for (const district of DISTRICTS) {
@@ -59,33 +41,6 @@ async function seedSettings(prisma: PrismaClient): Promise<number> {
     });
   }
   return DEFAULT_SETTINGS.length;
-}
-
-async function seedAdmin(prisma: PrismaClient): Promise<string> {
-  const email = requireEnv("ADMIN_EMAIL").toLowerCase();
-  const password = requireEnv("ADMIN_PASSWORD");
-  const name = process.env.ADMIN_NAME?.trim() || "PlantHaat Admin";
-
-  if (process.env.NODE_ENV === "production" && isWeakPassword(password)) {
-    throw new Error(
-      "Refusing to seed an admin with a weak ADMIN_PASSWORD when NODE_ENV=production",
-    );
-  }
-
-  const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
-  const admin = await prisma.user.upsert({
-    where: { email },
-    update: { name, role: "ADMIN", status: "ACTIVE" },
-    create: {
-      email,
-      name,
-      passwordHash,
-      role: "ADMIN",
-      status: "ACTIVE",
-      emailVerifiedAt: new Date(),
-    },
-  });
-  return admin.id;
 }
 
 async function seedGlobalCommissionRule(

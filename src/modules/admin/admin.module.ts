@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { OrdersModule } from "../orders/orders.module";
 import { UploadsModule } from "../uploads/uploads.module";
 import { AdminAuditController } from "./admin-audit.controller";
+import { AdminBootstrapService } from "./admin-bootstrap.service";
 import { AdminCategoriesController } from "./admin-categories.controller";
 import { AdminCategoriesService } from "./admin-categories.service";
 import { AdminPaymentsController } from "./admin-payments.controller";
@@ -32,6 +33,7 @@ import { AdminUsersService } from "./admin-users.service";
     AdminUploadsController,
   ],
   providers: [
+    AdminBootstrapService,
     AdminUsersService,
     AdminSellersService,
     AdminShopsService,
