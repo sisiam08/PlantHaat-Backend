@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
-import { decryptAesGcm, encryptAesGcm } from "../../common/utils/crypto";
+import { decryptAesGcmWithKeyring, encryptAesGcm } from "../../common/utils/crypto";
 import { normalizeBdPhone } from "../../common/utils/phone";
 import { payoutDestinationError } from "../../common/validators/payout-destination";
 import { AppConfigService } from "../../config/app-config.service";
@@ -492,7 +492,7 @@ export class SellersService {
       dto.method === "ROCKET" ? dto.accountNumber.trim() : normalizeBdPhone(dto.accountNumber);
     const accountNumberEnc = encryptAesGcm(
       normalized,
-      this.config.values.DATA_ENCRYPTION_KEY,
+      this.config.dataEncryptionKeyring.primary,
     );
     const accountMasked = maskAccountNumber(normalized);
     const isDefault = dto.isDefault ?? false;
@@ -542,7 +542,10 @@ export class SellersService {
   }) {
     let needsUpdate: boolean;
     try {
-      const number = decryptAesGcm(account.accountNumberEnc, this.config.values.DATA_ENCRYPTION_KEY);
+      const number = decryptAesGcmWithKeyring(
+        account.accountNumberEnc,
+        this.config.dataEncryptionKeyring,
+      );
       needsUpdate = payoutDestinationError(account.method, number) !== null;
     } catch {
       needsUpdate = true;

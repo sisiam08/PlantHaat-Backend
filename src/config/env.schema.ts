@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { isValidAes256Base64Key, parseAes256PreviousKeys } from "../common/utils/crypto";
+
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 
@@ -43,7 +45,13 @@ export const envSchema = z.object({
   REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
   REFRESH_REUSE_GRACE_SECONDS: z.coerce.number().int().nonnegative().default(20),
 
-  DATA_ENCRYPTION_KEY: z.string().min(1, "DATA_ENCRYPTION_KEY is required"),
+  DATA_ENCRYPTION_KEY: z
+    .string()
+    .min(1, "DATA_ENCRYPTION_KEY is required")
+    .refine(isValidAes256Base64Key, {
+      message: "DATA_ENCRYPTION_KEY must be base64 for exactly 32 bytes",
+    }),
+  DATA_ENCRYPTION_PREVIOUS_KEYS: optionalString,
   COURIER_SECRET_ENC_KEY: z.string().min(1, "COURIER_SECRET_ENC_KEY is required"),
   COURIER_SECRET_ENC_KEY_ID: z.string().min(1).default("v1"),
   COURIER_SECRET_ENC_PREVIOUS_KEYS: optionalString,
@@ -127,6 +135,18 @@ export const envSchema = z.object({
       });
     }
   }
+  if (value.DATA_ENCRYPTION_PREVIOUS_KEYS) {
+    try {
+      parseAes256PreviousKeys(value.DATA_ENCRYPTION_PREVIOUS_KEYS);
+    } catch {
+      ctx.addIssue({
+        code: "custom",
+        path: ["DATA_ENCRYPTION_PREVIOUS_KEYS"],
+        message:
+          "DATA_ENCRYPTION_PREVIOUS_KEYS must be a JSON object of keyId to base64 32-byte keys",
+      });
+    }
+  }
   if (value.NODE_ENV === "production") {
     const localOrigin = (origin: string) =>
       /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin) ||
@@ -204,11 +224,8 @@ export const envSchema = z.object({
     if (weakSecrets.has(value.JWT_ACCESS_SECRET.toLowerCase())) {
       add("JWT_ACCESS_SECRET", "JWT_ACCESS_SECRET must not be a development/default value");
     }
-    if (
-      value.DATA_ENCRYPTION_KEY.length < 32 ||
-      weakSecrets.has(value.DATA_ENCRYPTION_KEY.toLowerCase())
-    ) {
-      add("DATA_ENCRYPTION_KEY", "DATA_ENCRYPTION_KEY must be at least 32 chars and not a default");
+    if (weakSecrets.has(value.DATA_ENCRYPTION_KEY.toLowerCase())) {
+      add("DATA_ENCRYPTION_KEY", "DATA_ENCRYPTION_KEY must not be a development/default value");
     }
     const weakAdminEmails = new Set([
       "admin@teststack.local",

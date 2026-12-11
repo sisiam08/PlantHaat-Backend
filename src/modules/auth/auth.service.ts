@@ -11,7 +11,7 @@ import {
   randomToken,
   safeEqualHex,
   sha256Hex,
-  decryptAesGcm,
+  decryptAesGcmWithKeyring,
   encryptAesGcm,
 } from "../../common/utils/crypto";
 import { hashPassword, verifyPassword } from "../../common/utils/password";
@@ -91,6 +91,19 @@ interface SessionPolicy {
   slidingSeconds: number;
   absoluteSeconds: number;
   graceSeconds: number;
+}
+
+interface PreparedSession {
+  sessionId: string;
+  familyId: string;
+  tokenHash: string;
+  refreshToken: string;
+  expiresAt: Date;
+  absoluteExpiresAt: Date;
+  accessToken: string;
+  accessTokenExpiresAt: number;
+  accessMaxAgeSeconds: number;
+  refreshMaxAgeSeconds: number;
 }
 
 export interface SessionSummary {
@@ -298,50 +311,78 @@ export class AuthService {
       throw AppException.forbidden(ErrorCode.ACCOUNT_SUSPENDED, "Account is suspended");
     }
 
-    const rotation = await this.prisma.refreshSession.updateMany({
-      where: { id: session.id, rotatedAt: null, revokedAt: null },
-      data: { rotatedAt: now, lastUsedAt: now },
+    // Prepare every credential before touching the database. Encryption
+    // failures therefore happen while the old session is still valid.
+    const successor = await this.prepareSession({
+      userId: user.id,
+      role: user.role,
+      familyId: session.familyId,
+      absoluteExpiresAt,
+      now,
+      policy,
     });
+    const successorTokenEncrypted = encryptAesGcm(
+      successor.refreshToken,
+      this.config.dataEncryptionKeyring.primary,
+    );
+    const graceSeconds = Math.max(policy.graceSeconds, MIN_ROTATION_GRACE_SECONDS);
+    const successorGraceExpiresAt = new Date(
+      Math.min(now.getTime() + graceSeconds * 1000, successor.expiresAt.getTime()),
+    );
 
-    if (rotation.count === 1) {
-      const tokens = await this.createAuthTokens({
-        userId: user.id,
-        role: user.role,
-        meta,
-        familyId: session.familyId,
-        absoluteExpiresAt,
+    const rotation = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.refreshSession.updateMany({
+        where: {
+          id: session.id,
+          rotatedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: now },
+          OR: [{ absoluteExpiresAt: { gt: now } }, { absoluteExpiresAt: null }],
+        },
+        data: { rotatedAt: now, lastUsedAt: now },
       });
-      const graceSeconds = Math.max(policy.graceSeconds, MIN_ROTATION_GRACE_SECONDS);
-      const successorGraceExpiresAt = new Date(
-        Math.min(
-          now.getTime() + graceSeconds * 1000,
-          now.getTime() + tokens.refreshMaxAgeSeconds * 1000,
-        ),
-      );
-      await this.prisma.refreshSession.update({
+      if (claimed.count === 0) {
+        return null;
+      }
+
+      await tx.refreshSession.create({
+        data: {
+          id: successor.sessionId,
+          userId: user.id,
+          familyId: session.familyId,
+          tokenHash: successor.tokenHash,
+          userAgent: meta.userAgent ?? null,
+          ipAddress: meta.ipAddress ?? null,
+          expiresAt: successor.expiresAt,
+          absoluteExpiresAt: successor.absoluteExpiresAt,
+        },
+      });
+      await tx.refreshSession.update({
         where: { id: session.id },
         data: {
-          replacedById: tokens.sessionId,
+          replacedById: successor.sessionId,
           // Never store the raw successor. The encrypted value is only
           // readable during the bounded grace protocol.
-          successorTokenEncrypted: encryptAesGcm(
-            tokens.refreshToken,
-            this.config.values.DATA_ENCRYPTION_KEY,
-          ),
+          successorTokenEncrypted,
           successorGraceExpiresAt,
         },
       });
+
       return {
         user: toPublicUser(user),
-        accessToken: tokens.accessToken,
-        accessTokenExpiresAt: tokens.accessTokenExpiresAt,
-        accessMaxAgeSeconds: tokens.accessMaxAgeSeconds,
-        refreshToken: tokens.refreshToken,
-        refreshMaxAgeSeconds: tokens.refreshMaxAgeSeconds,
-      };
+        accessToken: successor.accessToken,
+        accessTokenExpiresAt: successor.accessTokenExpiresAt,
+        accessMaxAgeSeconds: successor.accessMaxAgeSeconds,
+        refreshToken: successor.refreshToken,
+        refreshMaxAgeSeconds: successor.refreshMaxAgeSeconds,
+      } satisfies RefreshResult;
+    });
+
+    if (rotation) {
+      return rotation;
     }
 
-    let current = await this.prisma.refreshSession.findUnique({
+    const current = await this.prisma.refreshSession.findUnique({
       where: { id: session.id },
       select: {
         revokedAt: true,
@@ -351,133 +392,89 @@ export class AuthService {
         successorGraceExpiresAt: true,
       },
     });
+    if (!current || current.revokedAt) {
+      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+    }
 
-    // The winner rotates the old row and then stores the encrypted successor
-    // in a second write. A concurrent loser can observe the intermediate row;
-    // wait briefly for the winner to finish instead of returning access-only
-    // or falsely treating a legitimate parallel refresh as reuse.
+    const after = new Date();
+    if (!current.rotatedAt) {
+      // The row changed without a committed rotation. Never revoke a valid
+      // family for this transient race; callers may retry.
+      throw AppException.conflict(ErrorCode.CONFLICT, "Refresh session changed; retry the request");
+    }
+
     const graceMs = Math.max(policy.graceSeconds, MIN_ROTATION_GRACE_SECONDS) * 1000;
-    const waitForWinner = rotation.count === 0 && !session.rotatedAt;
-    for (let attempt = 0; waitForWinner && attempt < 25; attempt += 1) {
-      const rotatedAtMs = current?.rotatedAt?.getTime();
-      if (
-        current?.revokedAt ||
-        (rotatedAtMs !== undefined && now.getTime() - rotatedAtMs > graceMs) ||
-        (current?.rotatedAt && current.replacedById && current.successorTokenEncrypted)
-      ) {
-        break;
-      }
-      await sleep(10);
-      current = await this.prisma.refreshSession.findUnique({
-        where: { id: session.id },
-        select: {
-          revokedAt: true,
-          rotatedAt: true,
-          replacedById: true,
-          successorTokenEncrypted: true,
-          successorGraceExpiresAt: true,
-        },
-      });
+    if (after.getTime() - current.rotatedAt.getTime() > graceMs) {
+      await this.revokeFamily(session.familyId, "REUSE_DETECTED");
+      throw AppException.unauthorized(
+        ErrorCode.REFRESH_TOKEN_REUSED,
+        "Refresh token reuse detected; please sign in again",
+      );
     }
 
-    if (current?.revokedAt) {
-      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
-    }
-    if (!current && waitForWinner) {
+    const successorId = current.replacedById;
+    if (
+      !successorId ||
+      !current.successorTokenEncrypted ||
+      !current.successorGraceExpiresAt ||
+      current.successorGraceExpiresAt.getTime() <= after.getTime()
+    ) {
       throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
     }
 
-    const rotatedAt = current?.rotatedAt ?? session.rotatedAt;
-    if (rotatedAt && now.getTime() - rotatedAt.getTime() <= graceMs) {
-      const successorId = current?.replacedById;
-      const successor = successorId
-        ? await this.prisma.refreshSession.findUnique({
-            where: { id: successorId },
-            select: {
-              id: true,
-              userId: true,
-              tokenHash: true,
-              revokedAt: true,
-              expiresAt: true,
-            },
-          })
-        : null;
-
-      if (successorId && !successor) {
-        throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
-      }
-      if (
-        successor &&
-        (successor.userId !== user.id ||
-          successor.revokedAt ||
-          successor.expiresAt.getTime() <= now.getTime())
-      ) {
-        throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
-      }
-
-      if (
-        successor &&
-        current?.successorTokenEncrypted &&
-        current.successorGraceExpiresAt &&
-        current.successorGraceExpiresAt.getTime() > now.getTime()
-      ) {
-        let successorRefreshToken: string;
-        try {
-          successorRefreshToken = decryptAesGcm(
-            current.successorTokenEncrypted,
-            this.config.values.DATA_ENCRYPTION_KEY,
-          );
-        } catch {
-          this.logger.warn(`Refresh successor decryption failed for session ${successor.id}`);
-          throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
-        }
-
-        const parsedSuccessor = parseRefreshToken(successorRefreshToken);
-        if (
-          !parsedSuccessor ||
-          parsedSuccessor.sessionId !== successor.id ||
-          !safeEqualHex(sha256Hex(parsedSuccessor.secret), successor.tokenHash)
-        ) {
-          this.logger.warn(`Refresh successor validation failed for session ${successor.id}`);
-          throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
-        }
-
-        const access = await this.signAccessToken(user.id, user.role, successor.id);
-        const remainingSeconds = Math.max(
-          0,
-          Math.floor((successor.expiresAt.getTime() - now.getTime()) / 1000),
-        );
-        return {
-          user: toPublicUser(user),
-          accessToken: access.token,
-          accessTokenExpiresAt: access.expiresAt,
-          accessMaxAgeSeconds: remainingSeconds,
-          refreshToken: successorRefreshToken,
-          refreshMaxAgeSeconds: remainingSeconds,
-        };
-      }
-
-      // Backward compatibility for rows rotated before the encrypted-successor
-      // migration. New rotations always take the branch above.
-      const sessionId = successorId ?? session.id;
-      const access = await this.signAccessToken(user.id, user.role, sessionId);
-      const fallbackExpiry = successor?.expiresAt ?? session.expiresAt;
-      return {
-        user: toPublicUser(user),
-        accessToken: access.token,
-        accessTokenExpiresAt: access.expiresAt,
-        accessMaxAgeSeconds: Math.max(
-          0,
-          Math.floor((fallbackExpiry.getTime() - now.getTime()) / 1000),
-        ),
-      };
+    const existingSuccessor = await this.prisma.refreshSession.findUnique({
+      where: { id: successorId },
+      select: {
+        id: true,
+        userId: true,
+        tokenHash: true,
+        revokedAt: true,
+        expiresAt: true,
+      },
+    });
+    if (
+      !existingSuccessor ||
+      existingSuccessor.userId !== user.id ||
+      existingSuccessor.revokedAt ||
+      existingSuccessor.expiresAt.getTime() <= after.getTime()
+    ) {
+      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
     }
 
-    await this.revokeFamily(session.familyId, "REUSE_DETECTED");
-    throw AppException.unauthorized(
-      ErrorCode.REFRESH_TOKEN_REUSED,
-      "Refresh token reuse detected; please sign in again",
+    let successorRefreshToken: string;
+    try {
+      successorRefreshToken = decryptAesGcmWithKeyring(
+        current.successorTokenEncrypted,
+        this.config.dataEncryptionKeyring,
+      );
+    } catch {
+      this.logger.warn(`Refresh successor decryption failed for session ${existingSuccessor.id}`);
+      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+    }
+
+    const parsedSuccessor = parseRefreshToken(successorRefreshToken);
+    if (
+      !parsedSuccessor ||
+      parsedSuccessor.sessionId !== existingSuccessor.id ||
+      !safeEqualHex(sha256Hex(parsedSuccessor.secret), existingSuccessor.tokenHash)
+    ) {
+      this.logger.warn(`Refresh successor validation failed for session ${existingSuccessor.id}`);
+      throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
+    }
+
+    const access = await this.signAccessToken(user.id, user.role, existingSuccessor.id);
+    const remainingSeconds = Math.max(
+      0,
+      Math.floor((existingSuccessor.expiresAt.getTime() - after.getTime()) / 1000),
     );
+    return {
+      user: toPublicUser(user),
+      accessToken: access.token,
+      accessTokenExpiresAt: access.expiresAt,
+      accessMaxAgeSeconds: remainingSeconds,
+      refreshToken: successorRefreshToken,
+      refreshMaxAgeSeconds: remainingSeconds,
+    };
   }
 
   async logout(rawRefreshToken: string | undefined): Promise<void> {
@@ -695,15 +692,16 @@ export class AuthService {
     );
   }
 
-  private async createAuthTokens(params: {
+  private async prepareSession(params: {
     userId: string;
     role: Role;
-    meta: SessionMeta;
     familyId?: string;
     absoluteExpiresAt?: Date;
-  }): Promise<AuthTokens> {
-    const now = new Date();
-    const policy = await this.sessionPolicy(params.role);
+    now?: Date;
+    policy?: SessionPolicy;
+  }): Promise<PreparedSession> {
+    const now = params.now ?? new Date();
+    const policy = params.policy ?? (await this.sessionPolicy(params.role));
     const absoluteExpiresAt =
       params.absoluteExpiresAt ?? new Date(now.getTime() + policy.absoluteSeconds * 1000);
     const expiresAt = new Date(
@@ -713,27 +711,51 @@ export class AuthService {
       throw AppException.unauthorized(ErrorCode.SESSION_EXPIRED, "Session has expired");
     }
 
+    const sessionId = randomUUID();
     const secret = randomToken(48);
-    const session = await this.prisma.refreshSession.create({
-      data: {
-        userId: params.userId,
-        familyId: params.familyId ?? randomUUID(),
-        tokenHash: sha256Hex(secret),
-        userAgent: params.meta.userAgent ?? null,
-        ipAddress: params.meta.ipAddress ?? null,
-        expiresAt,
-        absoluteExpiresAt,
-      },
-    });
-    const access = await this.signAccessToken(params.userId, params.role, session.id);
+    const access = await this.signAccessToken(params.userId, params.role, sessionId);
     const maxAgeSeconds = Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
     return {
+      sessionId,
+      familyId: params.familyId ?? randomUUID(),
+      tokenHash: sha256Hex(secret),
+      refreshToken: `${sessionId}.${secret}`,
+      expiresAt,
+      absoluteExpiresAt,
       accessToken: access.token,
-      refreshToken: `${session.id}.${secret}`,
-      sessionId: session.id,
       accessTokenExpiresAt: access.expiresAt,
       accessMaxAgeSeconds: maxAgeSeconds,
       refreshMaxAgeSeconds: maxAgeSeconds,
+    };
+  }
+
+  private async createAuthTokens(params: {
+    userId: string;
+    role: Role;
+    meta: SessionMeta;
+    familyId?: string;
+    absoluteExpiresAt?: Date;
+  }): Promise<AuthTokens> {
+    const prepared = await this.prepareSession(params);
+    await this.prisma.refreshSession.create({
+      data: {
+        id: prepared.sessionId,
+        userId: params.userId,
+        familyId: prepared.familyId,
+        tokenHash: prepared.tokenHash,
+        userAgent: params.meta.userAgent ?? null,
+        ipAddress: params.meta.ipAddress ?? null,
+        expiresAt: prepared.expiresAt,
+        absoluteExpiresAt: prepared.absoluteExpiresAt,
+      },
+    });
+    return {
+      accessToken: prepared.accessToken,
+      refreshToken: prepared.refreshToken,
+      sessionId: prepared.sessionId,
+      accessTokenExpiresAt: prepared.accessTokenExpiresAt,
+      accessMaxAgeSeconds: prepared.accessMaxAgeSeconds,
+      refreshMaxAgeSeconds: prepared.refreshMaxAgeSeconds,
     };
   }
 
@@ -964,8 +986,4 @@ function addSeconds(date: Date, seconds: number): Date {
 
 function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60 * 1000);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

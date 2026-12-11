@@ -9,6 +9,13 @@ import {
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 const ENCRYPTION_KEY_LENGTH = 32;
+const BASE64_KEY_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+const BASE64_KEY_UNPADDED_LENGTH = 43;
+
+export interface Aes256Keyring {
+  readonly primary: string;
+  readonly keys: readonly string[];
+}
 
 export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -46,6 +53,58 @@ export function safeEqualHex(leftHex: string, rightHex: string): boolean {
     return false;
   }
   return timingSafeEqual(leftBuffer, rightBuffer);
+}
+
+export function isValidAes256Base64Key(value: string): boolean {
+  const unpadded = value.replace(/=+$/, "");
+  if (
+    !BASE64_KEY_PATTERN.test(value) ||
+    unpadded.length !== BASE64_KEY_UNPADDED_LENGTH ||
+    (value.length !== unpadded.length && value.length !== unpadded.length + 1) ||
+    (value.length > unpadded.length && !value.endsWith("="))
+  ) {
+    return false;
+  }
+  return Buffer.from(value, "base64").length === ENCRYPTION_KEY_LENGTH;
+}
+
+export function parseAes256PreviousKeys(raw: string | undefined): string[] {
+  if (!raw?.trim()) {
+    return [];
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Previous encryption keys must be a JSON object");
+  }
+  const keys: string[] = [];
+  for (const [id, value] of Object.entries(parsed)) {
+    if (!id || typeof value !== "string" || !isValidAes256Base64Key(value)) {
+      throw new Error(`Previous encryption key "${id}" must be base64 for exactly 32 bytes`);
+    }
+    keys.push(value);
+  }
+  return [...new Set(keys)];
+}
+
+export function buildAes256Keyring(primary: string, previousKeysRaw?: string): Aes256Keyring {
+  if (!isValidAes256Base64Key(primary)) {
+    throw new Error("Primary encryption key must be base64 for exactly 32 bytes");
+  }
+  return {
+    primary,
+    keys: [primary, ...parseAes256PreviousKeys(previousKeysRaw)],
+  };
+}
+
+export function decryptAesGcmWithKeyring(payload: string, keyring: Aes256Keyring): string {
+  for (const key of keyring.keys) {
+    try {
+      return decryptAesGcm(payload, key);
+    } catch {
+      // Try the next explicitly configured key.
+    }
+  }
+  throw new Error("Unable to decrypt data with the configured encryption keys");
 }
 
 export function encryptAesGcm(plaintext: string, base64Key: string): string {

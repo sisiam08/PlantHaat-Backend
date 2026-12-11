@@ -11,13 +11,18 @@ import type { MailService } from "../mail/mail.service";
 import type { SettingsService } from "../settings/settings.service";
 import { AuthService } from "./auth.service";
 
+const dataEncryptionKey = Buffer.alloc(32, 1).toString("base64");
 const config = {
   values: {
     REFRESH_TTL_DAYS: 30,
     JWT_ACCESS_TTL: 900,
     REFRESH_REUSE_GRACE_SECONDS: 20,
-    DATA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+    DATA_ENCRYPTION_KEY: dataEncryptionKey,
     APP_URL: "http://localhost:3000",
+  },
+  dataEncryptionKeyring: {
+    primary: dataEncryptionKey,
+    keys: [dataEncryptionKey],
   },
   isProduction: false,
   isTest: true,
@@ -331,7 +336,7 @@ describe("AuthService", () => {
       const result = await service.login({ email: "a@b.com", password: "CorrectPass1" }, {});
 
       expect(result.tokens.accessToken).toBe("signed-access-token");
-      expect(result.tokens.refreshToken).toContain("s1.");
+      expect(result.tokens.refreshToken).toMatch(/^[0-9a-f-]{36}\./i);
       const resetArg = prisma.user.update.mock.calls[0][0] as {
         data: { failedLoginCount: number; lockedUntil: null };
       };
@@ -405,8 +410,200 @@ describe("AuthService", () => {
       const result = await service.refresh("s1.secret", {});
 
       expect(result.accessToken).toBe("signed-access-token");
-      expect(result.refreshToken).toContain("s2.");
-      expect(prisma.refreshSession.create).toHaveBeenCalled();
+      expect(result.refreshToken).toMatch(/^[0-9a-f-]{36}\./i);
+      expect(prisma.refreshSession.create).toHaveBeenCalledTimes(1);
+      expect(prisma.refreshSession.update).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalled();
+    });
+
+    it("uses database coordination so concurrent refreshes share one successor", async () => {
+      const prisma = createPrismaMock();
+      const oldHash = sha256Hex("secret");
+      const state: {
+        session: Record<string, unknown>;
+        successor: Record<string, unknown> | null;
+      } = {
+        session: {
+          id: "s1",
+          familyId: "f1",
+          tokenHash: oldHash,
+          expiresAt: future,
+          absoluteExpiresAt: future,
+          rotatedAt: null,
+          revokedAt: null,
+          user: activeUser,
+        },
+        successor: null,
+      };
+      let transactionQueue = Promise.resolve();
+
+      prisma.$transaction.mockImplementation(async (op) => {
+        if (typeof op !== "function") {
+          return Promise.all(op as Promise<unknown>[]);
+        }
+        const run = transactionQueue.then(() => (op as (tx: unknown) => unknown)(prisma));
+        transactionQueue = run.then(
+          () => undefined,
+          () => undefined,
+        );
+        return run;
+      });
+      prisma.refreshSession.findUnique.mockImplementation(async (args: unknown) => {
+        const id = (args as { where: { id: string } }).where.id;
+        if (id === "s1") return state.session;
+        if (id === state.successor?.id) return state.successor;
+        return null;
+      });
+      prisma.refreshSession.updateMany.mockImplementation(async (args: unknown) => {
+        const data = (args as { data: Record<string, unknown> }).data;
+        const session = state.session as {
+          rotatedAt?: Date | null;
+          revokedAt?: Date | null;
+        };
+        if (session.rotatedAt || session.revokedAt) {
+          return { count: 0 };
+        }
+        state.session = { ...state.session, ...data };
+        return { count: 1 };
+      });
+      prisma.refreshSession.create.mockImplementation(async (args: unknown) => {
+        const data = (args as { data: Record<string, unknown> }).data;
+        state.successor = { ...data, revokedAt: null };
+        return data;
+      });
+      prisma.refreshSession.update.mockImplementation(async (args: unknown) => {
+        const data = (args as { data: Record<string, unknown> }).data;
+        state.session = { ...state.session, ...data };
+        return state.session;
+      });
+
+      const service = createService(prisma);
+      const [first, second] = await Promise.all([
+        service.refresh("s1.secret", {}),
+        service.refresh("s1.secret", {}),
+      ]);
+
+      expect(first.refreshToken).toMatch(/^[0-9a-f-]{36}\./i);
+      expect(second.refreshToken).toBe(first.refreshToken);
+      expect(prisma.refreshSession.create).toHaveBeenCalledTimes(1);
+      expect(prisma.refreshSession.update).toHaveBeenCalledTimes(1);
+      expect(prisma.refreshSession.updateMany).toHaveBeenCalledTimes(2);
+    });
+
+    it("never returns access-only success for a rotated row without successor metadata", async () => {
+      const prisma = createPrismaMock();
+      prisma.refreshSession.findUnique
+        .mockResolvedValueOnce({
+          id: "s1",
+          familyId: "f1",
+          tokenHash: sha256Hex("secret"),
+          expiresAt: future,
+          absoluteExpiresAt: future,
+          rotatedAt: null,
+          revokedAt: null,
+          user: activeUser,
+        })
+        .mockResolvedValueOnce({
+          revokedAt: null,
+          rotatedAt: new Date(),
+          replacedById: null,
+          successorTokenEncrypted: null,
+          successorGraceExpiresAt: null,
+        });
+      prisma.refreshSession.updateMany.mockResolvedValue({ count: 0 });
+      const service = createService(prisma);
+
+      await expect(service.refresh("s1.secret", {})).rejects.toMatchObject({
+        code: ErrorCode.SESSION_EXPIRED,
+      });
+      expect(prisma.refreshSession.create).not.toHaveBeenCalled();
+    });
+
+    it("does not update the old row when successor creation fails", async () => {
+      const prisma = createPrismaMock();
+      prisma.refreshSession.findUnique.mockResolvedValue({
+        id: "s1",
+        familyId: "f1",
+        tokenHash: sha256Hex("secret"),
+        expiresAt: future,
+        absoluteExpiresAt: future,
+        rotatedAt: null,
+        revokedAt: null,
+        user: activeUser,
+      });
+      prisma.refreshSession.updateMany.mockResolvedValue({ count: 1 });
+      prisma.refreshSession.create.mockRejectedValue(new Error("successor write failed"));
+      const service = createService(prisma);
+
+      await expect(service.refresh("s1.secret", {})).rejects.toThrow("successor write failed");
+      expect(prisma.refreshSession.update).not.toHaveBeenCalled();
+    });
+
+    it("does not mutate the old row when encryption configuration fails", async () => {
+      const prisma = createPrismaMock();
+      prisma.refreshSession.findUnique.mockResolvedValue({
+        id: "s1",
+        familyId: "f1",
+        tokenHash: sha256Hex("secret"),
+        expiresAt: future,
+        absoluteExpiresAt: future,
+        rotatedAt: null,
+        revokedAt: null,
+        user: activeUser,
+      });
+      const invalidConfig = {
+        ...config,
+        dataEncryptionKeyring: {
+          primary: "not-a-32-byte-key",
+          keys: ["not-a-32-byte-key"],
+        },
+      } as unknown as AppConfigService;
+      const service = new AuthService(
+        prisma as unknown as PrismaService,
+        invalidConfig,
+        accessTokenMock,
+        { queue: jest.fn() } as unknown as MailService,
+        { emit: jest.fn() } as unknown as EventEmitter2,
+        settingsMock,
+      );
+
+      await expect(service.refresh("s1.secret", {})).rejects.toThrow(/32 bytes/);
+      expect(prisma.refreshSession.updateMany).not.toHaveBeenCalled();
+      expect(prisma.refreshSession.create).not.toHaveBeenCalled();
+      expect(prisma.refreshSession.update).not.toHaveBeenCalled();
+    });
+
+    it("returns a retryable conflict instead of revoking a valid family on an uncommitted race", async () => {
+      const prisma = createPrismaMock();
+      prisma.refreshSession.findUnique
+        .mockResolvedValueOnce({
+          id: "s1",
+          familyId: "f1",
+          tokenHash: sha256Hex("secret"),
+          expiresAt: future,
+          absoluteExpiresAt: future,
+          rotatedAt: null,
+          revokedAt: null,
+          user: activeUser,
+        })
+        .mockResolvedValueOnce({
+          revokedAt: null,
+          rotatedAt: null,
+          replacedById: null,
+          successorTokenEncrypted: null,
+          successorGraceExpiresAt: null,
+        });
+      prisma.refreshSession.updateMany.mockResolvedValue({ count: 0 });
+      const service = createService(prisma);
+
+      await expect(service.refresh("s1.secret", {})).rejects.toMatchObject({
+        code: ErrorCode.CONFLICT,
+      });
+      expect(prisma.refreshSession.updateMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ revokedReason: "REUSE_DETECTED" }),
+        }),
+      );
     });
 
     it("returns the same successor within the grace window", async () => {

@@ -53,10 +53,12 @@ API cookies:
 Both are httpOnly and `SameSite=Lax`; `Secure` is set in production. Bearer access tokens
 are also accepted. Roles are `CUSTOMER`, `SELLER`, `ADMIN`.
 
-Refresh rotation is backend-authoritative. A rotated session stores an encrypted successor
-token and bounded grace window, so parallel clients can receive the same successor. Reuse
-outside grace revokes the session family. Refresh failures clear cookies only for definitive
-401/403 outcomes, not for 429 or 5xx responses.
+Refresh rotation is backend-authoritative. The old-row claim, successor creation, and
+encrypted successor/grace metadata commit in one transaction, so parallel clients can receive
+the same successor without an access-only partial result. Reuse outside grace revokes the
+session family. A rare uncommitted-state conflict returns `409 CONFLICT` and may be retried.
+Refresh failures clear cookies only for definitive 401/403 outcomes, not for 409, 429 or 5xx
+responses.
 
 Seller operational routes require an approved seller profile and an active shop through
 `SellerApprovedGuard`. Admin users cannot purchase through customer routes.

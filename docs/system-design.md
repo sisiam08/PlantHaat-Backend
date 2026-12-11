@@ -79,9 +79,11 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
 - Cookies are httpOnly, `SameSite=Lax`, with `Secure` in production.
 - Session policy comes from settings: access 15 minutes; customer sliding/absolute 30/90
   days; seller 14/60; admin 7/30; rotation grace 30 seconds with a 5-second protocol floor.
-- Refresh rotation is atomic and family-based. The winning rotation stores an AES-GCM
-  encrypted successor token and grace deadline; parallel callers within grace receive the
-  same successor. Reuse outside grace revokes the family.
+- Refresh rotation is family-based and transactionally atomic. A conditional claim of the old
+  row, successor creation, and the encrypted successor/grace metadata write commit together in
+  one Prisma transaction. Parallel callers that lose the claim receive the committed successor
+  inside grace. A rotated row without valid successor metadata is never returned as an
+  access-only success; it ends the session. Reuse outside grace revokes the family.
 - Logout revokes a family; logout-all, password reset/change and account suspension revoke
   all sessions.
 - Email-verification and password-reset tokens are random, SHA-256 hashed at rest, and
@@ -348,7 +350,12 @@ Operational notes:
   connections and tests, then remove the previous key. Never store this key with the database
   backup. If lost, courier credentials must be reconnected.
 - `DATA_ENCRYPTION_KEY` encrypts payout account numbers and the bounded refresh successor.
-  Re-encrypt with a planned procedure and keep the old key available during migration. A
+  It must be standard base64 for exactly 32 bytes and is validated at startup. Encryption
+  always uses the primary key. Optional `DATA_ENCRYPTION_PREVIOUS_KEYS` is a JSON object of
+  key ID to base64 32-byte keys for decrypt-only compatibility during rotation. Decryption
+  tries the primary key, then explicitly configured previous keys; there is no plaintext
+  fallback. Rotate by adding the old key to the previous-key map, restarting and verifying,
+  re-encrypting stored values with the primary key, then removing the previous key. A
   successor that cannot be decrypted ends the affected session with `SESSION_EXPIRED`.
 - `check-secrets.mjs` runs in lint and scans tracked files only. It is not a substitute for
   rotation or for keeping ignored environment files out of commits.

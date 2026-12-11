@@ -6,7 +6,7 @@ const base = {
   API_URL: "https://api.planthaat.example.com",
   CORS_ORIGINS: "https://planthaat.example.com",
   JWT_ACCESS_SECRET: "a".repeat(32),
-  DATA_ENCRYPTION_KEY: "k".repeat(32),
+  DATA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
   COURIER_SECRET_ENC_KEY: Buffer.alloc(32, 7).toString("base64"),
   PUBLIC_API_BASE_URL: "https://api.planthaat.example.com",
   ADMIN_EMAIL: "owner@planthaat.example.com",
@@ -313,6 +313,66 @@ describe("realtime env validation", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.REALTIME_PUBLIC_URL).toBe("https://api.planthaat.example.com");
+    }
+  });
+});
+
+describe("data encryption env validation", () => {
+  const validKey = Buffer.alloc(32, 3).toString("base64");
+  const previousKey = Buffer.alloc(32, 4).toString("base64");
+
+  it("accepts a valid primary key and previous-key map", () => {
+    const result = parsed({
+      DATA_ENCRYPTION_KEY: validKey,
+      DATA_ENCRYPTION_PREVIOUS_KEYS: JSON.stringify({ v1: previousKey }),
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects invalid base64", () => {
+    const result = parsed({ DATA_ENCRYPTION_KEY: "!".repeat(44) });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((issue) => issue.path.includes("DATA_ENCRYPTION_KEY"))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("rejects a base64 key with the wrong decoded length", () => {
+    const result = parsed({
+      DATA_ENCRYPTION_KEY: Buffer.alloc(31, 1).toString("base64"),
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((issue) => issue.path.includes("DATA_ENCRYPTION_KEY"))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("rejects a missing production key", () => {
+    const result = envSchema.safeParse({
+      ...productionBaseline(),
+      DATA_ENCRYPTION_KEY: undefined,
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.some((issue) => issue.path.includes("DATA_ENCRYPTION_KEY"))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("rejects malformed previous keys", () => {
+    const result = parsed({
+      DATA_ENCRYPTION_PREVIOUS_KEYS: JSON.stringify({ v1: "k".repeat(32) }),
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(
+        result.error.issues.some((issue) => issue.path.includes("DATA_ENCRYPTION_PREVIOUS_KEYS")),
+      ).toBe(true);
     }
   });
 });

@@ -6,7 +6,7 @@ import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
 import type { AuthenticatedUser } from "../../common/types/authenticated-user";
 import type { RequestMeta } from "../../common/utils/request-meta";
-import { decryptAesGcm, encryptAesGcm } from "../../common/utils/crypto";
+import { decryptAesGcmWithKeyring, encryptAesGcm } from "../../common/utils/crypto";
 import { generatePayoutNumber } from "../../common/utils/order-number";
 import { normalizeBdPhone } from "../../common/utils/phone";
 import { payoutDestinationError } from "../../common/validators/payout-destination";
@@ -51,7 +51,7 @@ export class WalletService {
   ) {}
 
   private encryptionKey(): string {
-    return this.config.values.DATA_ENCRYPTION_KEY;
+    return this.config.dataEncryptionKeyring.primary;
   }
 
   async wallet(userId: string) {
@@ -145,7 +145,10 @@ export class WalletService {
     });
     const masked = maskAccount(dto.method, number);
     if (existing) {
-      const currentNumber = decryptAesGcm(existing.accountNumberEnc, this.encryptionKey());
+      const currentNumber = decryptAesGcmWithKeyring(
+        existing.accountNumberEnc,
+        this.config.dataEncryptionKeyring,
+      );
       const cooldownHours = await this.settings.getNumber("payout.cooldownHours");
       const changed =
         currentNumber !== number ||
@@ -248,7 +251,10 @@ export class WalletService {
         "Add a payout profile before requesting a withdrawal",
       );
     }
-    const storedNumber = decryptAesGcm(account.accountNumberEnc, this.encryptionKey());
+    const storedNumber = decryptAesGcmWithKeyring(
+      account.accountNumberEnc,
+      this.config.dataEncryptionKeyring,
+    );
     const invalidDestination = payoutDestinationError(account.method, storedNumber);
     if (invalidDestination) {
       throw AppException.unprocessable(
@@ -455,7 +461,10 @@ export class WalletService {
         "No payout account is available for this withdrawal",
       );
     }
-    const accountNumber = decryptAesGcm(account.accountNumberEnc, this.encryptionKey());
+    const accountNumber = decryptAesGcmWithKeyring(
+      account.accountNumberEnc,
+      this.config.dataEncryptionKeyring,
+    );
     await this.audit.record({
       actorId: actor.id,
       actorRole: actor.role,

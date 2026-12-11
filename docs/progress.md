@@ -3367,3 +3367,11 @@ Redesign Aâ€“G; cart/checkout fixes; Settings registry + admin Settings UI 
 
 - Added `test/admin-bulk-cancel-refunds.e2e-spec.ts` covering multi-item online-paid cancellation, line-total refunds, completed/active refund protection, idempotent repeat, and the item-less legacy fallback.
 - Results: 3/3 admin bulk-cancel tests passed. Backend typecheck/lint/DB guards passed after the addition.
+
+## 2026-12-10 Atomic refresh rotation and encryption keyring
+
+- AUTH-1 fixed: successor credentials, token hash, access token, encrypted successor, and grace deadline are prepared before mutation. A single Prisma transaction conditionally claims the old row, creates the successor, and stores the successor metadata. Failures roll back the claim instead of leaving a partial rotation.
+- Concurrent refresh callers serialize on the database row claim and return the committed successor within grace. The old access-only fallback for a rotated row without successor metadata was removed; such a row now ends the session. Use outside grace still revokes the family.
+- AUTH-2 fixed: `DATA_ENCRYPTION_KEY` is validated at startup as base64 for exactly 32 bytes. Optional `DATA_ENCRYPTION_PREVIOUS_KEYS` supports decrypt-only previous keys while encryption always uses the primary key. Payout-account and refresh-successor reads use the same keyring helper. Existing ciphertext format is unchanged.
+- Tests: backend typecheck passed; targeted auth/crypto/env unit suites 4 suites / 71 tests passed. A disposable local PostgreSQL 18 cluster was initialized on a nonstandard port, migrated to all 49 migrations, and used for 6 real rollback/concurrency scenarios: successful rotation, insert failure, successor-write failure, five independent callers, callers during the winner commit, and outside-grace reuse. All 6 passed. The cluster was stopped and deleted; no shared, development or production database was touched.
+- No production database, secret, migration, deployment or push was touched.
