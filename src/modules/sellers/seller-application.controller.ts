@@ -32,10 +32,18 @@ import { UpdateShopStepDto } from "./dto/update-shop-step.dto";
 import { SellersService } from "./sellers.service";
 
 @ApiTags("Seller onboarding")
-@Roles(Role.SELLER)
+@Roles(Role.CUSTOMER, Role.SELLER)
 @Controller("seller")
 export class SellerApplicationController {
   constructor(private readonly sellersService: SellersService) {}
+
+  @Post("application/start")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Start or resume a seller application for the current account" })
+  @ApiEnvelopeResponse(SellerApplicationDto)
+  startApplication(@CurrentUser("id") userId: string) {
+    return this.sellersService.startApplication(userId);
+  }
 
   @Get("application")
   @ApiOperation({ summary: "Get the seller application" })

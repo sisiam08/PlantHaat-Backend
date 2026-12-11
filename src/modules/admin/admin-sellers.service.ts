@@ -102,7 +102,7 @@ export class AdminSellersService {
   async approve(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const profile = await this.getOrThrow(id);
     const now = new Date();
-    await this.prisma.$transaction([
+    const operations: Prisma.PrismaPromise<unknown>[] = [
       this.prisma.sellerProfile.update({
         where: { id },
         data: {
@@ -117,7 +117,18 @@ export class AdminSellersService {
         where: { sellerProfileId: id },
         data: { status: "ACTIVE", approvedAt: now, suspendedAt: null, suspensionReason: null },
       }),
-    ]);
+    ];
+    // Upgrade the applicant's existing account in the same transaction, but
+    // never demote an administrator who happens to own a seller profile.
+    if (profile.user?.role !== "ADMIN") {
+      operations.push(
+        this.prisma.user.update({
+          where: { id: profile.userId },
+          data: { role: "SELLER" },
+        }),
+      );
+    }
+    await this.prisma.$transaction(operations);
     await this.audit.record({
       actorId: actor.id,
       actorRole: actor.role,
@@ -423,7 +434,13 @@ export class AdminSellersService {
   private async getOrThrow(id: string) {
     const profile = await this.prisma.sellerProfile.findUnique({
       where: { id },
-      select: { id: true, userId: true, status: true, businessName: true },
+      select: {
+        id: true,
+        userId: true,
+        status: true,
+        businessName: true,
+        user: { select: { role: true } },
+      },
     });
     if (!profile) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Seller not found");

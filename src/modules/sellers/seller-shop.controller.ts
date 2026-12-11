@@ -39,7 +39,8 @@ export class SellerShopController {
   ) {}
 
   @Get("shop")
-  @ApiOperation({ summary: "Get the seller's shop" })
+  @Roles(Role.CUSTOMER, Role.SELLER)
+  @ApiOperation({ summary: "Get the seller's shop (including an application draft)" })
   @ApiEnvelopeResponse(SellerShopDto)
   getShop(@CurrentUser("id") userId: string) {
     return this.shopsService.getForSeller(userId);

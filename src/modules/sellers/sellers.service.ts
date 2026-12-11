@@ -32,6 +32,46 @@ export class SellersService {
     private readonly settings: SettingsService,
   ) {}
 
+  async startApplication(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, name: true, email: true, phone: true, role: true },
+    });
+    if (!user) {
+      throw AppException.unauthorized(ErrorCode.UNAUTHENTICATED, "Authentication required");
+    }
+    if (user.role === "ADMIN") {
+      throw AppException.forbidden(
+        ErrorCode.FORBIDDEN_ROLE,
+        "Admin accounts cannot apply to become sellers",
+      );
+    }
+
+    const existing = await this.prisma.sellerProfile.findUnique({ where: { userId } });
+    if (existing) {
+      return this.getApplication(userId);
+    }
+
+    try {
+      await this.prisma.sellerProfile.create({
+        data: {
+          userId,
+          businessName: user.name.trim() || user.email,
+          contactPhone: user.phone ?? "",
+          sellerType: "NURSERY",
+          businessAddress: "",
+          status: "DRAFT",
+        },
+      });
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "P2002") {
+        throw error;
+      }
+    }
+
+    return this.getApplication(userId);
+  }
+
   async getApplication(userId: string) {
     const profile = await this.sellerContext.requireProfile(userId);
     const applicant = await this.prisma.user.findUnique({
@@ -110,6 +150,7 @@ export class SellersService {
   async updateApplication(userId: string, dto: UpdateApplicationDto) {
     await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     const data: Prisma.SellerProfileUpdateInput = {};
     if (dto.sellerType !== undefined) data.sellerType = dto.sellerType;
     if (dto.contactPhone !== undefined) data.contactPhone = this.normalizePhone(dto.contactPhone);
@@ -123,6 +164,7 @@ export class SellersService {
   async updatePersonal(userId: string, dto: UpdatePersonalStepDto) {
     await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     await this.prisma.$transaction(async (tx) => {
       if (dto.fullName !== undefined) {
         await tx.user.update({
@@ -148,6 +190,7 @@ export class SellersService {
     await this.requireVerifiedEmail(userId);
     await this.assertPreviousStep(userId, "shop");
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     const existing = profile.shops[0];
     if (!existing && !dto.shopName) {
       throw AppException.unprocessable(
@@ -234,6 +277,7 @@ export class SellersService {
     await this.requireVerifiedEmail(userId);
     await this.assertPreviousStep(userId, "payout");
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     await this.prisma.sellerProfile.update({
       where: { id: profile.id },
       data: { payoutAcknowledgedAt: new Date() },
@@ -251,6 +295,53 @@ export class SellersService {
         ErrorCode.EMAIL_NOT_VERIFIED,
         "Verify your email before continuing with onboarding",
         { step: "email" },
+      );
+    }
+  }
+
+  /**
+   * Onboarding details are only editable while the application is a draft or
+   * was rejected (so the applicant can correct it). Pending, approved and
+   * suspended applications are locked; approved sellers use the shop, payout
+   * and wallet endpoints instead.
+   */
+  private assertApplicationEditable(profile: { status: string }): void {
+    if (profile.status === "PENDING") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Your application is under review and cannot be edited",
+      );
+    }
+    if (profile.status === "APPROVED") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Approved sellers cannot change onboarding details",
+      );
+    }
+    if (profile.status === "SUSPENDED") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Suspended seller accounts cannot change onboarding details",
+      );
+    }
+  }
+
+  /**
+   * Payout accounts can be added/removed during onboarding (draft or rejected)
+   * and by approved sellers from the wallet. A pending application is under
+   * review and a suspended account is on hold, so both are locked.
+   */
+  private assertPayoutAccountsManageable(profile: { status: string }): void {
+    if (profile.status === "PENDING") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Your application is under review and payout accounts cannot be changed",
+      );
+    }
+    if (profile.status === "SUSPENDED") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Suspended seller accounts cannot change payout accounts",
       );
     }
   }
@@ -273,6 +364,7 @@ export class SellersService {
   async updateOnboarding(userId: string, dto: UpdateOnboardingDto) {
     await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     const existing = profile.shops[0];
     if (!existing && !dto.shopName) {
       throw AppException.unprocessable(
@@ -367,12 +459,7 @@ export class SellersService {
     await this.requireVerifiedEmail(userId);
     await this.assertPreviousStep(userId, "documents");
     const profile = await this.sellerContext.requireProfile(userId);
-    if (profile.status === "APPROVED") {
-      throw AppException.conflict(
-        ErrorCode.CONFLICT,
-        "Approved sellers cannot change onboarding documents",
-      );
-    }
+    this.assertApplicationEditable(profile);
     return this.prisma.sellerDocument.create({
       data: { sellerProfileId: profile.id, type: dto.type, fileKey: dto.fileKey },
     });
@@ -382,6 +469,7 @@ export class SellersService {
     await this.requireVerifiedEmail(userId);
     await this.assertPreviousStep(userId, "documents");
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertApplicationEditable(profile);
     const document = await this.prisma.sellerDocument.findFirst({
       where: { id: documentId, sellerProfileId: profile.id },
       select: { id: true },
@@ -470,6 +558,7 @@ export class SellersService {
   async createPayoutAccount(userId: string, dto: CreatePayoutAccountDto) {
     await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertPayoutAccountsManageable(profile);
     // Approved sellers manage payout accounts from their wallet; the ordered
     // onboarding gate only applies while the application is still in progress.
     if (profile.status !== "APPROVED") {
@@ -521,6 +610,7 @@ export class SellersService {
   async removePayoutAccount(userId: string, accountId: string): Promise<void> {
     await this.requireVerifiedEmail(userId);
     const profile = await this.sellerContext.requireProfile(userId);
+    this.assertPayoutAccountsManageable(profile);
     const account = await this.prisma.sellerPayoutAccount.findFirst({
       where: { id: accountId, sellerProfileId: profile.id },
       select: { id: true },

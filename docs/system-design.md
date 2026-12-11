@@ -99,20 +99,26 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
 ## 4. Catalog, Sellers, Inventory
 
 - `Category.productKind` may be null (“not set”) or an explicit kind including `GENERIC`.
-- The product-kind registry is the source of truth for kind-specific fields, validation,
-  required attributes and public field metadata.
+- The product-kind registry is the source of truth for kind-specific fields, validation and
+  public field metadata. Kind-specific detail fields are optional; only a name, category,
+  priced variant and the publish-time image/active-variant checks are essential. Every kind
+  also accepts an optional common `attributes.additionalInfo` text for storefront display.
 - Category changes propagate kinds only to descendants/products still carrying the old
   default; deletion is blocked while children or products exist.
-- Seller registration creates a user and draft profile. Onboarding covers email verification,
-  personal details, shop, documents, payout acknowledgment and submission.
-- Admin approval activates the seller and shops atomically. Suspension can bulk-cancel open
-  orders.
+- Seller registration creates a user and draft profile. An existing authenticated customer can
+  start the same application through `POST /seller/application/start`; the unique
+  `SellerProfile.userId` guarantees one application per account. Onboarding covers email
+  verification, personal details, shop, documents, payout acknowledgment and submission.
+- Admin approval activates the seller, shop and same user account atomically by upgrading the
+  user to `SELLER`. Customer-facing routes accept both `CUSTOMER` and `SELLER`, so approved
+  sellers retain shopping. Suspension can bulk-cancel open orders.
 - Shops must have at least one payment method and valid delivery configuration. Pickup
   district/thana membership is validated.
 - Public visibility requires an active shop, approved seller, no dues hiding, and vacation
   rules satisfied.
-- Product activation requires at least one active variant, image, valid kind attributes, and
-  an active courier connection when required. Auto-approval follows `product.autoApprove`.
+- Product activation requires at least one active variant, an image, a valid category/name and
+  an active courier connection when required. Kind-specific detail fields are optional.
+  Auto-approval follows `product.autoApprove`.
 - Stock changes use guarded atomic updates; stock never goes negative. Inventory logs,
   aggregate recomputation and low-stock notifications accompany changes.
 - Checkout decrements stock and records inventory events transactionally; cancellation,

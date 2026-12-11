@@ -120,11 +120,24 @@ describe("validateAttributes", () => {
     expect(volume.value.netWeightMl).toBe(1500);
   });
 
-  it("reports required fields only for the requested scope", () => {
-    expect(missingRequiredAttributes("PLANT", "product", {}, {})).toEqual(
-      expect.arrayContaining(["plantType", "light", "watering", "difficulty", "careInstructions", "petSafe", "soldWithPot"]),
-    );
-    expect(missingRequiredAttributes("PLANT", "product", { soldWithPot: false }, { soldWithPot: false })).not.toContain("potMaterial");
-    expect(missingRequiredAttributes("CONTAINER", "variant", { material: "PLASTIC" }, {})).toEqual(["colour"]);
+  it("treats every kind-specific detail field as optional", () => {
+    for (const kind of PRODUCT_KINDS) {
+      expect(PRODUCT_KIND_REGISTRY[kind].fields.filter((field) => field.required)).toEqual([]);
+      expect(missingRequiredAttributes(kind, "product", {}, {})).toEqual([]);
+      expect(missingRequiredAttributes(kind, "variant", {}, {})).toEqual([]);
+    }
+  });
+
+  it("accepts common Additional Information for every kind", () => {
+    for (const kind of PRODUCT_KINDS) {
+      const { value, issues } = validateAttributes(
+        kind,
+        "product",
+        { additionalInfo: "Keep away from direct afternoon sun." },
+        {},
+      );
+      expect(issues).toEqual([]);
+      expect(value.additionalInfo).toBe("Keep away from direct afternoon sun.");
+    }
   });
 });

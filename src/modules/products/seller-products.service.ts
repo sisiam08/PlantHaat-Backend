@@ -165,16 +165,16 @@ export class SellerProductsService {
     const categoryKind = category.productKind;
     const kind = categoryKind ?? "GENERIC";
     const suppliedAttributes = dto.attributes ?? {};
-    if (categoryKind === null && Object.keys(suppliedAttributes).length > 0) {
+    const categorySpecificKeys = Object.keys(suppliedAttributes).filter(
+      (key) => key !== "additionalInfo",
+    );
+    if (categoryKind === null && categorySpecificKeys.length > 0) {
       throw AppException.badRequest(
         ErrorCode.VALIDATION_FAILED,
         "This category has no product type yet; ask the admin",
       );
     }
-    const attributes =
-      categoryKind === null
-        ? {}
-        : this.validateProductAttributes(categoryKind, dto.attributes);
+    const attributes = this.validateProductAttributes(kind, dto.attributes);
 
     // The one-form editor sends variants and images in the same request and
     // expects the product to be complete afterwards. The legacy granular path
@@ -212,7 +212,7 @@ export class SellerProductsService {
           name: dto.name.trim(),
           nameBn: dto.nameBn ?? null,
           scientificName: dto.scientificName ?? null,
-          description: dto.description,
+          description: dto.description?.trim() ?? "",
           careInstructions: dto.careInstructions ?? null,
           lightRequirement: dto.lightRequirement ?? null,
           wateringFrequency: dto.wateringFrequency ?? null,
@@ -293,18 +293,22 @@ export class SellerProductsService {
 
     let attributes: Record<string, unknown> | undefined;
     if (dto.attributes !== undefined) {
-      if (categoryUnset && Object.keys(dto.attributes).length > 0) {
+      const categorySpecificKeys = Object.keys(dto.attributes).filter(
+        (key) => key !== "additionalInfo",
+      );
+      if (categoryUnset && categorySpecificKeys.length > 0) {
         throw AppException.badRequest(
           ErrorCode.VALIDATION_FAILED,
           "This category has no product type yet; ask the admin",
         );
       }
-      attributes = categoryUnset
-        ? {}
-        : this.validateProductAttributes(nextKind, dto.attributes);
+      attributes = this.validateProductAttributes(nextKind, dto.attributes);
     } else if (kindChanged) {
       // Fields of the old kind no longer apply.
-      attributes = {};
+      const previous = asAttributes(product.attributes);
+      const additionalInfo =
+        typeof previous.additionalInfo === "string" ? previous.additionalInfo : undefined;
+      attributes = additionalInfo ? { additionalInfo } : {};
     }
     const effectiveAttributes = attributes ?? asAttributes(product.attributes);
 
@@ -351,7 +355,7 @@ export class SellerProductsService {
     if (dto.name !== undefined) data.name = dto.name.trim();
     if (dto.nameBn !== undefined) data.nameBn = dto.nameBn;
     if (dto.scientificName !== undefined) data.scientificName = dto.scientificName;
-    if (dto.description !== undefined) data.description = dto.description;
+    if (dto.description !== undefined) data.description = dto.description.trim();
     if (dto.careInstructions !== undefined) data.careInstructions = dto.careInstructions;
     if (dto.lightRequirement !== undefined) data.lightRequirement = dto.lightRequirement;
     if (dto.wateringFrequency !== undefined) data.wateringFrequency = dto.wateringFrequency;

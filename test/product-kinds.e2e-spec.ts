@@ -156,13 +156,13 @@ describe("Product kinds (e2e)", () => {
     expect(activated.body.data.status).toBe("ACTIVE");
   });
 
-  it("blocks activation while required kind fields are missing", async () => {
+  it("activates without any kind-specific product details", async () => {
     const { agent } = await approvedSeller();
     const plant = await category("PLANT");
     const created = await agent
       .post(`${API}/seller/products`)
       .set("Origin", ORIGIN)
-      .send({ categoryId: plant.id, name: "Draft Plant", description: "No details yet." })
+      .send({ categoryId: plant.id, name: "Minimal Plant" })
       .expect(201);
     const productId = created.body.data.id as string;
     await agent
@@ -171,9 +171,11 @@ describe("Product kinds (e2e)", () => {
       .send({ name: "Standard", price: 100, stockQty: 1 })
       .expect(201);
 
-    const blocked = await addImageAndActivate(agent, productId);
-    expect(blocked.status).toBe(400);
-    expect(String(blocked.body.error.message)).toContain("plantType");
+    const activated = await addImageAndActivate(agent, productId);
+    expect(activated.status).toBe(200);
+    expect(activated.body.data.status).toBe("ACTIVE");
+    expect(activated.body.data.attributes).toEqual({});
+    expect(activated.body.data.description).toBe("");
   });
 
   it("rejects a field from another kind", async () => {
@@ -230,7 +232,7 @@ describe("Product kinds (e2e)", () => {
         categoryId: plant.id,
         name: "Switchable Product",
         description: "Changes kind.",
-        attributes: plantAttributes,
+        attributes: { ...plantAttributes, additionalInfo: "Common note survives the switch." },
       })
       .expect(201);
     const productId = created.body.data.id as string;
@@ -241,15 +243,25 @@ describe("Product kinds (e2e)", () => {
       .send({ categoryId: pots.id })
       .expect(200);
     expect(changed.body.data.kind).toBe("CONTAINER");
-    expect(changed.body.data.attributes).toEqual({});
+    expect(changed.body.data.attributes).toEqual({
+      additionalInfo: "Common note survives the switch.",
+    });
     expect(changed.body.data.lightRequirement).toBeNull();
 
     const updated = await agent
       .patch(`${API}/seller/products/${productId}`)
       .set("Origin", ORIGIN)
-      .send({ attributes: containerAttributes })
+      .send({
+        attributes: {
+          ...containerAttributes,
+          additionalInfo: "Common note survives the switch.",
+        },
+      })
       .expect(200);
-    expect(updated.body.data.attributes).toMatchObject({ containerType: "POT" });
+    expect(updated.body.data.attributes).toMatchObject({
+      containerType: "POT",
+      additionalInfo: "Common note survives the switch.",
+    });
   });
 
   it("publishes the kind and attributes on the public product", async () => {

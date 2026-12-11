@@ -364,18 +364,19 @@ describe("Product aggregate editor (e2e)", () => {
     expect(noVariant.body.error.details[0].path).toBe("variants");
   });
 
-  it("enforces kind validation with field paths", async () => {
+  it("creates a plant without kind-specific details", async () => {
     const { agent } = await approvedSeller();
     const cat = await category("PLANT");
     const res = await agent
       .post(`${API}/seller/products`)
       .set("Origin", ORIGIN)
-      .send(aggregateBody(cat.id))
-      .expect(400);
+      .send(aggregateBody(cat.id, { description: undefined }))
+      .expect(201);
 
-    expect(res.body.error.code).toBe("VALIDATION_FAILED");
-    const paths = res.body.error.details.map((detail: { path: string }) => detail.path);
-    expect(paths).toEqual(expect.arrayContaining(["plantType", "light", "watering"]));
+    expect(res.body.data.status).toBe("ACTIVE");
+    expect(res.body.data.kind).toBe("PLANT");
+    expect(res.body.data.attributes).toEqual({});
+    expect(res.body.data.description).toBe("");
   });
 
   it("is idempotent on create with the same Idempotency-Key", async () => {

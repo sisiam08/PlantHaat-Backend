@@ -263,10 +263,11 @@ hide/unhide content. Bodies are length-limited and HTML-stripped.
 
 ## 9. Seller Onboarding, Shop, Products, Finance
 
-Seller onboarding and shop routes (`SELLER`, except public seller registration):
+Seller onboarding and shop routes (`CUSTOMER` or `SELLER` for application start/steps; `SELLER` for approved shop operations):
 
 | Method | Path | Notes |
 |---|---|---|
+| POST | `/seller/application/start` | Create or resume the one draft application for the authenticated account |
 | GET/PATCH | `/seller/application` | Read/update application |
 | PATCH | `/seller/application/you` | Atomic personal + shop update |
 | PATCH | `/seller/application/personal` | Personal step |
@@ -284,6 +285,19 @@ Seller onboarding and shop routes (`SELLER`, except public seller registration):
 | GET/POST | `/seller/delivery-zones` | Legacy zone list/create |
 | PATCH/DELETE | `/seller/delivery-zones/:id` | Legacy zone update/delete |
 
+An existing customer starts an application with the same authenticated user and email.
+`SellerProfile.userId` is unique, so repeated start/submit calls cannot create a second
+application. The user keeps the customer role while the application is draft, pending or
+rejected. Admin approval upgrades that same account to `SELLER`; customer catalogue, cart,
+checkout, order and review routes remain available to `SELLER`. Pending approval, rejection,
+reapplication and suspension are returned by the application resource; suspended applications
+cannot enter the submittable state. Onboarding profile, shop and document edits are locked
+while the application is `PENDING`, `APPROVED` or `SUSPENDED`; a `REJECTED` application stays
+editable so it can be corrected and resubmitted. Payout-account create/remove is allowed while
+the application is a draft or rejected (the optional onboarding payout step) and for approved
+sellers managing their wallet, but is rejected with `CONFLICT` while `PENDING` or `SUSPENDED`.
+Approval never demotes an administrator.
+
 Seller product routes (`SELLER` plus approved-seller guard):
 
 | Method | Path | Notes |
@@ -296,6 +310,13 @@ Seller product routes (`SELLER` plus approved-seller guard):
 | POST | `/seller/variants/:variantId/stock` | Delta/set stock with reason |
 | POST | `/seller/products/:id/images` | Add image |
 | PATCH/DELETE | `/seller/products/:id/images/:imageId` | Update/remove |
+
+Product create/update requires a category and product name. The atomic editor save (when
+`variants` or `images` is sent) also requires at least one priced variant; a publishable listing
+needs an image and an active variant. A legacy basics-only create still makes a draft without a
+variant. Description and all kind-specific detail fields are optional. The optional common
+`attributes.additionalInfo` text is accepted for every kind and is rendered on the product
+page when present.
 
 Seller analytics, earnings and wallet:
 

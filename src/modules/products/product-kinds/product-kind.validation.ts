@@ -19,6 +19,10 @@ export interface AttributeValidationResult {
 const LENGTH_UNITS = new Set(["cm", "inch"]);
 const WEIGHT_UNITS = new Set(["kg", "g", "L", "ml"]);
 
+const COMMON_PRODUCT_FIELDS: ProductKindField[] = [
+  { key: "additionalInfo", type: "textarea", scope: "product", maxLength: 5000 },
+];
+
 function isProductKind(value: unknown): value is ProductKind {
   return typeof value === "string" && (PRODUCT_KINDS as readonly string[]).includes(value);
 }
@@ -99,7 +103,10 @@ export function validateAttributes(
   context: Record<string, unknown>,
 ): AttributeValidationResult {
   const definition = PRODUCT_KIND_REGISTRY[kind];
-  const fields = definition.fields.filter((field) => field.scope === scope);
+  const fields = [
+    ...definition.fields.filter((field) => field.scope === scope),
+    ...(scope === "product" ? COMMON_PRODUCT_FIELDS : []),
+  ];
   const allowed = allowedKeys(fields);
   const issues: AttributeIssue[] = [];
   const out: Record<string, unknown> = {};

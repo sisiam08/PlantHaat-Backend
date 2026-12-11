@@ -47,11 +47,11 @@ export class CreateProductDto {
   @MaxLength(200)
   scientificName?: string;
 
-  @ApiProperty({ example: "A popular tropical houseplant." })
+  @ApiPropertyOptional({ example: "A popular tropical houseplant." })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(5000)
-  description!: string;
+  description?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -167,4 +167,3 @@ export class CreateProductDto {
   @Type(() => AggregateImageDto)
   images?: AggregateImageDto[];
 }
-

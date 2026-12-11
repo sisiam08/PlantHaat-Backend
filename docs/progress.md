@@ -3375,3 +3375,30 @@ Redesign Aâ€“G; cart/checkout fixes; Settings registry + admin Settings UI 
 - AUTH-2 fixed: `DATA_ENCRYPTION_KEY` is validated at startup as base64 for exactly 32 bytes. Optional `DATA_ENCRYPTION_PREVIOUS_KEYS` supports decrypt-only previous keys while encryption always uses the primary key. Payout-account and refresh-successor reads use the same keyring helper. Existing ciphertext format is unchanged.
 - Tests: backend typecheck passed; targeted auth/crypto/env unit suites 4 suites / 71 tests passed. A disposable local PostgreSQL 18 cluster was initialized on a nonstandard port, migrated to all 49 migrations, and used for 6 real rollback/concurrency scenarios: successful rotation, insert failure, successor-write failure, five independent callers, callers during the winner commit, and outside-grace reuse. All 6 passed. The cluster was stopped and deleted; no shared, development or production database was touched.
 - No production database, secret, migration, deployment or push was touched.
+## 2026-12-11 Seller self-service and product simplification
+
+- Existing customers can now start a seller application from the authenticated account through POST /seller/application/start. The unique SellerProfile.userId prevents duplicate applications; application and document endpoints accept CUSTOMER plus SELLER while approved seller operations remain SELLER-only.
+- Admin approval now upgrades the same user account to SELLER in the existing approval transaction. Customer catalogue, cart, checkout, order and review routes already accept SELLER, so the account retains shopping capability.
+- Product creation keeps only the essential category/name/priced-variant/image checks. Description and every kind-specific product/variant detail field are optional. The common optional ttributes.additionalInfo text is accepted for all kinds, survives category-kind changes, and is returned to the storefront for display.
+- Verification: backend typecheck/lint/build passed; product-kind validation 9/9; seller start-application 3/3; admin approval role 1/1; seller onboarding, approval, product-kind and product-aggregate E2E 32/32 against the guarded `planthaat_test` database. Production DB was untouched. Frontend and browser results are recorded in `frontend/docs/progress.md`.
+
+## 2026-12-11 Final regression and security review
+
+- Reviewed CUSTOMER→SELLER access: every customer-facing controller already accepts `CUSTOMER` or `SELLER`; sellers keep catalogue, cart, checkout, orders, payments, reviews, Q&A, wishlist and complaints. `SELLER`-only product/order/shop operations stay behind `SellerApprovedGuard`.
+- Hardened the seller lifecycle: onboarding profile, shop and document writes now require a `DRAFT`/`REJECTED` status and are rejected with `CONFLICT` while `PENDING`, `APPROVED` or `SUSPENDED`. Rejected applications remain editable for correction/resubmission; the audit log keeps the rejection history.
+- Admin approval upgrades the same account only when it is not already an admin, so an administrator who owns a seller profile is never demoted.
+- Verified documents stay applicant-scoped (`SellerProfile.userId`); admin document access is `ADMIN`-only and filtered by seller profile + document id.
+- Tests added: onboarding state-lock unit cases, admin no-demotion unit case, and an e2e proving a customer who is approved keeps `/cart`, `/orders` and `/wishlist` access. Re-ran seller onboarding (11/11), product kinds + aggregate (19/19) and product-kind validation (9/9) against the guarded `planthaat_test` database; typecheck/lint/build passed.
+- No production database, secret, migration, deployment, commit or push was made.
+
+## 2026-12-11 Payout-account state verification
+
+- Payout-account create/remove are now restricted to `DRAFT`/`REJECTED` (optional onboarding payout step) and `APPROVED` (wallet management). `PENDING` and `SUSPENDED` return `CONFLICT` before any account row is written or deleted; reads stay available.
+- Added unit cases for pending/suspended blocking and for draft/rejected/approved management, plus an e2e that a pending application cannot add a payout account and an approved seller can create and remove one. Approved-seller wallet management is unchanged.
+- Verification: targeted sellers unit 14/14, seller-onboarding e2e 11/11, typecheck/lint passed. No production DB, migration, secret, deployment, commit or push.
+
+## 2026-12-11 Pre-deployment verification
+
+- The earlier `/auth/register/seller` 500 was not reproducible: the two affected tests passed in isolation (2/2) and the complete seller-onboarding suite passed 11/11 on a clean run. The earlier failures only appeared in memory-constrained full runs (host had <1 GB free and a 2x-slower suite) and moved between tests/errors; no auth code path was changed.
+- Re-ran against the guarded `planthaat_test` database: seller-onboarding **11/11**, product-kinds + product-aggregate **19/19**, settlement payout-destination **5/5**. Unit: product-kind validation + sellers + admin **25/25**. Backend typecheck, build and lint passed (secret check + DB-write guard check clean).
+- No Prisma schema or migration change is present; no migration is required. No production DB, migration, secret, deployment, commit, push or destructive Git operation was performed.

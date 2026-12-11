@@ -324,4 +324,93 @@ describe("Seller onboarding (e2e)", () => {
       .expect(400);
     expect(invalid.body.error.code).toBe("VALIDATION_FAILED");
   });
+
+  it("lets an existing customer start once for the same account", async () => {
+    const agent = request.agent(server);
+    const email = `customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
+    const registered = await agent
+      .post(`${API}/auth/register`)
+      .set("Origin", ORIGIN)
+      .send({ email, password: "CustomerPass1!", name: "Existing Customer" })
+      .expect(201);
+    const userId = registered.body.data.user.id as string;
+    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+
+    const started = await agent
+      .post(`${API}/seller/application/start`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    const profileId = started.body.data.id as string;
+    expect(started.body.data.email).toBe(email);
+    expect(started.body.data.status).toBe("DRAFT");
+
+    const repeated = await agent
+      .post(`${API}/seller/application/start`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    expect(repeated.body.data.id).toBe(profileId);
+    expect(await prisma.sellerProfile.count({ where: { userId } })).toBe(1);
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.role).toBe("CUSTOMER");
+  });
+
+  it("upgrades the same account on approval and keeps customer shopping access", async () => {
+    const agent = request.agent(server);
+    const email = `customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
+    const registered = await agent
+      .post(`${API}/auth/register`)
+      .set("Origin", ORIGIN)
+      .send({ email, password: "CustomerPass1!", name: "Shopping Seller" })
+      .expect(201);
+    const userId = registered.body.data.user.id as string;
+    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+
+    const started = await agent
+      .post(`${API}/seller/application/start`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    const profileId = started.body.data.id as string;
+
+    await completeSteps(agent);
+    await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
+
+    // A pending application is under review: payout details are locked.
+    const pendingPayout = await agent
+      .post(`${API}/seller/payout-accounts`)
+      .set("Origin", ORIGIN)
+      .send({ method: "BKASH", accountName: "Shopping Seller", accountNumber: "01712345678" });
+    expect(pendingPayout.status).toBe(409);
+    expect(pendingPayout.body.error.code).toBe("CONFLICT");
+
+    const admin = await adminAgent();
+    await admin
+      .post(`${API}/admin/sellers/${profileId}/approve`)
+      .set("Origin", ORIGIN)
+      .expect(201);
+
+    const approved = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(approved.role).toBe("SELLER");
+
+    // The upgraded account must keep the customer-facing routes it had before.
+    const cart = await agent.get(`${API}/cart`).set("Origin", ORIGIN).expect(200);
+    expect(cart.body.data).toBeDefined();
+    const orders = await agent.get(`${API}/orders`).set("Origin", ORIGIN).expect(200);
+    expect(Array.isArray(orders.body.data)).toBe(true);
+    const wishlist = await agent.get(`${API}/wishlist`).set("Origin", ORIGIN).expect(200);
+    expect(wishlist.body.data).toBeDefined();
+
+    // Approved sellers manage payout accounts normally again.
+    const created = await agent
+      .post(`${API}/seller/payout-accounts`)
+      .set("Origin", ORIGIN)
+      .send({ method: "BKASH", accountName: "Shopping Seller", accountNumber: "01712345678" })
+      .expect(201);
+    expect(created.body.data.method).toBe("BKASH");
+    expect(created.body.data.accountMasked).toBe("****5678");
+    await agent
+      .delete(`${API}/seller/payout-accounts/${created.body.data.id}`)
+      .set("Origin", ORIGIN)
+      .expect(204);
+  });
 });
