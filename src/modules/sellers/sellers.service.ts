@@ -270,6 +270,20 @@ export class SellersService {
       await this.uploads.attachAssetsInTransaction(tx, [dto.logoUrl, dto.bannerUrl]);
     });
 
+    if (existing) {
+      const removed = [
+        dto.logoUrl !== undefined && existing.logoUrl !== dto.logoUrl
+          ? existing.logoUrl
+          : null,
+        dto.bannerUrl !== undefined && existing.bannerUrl !== dto.bannerUrl
+          ? existing.bannerUrl
+          : null,
+      ].filter((url): url is string => Boolean(url));
+      for (const url of removed) {
+        await this.uploads.deleteByUrl(url).catch(() => undefined);
+      }
+    }
+
     return this.getApplication(userId);
   }
 

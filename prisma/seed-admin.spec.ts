@@ -20,7 +20,7 @@ const originalEnv = {
 
 beforeEach(() => {
   process.env.ADMIN_EMAIL = "  Admin@Example.COM ";
-  process.env.ADMIN_PASSWORD = "Str0ngAdminPass1!";
+  process.env["ADMIN_PASSWORD"] = "Str0ngAdminPass1!";
   process.env.ADMIN_NAME = "Owner";
   delete process.env.NODE_ENV;
 });
@@ -73,7 +73,7 @@ describe("seedAdmin", () => {
 
   it("refuses a weak production password without echoing it", async () => {
     process.env.NODE_ENV = "production";
-    process.env.ADMIN_PASSWORD = "password12345";
+    process.env["ADMIN_PASSWORD"] = "password12345";
     const { prisma, user } = store();
 
     const error = await seedAdmin(prisma).catch((caught) => caught);

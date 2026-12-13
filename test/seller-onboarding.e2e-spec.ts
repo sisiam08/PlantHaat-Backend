@@ -13,6 +13,26 @@ import { resetDatabase } from "./cleanup";
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
 
+function extractCookie(response: request.Response, name: string): string | undefined {
+  const header: string | string[] | undefined = response.headers["set-cookie"];
+  const cookies = Array.isArray(header) ? header : header ? [header] : [];
+  for (const cookie of cookies) {
+    if (cookie.startsWith(`${name}=`)) {
+      return cookie.split(";")[0].slice(name.length + 1);
+    }
+  }
+  return undefined;
+}
+
+function accessTokenRole(token: string | undefined): string | undefined {
+  if (!token) return undefined;
+  const payload = token.split(".")[1];
+  if (!payload) return undefined;
+  return (JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+    role?: string;
+  }).role;
+}
+
 function sellerPayload() {
   return {
     email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
@@ -366,6 +386,21 @@ describe("Seller onboarding (e2e)", () => {
     const userId = registered.body.data.user.id as string;
     await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
 
+    // Capture the session created while the account was still a customer.
+    const staleAccessToken = extractCookie(registered, "ph_at");
+    const staleRefreshToken = extractCookie(registered, "ph_rt");
+    expect(accessTokenRole(staleAccessToken)).toBe("CUSTOMER");
+
+    const otherAgent = request.agent(server);
+    const otherEmail = `other_customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
+    const otherRegistered = await otherAgent
+      .post(`${API}/auth/register`)
+      .set("Origin", ORIGIN)
+      .send({ email: otherEmail, password: "CustomerPass1!", name: "Other Customer" })
+      .expect(201);
+    const otherAccessToken = extractCookie(otherRegistered, "ph_at");
+    expect(accessTokenRole(otherAccessToken)).toBe("CUSTOMER");
+
     const started = await agent
       .post(`${API}/seller/application/start`)
       .set("Origin", ORIGIN)
@@ -374,6 +409,9 @@ describe("Seller onboarding (e2e)", () => {
 
     await completeSteps(agent);
     await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
+
+    // A customer awaiting approval cannot reach seller-only operations.
+    await agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(403);
 
     // A pending application is under review: payout details are locked.
     const pendingPayout = await agent
@@ -391,6 +429,54 @@ describe("Seller onboarding (e2e)", () => {
 
     const approved = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
     expect(approved.role).toBe("SELLER");
+
+    // The access token still carries CUSTOMER, but the backend re-reads the
+    // database role on every request, so it must not block the approved seller.
+    const staleMe = await request(server)
+      .get(`${API}/auth/me`)
+      .set("Cookie", `ph_at=${staleAccessToken}`)
+      .expect(200);
+    expect(staleMe.body.data.role).toBe("SELLER");
+    await request(server)
+      .get(`${API}/seller/orders`)
+      .set("Cookie", `ph_at=${staleAccessToken}`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+
+    // Refresh rotation must reissue an access token with the current role.
+    const refreshed = await request(server)
+      .post(`${API}/auth/refresh`)
+      .set("Cookie", `ph_rt=${staleRefreshToken}`)
+      .expect(200);
+    const refreshedAccess = extractCookie(refreshed, "ph_at");
+    const refreshedRefresh = extractCookie(refreshed, "ph_rt");
+    expect(accessTokenRole(refreshedAccess)).toBe("SELLER");
+    expect(refreshedRefresh).toBeDefined();
+    const refreshedMe = await request(server)
+      .get(`${API}/auth/me`)
+      .set("Cookie", `ph_at=${refreshedAccess}`)
+      .expect(200);
+    expect(refreshedMe.body.data.role).toBe("SELLER");
+    const rotatedAgain = await request(server)
+      .post(`${API}/auth/refresh`)
+      .set("Cookie", `ph_rt=${refreshedRefresh}`)
+      .expect(200);
+    expect(accessTokenRole(extractCookie(rotatedAgain, "ph_at"))).toBe("SELLER");
+
+    // The approved account can now use seller-only operations.
+    await agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(200);
+
+    // A different customer's session is untouched.
+    await request(server)
+      .get(`${API}/seller/orders`)
+      .set("Cookie", `ph_at=${otherAccessToken}`)
+      .set("Origin", ORIGIN)
+      .expect(403);
+    const otherMe = await request(server)
+      .get(`${API}/auth/me`)
+      .set("Cookie", `ph_at=${otherAccessToken}`)
+      .expect(200);
+    expect(otherMe.body.data.role).toBe("CUSTOMER");
 
     // The upgraded account must keep the customer-facing routes it had before.
     const cart = await agent.get(`${API}/cart`).set("Origin", ORIGIN).expect(200);
@@ -412,5 +498,56 @@ describe("Seller onboarding (e2e)", () => {
       .delete(`${API}/seller/payout-accounts/${created.body.data.id}`)
       .set("Origin", ORIGIN)
       .expect(204);
+  });
+
+  it("streams application documents to admins only and keeps them ownership-scoped", async () => {
+    const { agent } = await registerSeller();
+    await savePersonal(agent).expect(200);
+    await saveShop(agent).expect(200);
+    const uploaded = await uploadDocument(agent, "NID_FRONT");
+    const documentId = uploaded.body.data.id as string;
+    const application = await agent.get(`${API}/seller/application`).expect(200);
+    const profileId = application.body.data.id as string;
+
+    const admin = await adminAgent();
+    const document = await admin
+      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    expect(String(document.headers["content-type"])).toContain("pdf");
+    expect(Number(document.headers["content-length"])).toBeGreaterThan(0);
+
+    await agent
+      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+      .set("Origin", ORIGIN)
+      .expect(403);
+
+    const customer = request.agent(server);
+    await customer
+      .post(`${API}/auth/register`)
+      .set("Origin", ORIGIN)
+      .send({
+        email: `doc_customer_${Date.now()}@example.com`,
+        password: "CustomerPass1!",
+        name: "Document Customer",
+      })
+      .expect(201);
+    await customer
+      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+      .set("Origin", ORIGIN)
+      .expect(403);
+
+    await admin
+      .get(
+        `${API}/admin/sellers/00000000-0000-0000-0000-000000000000/documents/${documentId}`,
+      )
+      .set("Origin", ORIGIN)
+      .expect(404);
+    await admin
+      .get(
+        `${API}/admin/sellers/${profileId}/documents/00000000-0000-0000-0000-000000000000`,
+      )
+      .set("Origin", ORIGIN)
+      .expect(404);
   });
 });

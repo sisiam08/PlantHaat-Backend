@@ -33,6 +33,22 @@ export class AddressesService {
   }
 
   async create(userId: string, dto: CreateAddressDto): Promise<AddressView> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, phone: true },
+    });
+    if (!user) {
+      throw AppException.notFound(ErrorCode.NOT_FOUND, "User not found");
+    }
+    const recipientName = (dto.recipientName?.trim() || user.name).trim();
+    const requestedPhone = dto.phone?.trim() || user.phone;
+    if (!requestedPhone) {
+      throw AppException.badRequest(
+        ErrorCode.VALIDATION_FAILED,
+        "A phone number is required for the delivery address",
+      );
+    }
+    const phone = this.normalizePhone(requestedPhone);
     const cityScope = await this.resolveCityScope(dto.districtId, dto.cityScope);
     const thanaId = await this.resolveThana(dto.districtId, dto.thanaId ?? null);
     const count = await this.prisma.address.count({ where: { userId } });
@@ -46,8 +62,8 @@ export class AddressesService {
         data: {
           userId,
           label: dto.label ?? null,
-          recipientName: dto.recipientName.trim(),
-          phone: this.normalizePhone(dto.phone),
+          recipientName,
+          phone,
           districtId: dto.districtId,
           thanaId,
           cityScope,

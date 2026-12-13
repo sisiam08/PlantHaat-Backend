@@ -164,13 +164,14 @@ describe("Auth (e2e)", () => {
     expect(newRefresh).toBeDefined();
     expect(newRefresh).not.toBe(oldRefresh);
 
-    // Benign parallel refresh with the old token within the grace window: access token only.
+    // Benign parallel refresh with the old token within the grace window: the
+    // backend returns the committed successor refresh token alongside the access token.
     const grace = await request(server)
       .post(`${API}/auth/refresh`)
       .set("Cookie", `ph_rt=${oldRefresh}`)
       .expect(200);
     expect(grace.body.data.accessTokenExpiresAt).toEqual(expect.any(Number));
-    expect(extractCookie(grace, "ph_rt")).toBeUndefined();
+    expect(extractCookie(grace, "ph_rt")).toBe(newRefresh);
 
     // Age the rotation beyond the grace window, then reuse → theft detected.
     await prisma.refreshSession.updateMany({

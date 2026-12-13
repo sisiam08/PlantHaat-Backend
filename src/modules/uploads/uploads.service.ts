@@ -91,7 +91,7 @@ export class UploadsService {
           file.buffer,
           purpose === UploadPurpose.PRODUCT
             ? { maxEdge: PRODUCT_IMAGE_MAX_EDGE, quality: PRODUCT_IMAGE_QUALITY }
-            : purpose === UploadPurpose.BANNER
+            : purpose === UploadPurpose.BANNER || purpose === UploadPurpose.SHOP_BANNER
               ? { maxEdge: BANNER_IMAGE_MAX_EDGE }
               : undefined,
         );

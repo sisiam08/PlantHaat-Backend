@@ -31,13 +31,13 @@ export class UpdateShopDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  logoUrl?: string;
+  logoUrl?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  bannerUrl?: string;
+  bannerUrl?: string | null;
 
   @ApiPropertyOptional({ example: "01712345678" })
   @IsOptional()
@@ -100,7 +100,12 @@ export class UpdateShopDto {
   @IsBoolean()
   freeDeliveryEnabled?: boolean;
 
-  @ApiPropertyOptional({ example: 1500, description: "Seller-funded free delivery above this order amount" })
+  @ApiPropertyOptional({
+    type: Number,
+    nullable: true,
+    example: 1500,
+    description: "Seller-funded free delivery above this order amount",
+  })
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 2 })

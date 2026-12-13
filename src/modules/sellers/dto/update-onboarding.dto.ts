@@ -89,13 +89,13 @@ export class UpdateOnboardingDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  logoUrl?: string;
+  logoUrl?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  bannerUrl?: string;
+  bannerUrl?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

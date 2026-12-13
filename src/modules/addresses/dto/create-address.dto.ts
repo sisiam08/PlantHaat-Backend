@@ -22,16 +22,18 @@ export class CreateAddressDto {
   @MaxLength(50)
   label?: string;
 
-  @ApiProperty({ example: "Rahim Uddin" })
+  @ApiPropertyOptional({ example: "Rahim Uddin" })
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(100)
-  recipientName!: string;
+  recipientName?: string;
 
-  @ApiProperty({ example: "01712345678" })
+  @ApiPropertyOptional({ example: "01712345678" })
+  @IsOptional()
   @IsString()
   @Matches(BD_PHONE_REGEX, { message: "phone must be a valid Bangladeshi mobile number" })
-  phone!: string;
+  phone?: string;
 
   @ApiProperty({ example: 1 })
   @IsInt()

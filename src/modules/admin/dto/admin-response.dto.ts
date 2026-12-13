@@ -101,7 +101,6 @@ export class AdminSellerDocumentDto {
   @ApiProperty() id!: string;
   @ApiProperty() sellerProfileId!: string;
   @ApiProperty({ enum: Object.values(SellerDocumentType) }) type!: SellerDocumentType;
-  @ApiProperty() fileKey!: string;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
 }
 

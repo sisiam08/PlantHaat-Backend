@@ -67,7 +67,12 @@ export class AdminSellersService {
       where: { id },
       include: {
         user: { select: { id: true, email: true, name: true, phone: true, status: true } },
-        documents: { orderBy: { createdAt: "asc" } },
+        documents: {
+          orderBy: { createdAt: "asc" },
+          // Private storage keys stay server-side; the admin fetches bytes via
+          // the ownership-scoped document endpoint.
+          select: { id: true, sellerProfileId: true, type: true, createdAt: true },
+        },
         shops: {
           orderBy: { createdAt: "asc" },
           include: { pickupThana: { select: { name: true, nameBn: true } } },
