@@ -163,6 +163,34 @@ describe("ComplaintsService", () => {
     });
   });
 
+  it("rejects NOT_DELIVERED while the order is still shipped", async () => {
+    const { service, prisma } = createService();
+    prisma.shopOrder.findUnique.mockResolvedValue({
+      ...deliveredShopOrder,
+      status: "SHIPPED",
+      deliveredAt: null,
+    });
+
+    await expect(service.create("customer-1", createDto())).rejects.toMatchObject({
+      code: ErrorCode.COMPLAINT_NOT_ALLOWED,
+    });
+    expect(prisma.complaint.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects LATE_DELIVERY while the order is still shipped", async () => {
+    const { service, prisma } = createService();
+    prisma.shopOrder.findUnique.mockResolvedValue({
+      ...deliveredShopOrder,
+      status: "SHIPPED",
+      deliveredAt: null,
+    });
+
+    await expect(
+      service.create("customer-1", createDto({ type: "LATE_DELIVERY" })),
+    ).rejects.toMatchObject({ code: ErrorCode.COMPLAINT_NOT_ALLOWED });
+    expect(prisma.complaint.create).not.toHaveBeenCalled();
+  });
+
   it("creates a refund case instead of a side ledger reversal when resolved as a refund", async () => {
     const { service, prisma, ledger, refundCases } = createService();
     const complaint = {

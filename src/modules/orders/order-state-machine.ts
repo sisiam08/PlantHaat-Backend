@@ -9,7 +9,7 @@ const TRANSITIONS: Record<OrderStatus, Partial<Record<OrderStatus, OrderActor[]>
   },
   CONFIRMED: {
     PACKED: ["SELLER"],
-    CANCELLED: ["SELLER", "ADMIN"],
+    CANCELLED: ["CUSTOMER", "SELLER", "ADMIN"],
   },
   PACKED: {
     SHIPPED: ["SELLER", "SYSTEM"],

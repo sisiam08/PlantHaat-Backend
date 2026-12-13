@@ -12,8 +12,7 @@ import {
 import { Role } from "../../generated/prisma/enums";
 import { CancelOrderDto } from "./dto/cancel-order.dto";
 import { OrderDetailDto, OrderListItemDto } from "./dto/order-response.dto";
-import { CancellationRequestDto } from "./dto/cancellation-request.dto";
-import { SellerCancellationRequestDto, SellerShopOrderDto } from "./dto/seller-order-response.dto";
+import { SellerShopOrderDto } from "./dto/seller-order-response.dto";
 import { QueryOrdersDto } from "./dto/query-orders.dto";
 import { OrderTrackingService } from "./order-tracking.service";
 import { OrdersService } from "./orders.service";
@@ -61,7 +60,7 @@ export class OrdersController {
 
   @Post("shop-orders/:id/cancel")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Cancel a shop order while it is still PENDING" })
+  @ApiOperation({ summary: "Cancel a shop order before PACKED and within 2 hours of placement" })
   @ApiEnvelopeResponse(SellerShopOrderDto)
   cancel(
     @CurrentUser("id") customerId: string,
@@ -69,17 +68,6 @@ export class OrdersController {
     @Body() dto: CancelOrderDto,
   ) {
     return this.ordersService.cancelByCustomer(customerId, id, dto);
-  }
-
-  @Post("shop-orders/:id/cancellation-request")
-  @ApiOperation({ summary: "Request cancellation of a CONFIRMED/PACKED shop order" })
-  @ApiEnvelopeResponse(SellerCancellationRequestDto, { status: 201 })
-  requestCancellation(
-    @CurrentUser("id") customerId: string,
-    @Param("id") id: string,
-    @Body() dto: CancellationRequestDto,
-  ) {
-    return this.ordersService.createCancellationRequest(customerId, id, dto);
   }
 
   @Post("shop-orders/:id/confirm-receipt")

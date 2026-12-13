@@ -8,9 +8,9 @@ describe("order state machine", () => {
     expect(canTransition("SHIPPED", "DELIVERED", "SELLER")).toBe(true);
   });
 
-  it("lets customers cancel only from PENDING", () => {
+  it("lets customers cancel before PACKED", () => {
     expect(canTransition("PENDING", "CANCELLED", "CUSTOMER")).toBe(true);
-    expect(canTransition("CONFIRMED", "CANCELLED", "CUSTOMER")).toBe(false);
+    expect(canTransition("CONFIRMED", "CANCELLED", "CUSTOMER")).toBe(true);
     expect(canTransition("PACKED", "CANCELLED", "CUSTOMER")).toBe(false);
     expect(canTransition("SHIPPED", "CANCELLED", "CUSTOMER")).toBe(false);
   });
@@ -40,6 +40,9 @@ describe("order state machine", () => {
   it("treats terminal states as terminal", () => {
     expect(allowedTransitions("DELIVERED", "ADMIN")).toHaveLength(0);
     expect(allowedTransitions("CANCELLED", "ADMIN")).toHaveLength(0);
+    // A cancelled order can never be packed/shipped afterwards.
+    expect(canTransition("CANCELLED", "PACKED", "SELLER")).toBe(false);
+    expect(canTransition("CANCELLED", "SHIPPED", "SELLER")).toBe(false);
   });
 
   it("lists allowed transitions for an intermediate state", () => {

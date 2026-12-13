@@ -781,9 +781,15 @@ describe("OrdersService", () => {
       ).rejects.toMatchObject({ code: ErrorCode.ORDER_NOT_FOUND });
     });
 
+    const withinWindow = (status: string) => ({
+      id: shopOrderId,
+      status,
+      order: { createdAt: new Date(Date.now() - 60_000) },
+    });
+
     it("cancels from PENDING for the owning customer", async () => {
       const bag = createPrismaMock();
-      bag.prisma.shopOrder.findFirst.mockResolvedValue({ id: shopOrderId, status: "PENDING" });
+      bag.prisma.shopOrder.findFirst.mockResolvedValue(withinWindow("PENDING"));
       bag.prisma.shopOrder.findUnique.mockResolvedValue(shopOrderFixture());
       bag.prisma.shopOrder.findUniqueOrThrow.mockResolvedValue(shopOrderFixture());
       bag.prisma.productVariant.findMany.mockResolvedValue([]);
@@ -796,46 +802,114 @@ describe("OrdersService", () => {
       };
       expect(history.data.changedByRole).toBe("CUSTOMER");
     });
+
+    it("cancels from CONFIRMED within two hours (still before PACKED)", async () => {
+      const bag = createPrismaMock();
+      bag.prisma.shopOrder.findFirst.mockResolvedValue(withinWindow("CONFIRMED"));
+      bag.prisma.shopOrder.findUnique.mockResolvedValue(shopOrderFixture({ status: "CONFIRMED" }));
+      bag.prisma.shopOrder.findUniqueOrThrow.mockResolvedValue(
+        shopOrderFixture({ status: "CONFIRMED" }),
+      );
+      bag.prisma.productVariant.findMany.mockResolvedValue([]);
+      const { service } = createService(bag);
+
+      await service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never);
+
+      const history = bag.prisma.orderStatusHistory.create.mock.calls[0][0] as {
+        data: { changedByRole: string };
+      };
+      expect(history.data.changedByRole).toBe("CUSTOMER");
+    });
+
+    it("rejects cancellation after two hours even if still PENDING", async () => {
+      const bag = createPrismaMock();
+      bag.prisma.shopOrder.findFirst.mockResolvedValue({
+        id: shopOrderId,
+        status: "PENDING",
+        order: { createdAt: new Date(Date.now() - (2 * 3_600_000 + 60_000)) },
+      });
+      const { service } = createService(bag);
+
+      await expect(
+        service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_NOT_ALLOWED });
+      expect(bag.prisma.shopOrder.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("rejects cancellation exactly at the two-hour boundary (pinned clock)", async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date("2026-12-13T12:00:00.000Z"));
+      try {
+        const bag = createPrismaMock();
+        bag.prisma.shopOrder.findFirst.mockResolvedValue({
+          id: shopOrderId,
+          status: "PENDING",
+          order: { createdAt: new Date("2026-12-13T10:00:00.000Z") },
+        });
+        const { service } = createService(bag);
+
+        await expect(
+          service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never),
+        ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_NOT_ALLOWED });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("allows cancellation one millisecond before the boundary (pinned clock)", async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date("2026-12-13T12:00:00.000Z"));
+      try {
+        const bag = createPrismaMock();
+        bag.prisma.shopOrder.findFirst.mockResolvedValue({
+          id: shopOrderId,
+          status: "PENDING",
+          order: { createdAt: new Date("2026-12-13T10:00:00.001Z") },
+        });
+        bag.prisma.shopOrder.findUnique.mockResolvedValue(shopOrderFixture());
+        bag.prisma.shopOrder.findUniqueOrThrow.mockResolvedValue(shopOrderFixture());
+        bag.prisma.productVariant.findMany.mockResolvedValue([]);
+        const { service } = createService(bag);
+
+        await service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never);
+        const history = bag.prisma.orderStatusHistory.create.mock.calls[0][0] as {
+          data: { changedByRole: string };
+        };
+        expect(history.data.changedByRole).toBe("CUSTOMER");
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("rejects cancellation once the order is PACKED", async () => {
+      const bag = createPrismaMock();
+      bag.prisma.shopOrder.findFirst.mockResolvedValue(withinWindow("PACKED"));
+      const { service } = createService(bag);
+
+      await expect(
+        service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_NOT_ALLOWED });
+      expect(bag.prisma.shopOrder.findUnique).not.toHaveBeenCalled();
+    });
+
+    it("returns a conflict when packing wins the race (guarded update applies 0 rows)", async () => {
+      const bag = createPrismaMock();
+      bag.prisma.shopOrder.findFirst.mockResolvedValue(withinWindow("PENDING"));
+      bag.prisma.shopOrder.findUnique.mockResolvedValue(shopOrderFixture({ status: "PENDING" }));
+      bag.prisma.shopOrder.updateMany.mockResolvedValue({ count: 0 });
+      bag.prisma.shopOrder.findUniqueOrThrow.mockResolvedValue(
+        shopOrderFixture({ status: "PACKED" }),
+      );
+      const { service } = createService(bag);
+
+      await expect(
+        service.cancelByCustomer("c-1", shopOrderId, { reason: "why" } as never),
+      ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_NOT_ALLOWED });
+      expect(bag.prisma.orderStatusHistory.create).not.toHaveBeenCalled();
+    });
   });
 
   describe("cancellation requests", () => {
-    it("refuses requests for orders beyond CONFIRMED/PACKED", async () => {
-      const bag = createPrismaMock();
-      bag.prisma.shopOrder.findFirst.mockResolvedValue(null);
-      const { service } = createService(bag);
-
-      await expect(
-        service.createCancellationRequest("c-1", "so-1", { reason: "x" } as never),
-      ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_NOT_ALLOWED });
-    });
-
-    it("refuses a second pending request", async () => {
-      const bag = createPrismaMock();
-      bag.prisma.shopOrder.findFirst.mockResolvedValue({ id: "so-1" });
-      bag.prisma.cancellationRequest.findFirst.mockResolvedValue({ id: "cr-1" });
-      const { service } = createService(bag);
-
-      await expect(
-        service.createCancellationRequest("c-1", "so-1", { reason: "x" } as never),
-      ).rejects.toMatchObject({ code: ErrorCode.CANCELLATION_REQUEST_PENDING });
-    });
-
-    it("creates a pending request", async () => {
-      const bag = createPrismaMock();
-      bag.prisma.shopOrder.findFirst.mockResolvedValue({ id: "so-1" });
-      bag.prisma.cancellationRequest.findFirst.mockResolvedValue(null);
-      bag.prisma.cancellationRequest.create.mockResolvedValue({ id: "cr-2", status: "PENDING" });
-      const { service } = createService(bag);
-
-      const created = await service.createCancellationRequest(
-        "c-1",
-        "so-1",
-        { reason: "changed my mind" } as never,
-      );
-
-      expect((created as { id: string }).id).toBe("cr-2");
-    });
-
     it("hides other sellers' cancellation requests", async () => {
       const bag = createPrismaMock();
       bag.prisma.cancellationRequest.findUnique.mockResolvedValue({

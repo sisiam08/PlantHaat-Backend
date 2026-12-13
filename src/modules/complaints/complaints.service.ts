@@ -28,7 +28,6 @@ import type {
 } from "./dto/complaint.dto";
 
 const ATTACHMENT_REQUIRED_TYPES = new Set(["DAMAGED_PLANT", "NOT_AS_DESCRIBED"]);
-const SHIPPED_ONLY_TYPES = new Set(["NOT_DELIVERED", "LATE_DELIVERY"]);
 const OPEN_DISPUTE_STATUSES = ["OPEN", "SELLER_RESPONDED", "UNDER_REVIEW"] as const;
 
 @Injectable()
@@ -62,36 +61,18 @@ export class ComplaintsService {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     }
 
-    const isShipped = ["SHIPPED", "FAILED_DELIVERY"].includes(shopOrder.status);
     const isDeliveredNotDelivered =
       dto.type === "NOT_DELIVERED" && shopOrder.status === "DELIVERED";
 
-    if (dto.type === "NOT_DELIVERED") {
-      if (!isShipped && shopOrder.status !== "DELIVERED") {
-        throw AppException.badRequest(
-          ErrorCode.COMPLAINT_NOT_ALLOWED,
-          "This complaint type requires a shipped or delivered order",
-        );
-      }
-      if (shopOrder.status === "DELIVERED") {
-        await this.assertWithinComplaintWindow(shopOrder.deliveredAt);
-      }
-    } else if (SHIPPED_ONLY_TYPES.has(dto.type)) {
-      if (!isShipped) {
-        throw AppException.badRequest(
-          ErrorCode.COMPLAINT_NOT_ALLOWED,
-          "This complaint type requires a shipped order",
-        );
-      }
-    } else {
-      if (shopOrder.status !== "DELIVERED") {
-        throw AppException.badRequest(
-          ErrorCode.COMPLAINT_NOT_ALLOWED,
-          "You can complain only about delivered orders",
-        );
-      }
-      await this.assertWithinComplaintWindow(shopOrder.deliveredAt);
+    // Owner policy: no customer complaints or delivery objections before the
+    // order is DELIVERED. Sellers/admins keep their own status tooling.
+    if (shopOrder.status !== "DELIVERED") {
+      throw AppException.badRequest(
+        ErrorCode.COMPLAINT_NOT_ALLOWED,
+        "You can report a problem only after delivery",
+      );
     }
+    await this.assertWithinComplaintWindow(shopOrder.deliveredAt);
 
     if (ATTACHMENT_REQUIRED_TYPES.has(dto.type) && (dto.attachments?.length ?? 0) === 0) {
       throw AppException.badRequest(

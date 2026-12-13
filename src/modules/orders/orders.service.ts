@@ -39,10 +39,7 @@ import { SettingsService } from "../settings/settings.service";
 import { UploadsService } from "../uploads/uploads.service";
 import { resolveDeliveryCondition, type ResolvedDeliveryCondition } from "./delivery-condition.resolver";
 import type { CancelOrderDto } from "./dto/cancel-order.dto";
-import type {
-  CancellationRequestDto,
-  RespondCancellationDto,
-} from "./dto/cancellation-request.dto";
+import type { RespondCancellationDto } from "./dto/cancellation-request.dto";
 import type { CheckoutDto } from "./dto/checkout.dto";
 import type { QueryOrdersDto } from "./dto/query-orders.dto";
 import type { QueryStuckOrdersDto } from "./dto/query-stuck-orders.dto";
@@ -63,6 +60,8 @@ export interface CourierTransitionOptions {
   suppressRestock?: boolean;
   returnHandled?: boolean;
   softCodCancellation?: boolean;
+  /** Throw a conflict instead of returning the current order when the guarded update applies 0 rows. */
+  throwIfNotApplied?: boolean;
   courier?: {
     rawStatus?: string | null;
     statusAt?: Date;
@@ -1141,45 +1140,33 @@ export class OrdersService {
   async cancelByCustomer(customerId: string, shopOrderId: string, dto: CancelOrderDto) {
     const shopOrder = await this.prisma.shopOrder.findFirst({
       where: { id: shopOrderId, order: { customerId } },
-      select: { id: true, status: true },
+      select: { id: true, status: true, order: { select: { createdAt: true } } },
     });
     if (!shopOrder) {
       throw AppException.notFound(ErrorCode.ORDER_NOT_FOUND, "Order not found");
     }
-    return this.transition(customerId, "CUSTOMER", shopOrderId, {
-      status: "CANCELLED",
-      note: dto.reason,
-    });
-  }
-
-  async createCancellationRequest(
-    customerId: string,
-    shopOrderId: string,
-    dto: CancellationRequestDto,
-  ) {
-    const shopOrder = await this.prisma.shopOrder.findFirst({
-      where: { id: shopOrderId, order: { customerId }, status: { in: ["CONFIRMED", "PACKED"] } },
-      select: { id: true },
-    });
-    if (!shopOrder) {
-      throw AppException.badRequest(
-        ErrorCode.CANCELLATION_NOT_ALLOWED,
-        "This order can no longer be cancelled here",
-      );
-    }
-    const pending = await this.prisma.cancellationRequest.findFirst({
-      where: { shopOrderId, status: "PENDING" },
-      select: { id: true },
-    });
-    if (pending) {
+    // Owner policy: customers may cancel only before PACKED and within 2 hours
+    // of the original order placement. Exactly at the boundary is rejected.
+    const elapsedMs = Date.now() - shopOrder.order.createdAt.getTime();
+    if (
+      !["PENDING", "CONFIRMED"].includes(shopOrder.status) ||
+      elapsedMs >= 2 * 60 * 60 * 1000
+    ) {
       throw AppException.conflict(
-        ErrorCode.CANCELLATION_REQUEST_PENDING,
-        "A cancellation request is already pending",
+        ErrorCode.CANCELLATION_NOT_ALLOWED,
+        "Orders can only be cancelled before packing and within 2 hours of placement",
       );
     }
-    return this.prisma.cancellationRequest.create({
-      data: { shopOrderId, requestedById: customerId, reason: dto.reason },
-    });
+    return this.transition(
+      customerId,
+      "CUSTOMER",
+      shopOrderId,
+      {
+        status: "CANCELLED",
+        note: dto.reason,
+      },
+      { throwIfNotApplied: true },
+    );
   }
 
   async respondCancellation(
@@ -1906,6 +1893,12 @@ export class OrdersService {
     });
 
     if (!transitioned) {
+      if (options.throwIfNotApplied) {
+        throw AppException.conflict(
+          ErrorCode.CANCELLATION_NOT_ALLOWED,
+          "The order changed status before it could be cancelled",
+        );
+      }
       return this.prisma.shopOrder.findUniqueOrThrow({
         where: { id: shopOrderId },
         include: SHOP_ORDER_INCLUDE,
