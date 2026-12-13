@@ -79,7 +79,7 @@ export class QaPublicController {
   @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("products/:id/questions")
   @Throttle({ default: { limit: 5, ttl: 60 * 60 * 1000 } })
-  @ApiOperation({ summary: "Ask a question (verified users only)" })
+  @ApiOperation({ summary: "Ask a question" })
   @ApiEnvelopeResponse(QuestionDto, { status: 201 })
   ask(
     @CurrentUser("id") userId: string,
@@ -113,7 +113,7 @@ export class QaPublicController {
   @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("questions/:id/answers")
   @Throttle(ANSWER_THROTTLE)
-  @ApiOperation({ summary: "Answer a question (verified users only)" })
+  @ApiOperation({ summary: "Answer a question" })
   @ApiEnvelopeResponse(AnswerDto, { status: 201 })
   answer(
     @CurrentUser("id") userId: string,
@@ -147,7 +147,7 @@ export class QaPublicController {
   @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("answers/:id/replies")
   @Throttle(ANSWER_THROTTLE)
-  @ApiOperation({ summary: "Reply to an answer (verified users only)" })
+  @ApiOperation({ summary: "Reply to an answer" })
   @ApiEnvelopeResponse(ReplyDto, { status: 201 })
   replyToAnswer(
     @CurrentUser("id") userId: string,
@@ -160,7 +160,7 @@ export class QaPublicController {
   @Roles(Role.CUSTOMER, Role.SELLER)
   @Post("reviews/:id/replies")
   @Throttle(ANSWER_THROTTLE)
-  @ApiOperation({ summary: "Reply to a review (verified users only)" })
+  @ApiOperation({ summary: "Reply to a review" })
   @ApiEnvelopeResponse(ReplyDto, { status: 201 })
   replyToReview(
     @CurrentUser("id") userId: string,

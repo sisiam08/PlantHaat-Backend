@@ -12,7 +12,7 @@ import {
   InvalidCreatedAtCursorError,
 } from "../../common/utils/created-at-cursor";
 import type { Prisma } from "../../generated/prisma/client";
-import type { ContentReportTargetType } from "../../generated/prisma/enums";
+import { Role, type ContentReportTargetType } from "../../generated/prisma/enums";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -790,12 +790,14 @@ export class QaService {
   private async requireVerified(userId: string): Promise<void> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { emailVerifiedAt: true, status: true, deletedAt: true },
+      select: { emailVerifiedAt: true, status: true, deletedAt: true, role: true },
     });
     if (!user || user.deletedAt || user.status !== "ACTIVE") {
       throw AppException.forbidden(ErrorCode.FORBIDDEN, "Account is not active");
     }
-    if (!user.emailVerifiedAt) {
+    // Owner policy: customers do not need email verification for Q&A.
+    // Sellers keep the verification requirement unchanged.
+    if (user.role !== Role.CUSTOMER && !user.emailVerifiedAt) {
       throw AppException.forbidden(ErrorCode.EMAIL_NOT_VERIFIED, "Verify your email to post");
     }
   }

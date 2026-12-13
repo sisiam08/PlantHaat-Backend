@@ -118,7 +118,7 @@ describe("Product Q&A, replies & content reports (e2e)", () => {
     return { user, agent: await login(user.email) };
   }
 
-  it("lets anyone read Q&A but only verified users post", async () => {
+  it("lets unverified customers post Q&A but still requires verified sellers", async () => {
     const product = await prisma.product.create({
       data: {
         shopId,
@@ -143,15 +143,72 @@ describe("Product Q&A, replies & content reports (e2e)", () => {
       .send({ body: "Is this pet safe to keep indoors?" })
       .expect(401);
 
-    // unverified
+    // unverified customer is allowed to ask under the final owner policy
     const unverified = await createUser("CUSTOMER", false);
     const unverifiedAgent = await login(unverified.email);
-    const denied = await unverifiedAgent
+    await unverifiedAgent
       .post(`${API}/products/${product.id}/questions`)
       .set("Origin", ORIGIN)
       .send({ body: "Is this pet safe to keep indoors?" })
+      .expect(201);
+
+    // sellers keep the email-verification requirement
+    const unverifiedSeller = await createUser("SELLER", false);
+    const unverifiedSellerAgent = await login(unverifiedSeller.email);
+    const denied = await unverifiedSellerAgent
+      .post(`${API}/products/${product.id}/questions`)
+      .set("Origin", ORIGIN)
+      .send({ body: "Can an unverified seller ask this?" })
       .expect(403);
     expect(denied.body.error.code).toBe("EMAIL_NOT_VERIFIED");
+  });
+
+  it("lets unverified customers answer, reply and report", async () => {
+    const product = await prisma.product.create({
+      data: {
+        shopId,
+        categoryId,
+        name: `P ${suffix()}`,
+        slug: `p-${suffix()}`,
+        description: "x",
+        status: "ACTIVE",
+        inStock: true,
+      },
+    });
+
+    const { agent: askerAgent } = await verifiedCustomerAgent();
+    const asked = await askerAgent
+      .post(`${API}/products/${product.id}/questions`)
+      .set("Origin", ORIGIN)
+      .send({ body: "Will this survive partial shade?" })
+      .expect(201);
+    const questionId = asked.body.data.id as string;
+
+    const unverified = await createUser("CUSTOMER", false);
+    const unverifiedAgent = await login(unverified.email);
+
+    // answer
+    const answered = await unverifiedAgent
+      .post(`${API}/questions/${questionId}/answers`)
+      .set("Origin", ORIGIN)
+      .send({ body: "Yes, partial shade works well." })
+      .expect(201);
+    const answerId = answered.body.data.id as string;
+
+    // reply to answer
+    await unverifiedAgent
+      .post(`${API}/answers/${answerId}/replies`)
+      .set("Origin", ORIGIN)
+      .send({ body: "Thanks for confirming." })
+      .expect(201);
+
+    // report content
+    const reported = await unverifiedAgent
+      .post(`${API}/questions/${questionId}/report`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Testing unverified reporting" })
+      .expect(201);
+    expect(reported.body.data.targetType).toBe("QUESTION");
   });
 
   it("asks, guards duplicates/rate/own-product, answers and notifies", async () => {
