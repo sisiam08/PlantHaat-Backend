@@ -355,6 +355,49 @@ describe("Catalog & addresses (e2e)", () => {
         .expect(204);
     });
 
+    it("uses the account name and phone when the address omits them", async () => {
+      const district = await prisma.district.create({
+        data: { name: "Chattogram", nameBn: "Chattogram", division: "Chattogram" },
+      });
+      const agent = request.agent(server);
+      await agent
+        .post(`${API}/auth/register`)
+        .send({ ...registerPayload(), phone: "01712345678" })
+        .expect(201);
+
+      const address = await agent
+        .post(`${API}/addresses`)
+        .set("Origin", ORIGIN)
+        .send({
+          districtId: district.id,
+          area: "Mirpur",
+          addressLine: "House 1",
+        })
+        .expect(201);
+
+      expect(address.body.data.recipientName).toBe("Test User");
+      expect(address.body.data.phone).toBe("+8801712345678");
+    });
+
+    it("requires a phone when neither the account nor the address provides one", async () => {
+      const district = await prisma.district.create({
+        data: { name: "Chattogram", nameBn: "Chattogram", division: "Chattogram" },
+      });
+      const agent = request.agent(server);
+      await agent.post(`${API}/auth/register`).send(registerPayload()).expect(201);
+
+      const response = await agent
+        .post(`${API}/addresses`)
+        .set("Origin", ORIGIN)
+        .send({
+          districtId: district.id,
+          area: "Mirpur",
+          addressLine: "House 1",
+        })
+        .expect(400);
+      expect(response.body.error.code).toBe("VALIDATION_FAILED");
+    });
+
     it("rejects an unknown district", async () => {
       const agent = request.agent(server);
       await agent.post(`${API}/auth/register`).send(registerPayload()).expect(201);

@@ -150,6 +150,59 @@ describe("Checkout & orders (e2e)", () => {
     return { agent, userId, addressId: address.id };
   }
 
+  it("allows an unverified customer to register, log in, use cart and checkout", async () => {
+    const shop = await createShopWithProduct(300, 3);
+    const agent = request.agent(server);
+    const email = `unverified_${suffix()}@example.com`;
+    const registered = await agent
+      .post(`${API}/auth/register`)
+      .send({
+        email,
+        password: "Str0ngPass1!",
+        name: "Unverified Customer",
+        phone: "01712345678",
+      })
+      .expect(201);
+    const userId = registered.body.data.user.id as string;
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.emailVerifiedAt).toBeNull();
+
+    await agent
+      .post(`${API}/auth/login`)
+      .send({ email, password: "Str0ngPass1!" })
+      .expect(200);
+
+    const address = await agent
+      .post(`${API}/addresses`)
+      .set("Origin", ORIGIN)
+      .send({
+        districtId,
+        area: "Mirpur",
+        addressLine: "House 1",
+      })
+      .expect(201);
+    expect(address.body.data.recipientName).toBe("Unverified Customer");
+    expect(address.body.data.phone).toBe("+8801712345678");
+
+    await agent
+      .put(`${API}/cart/items`)
+      .set("Origin", ORIGIN)
+      .send({ variantId: shop.variant.id, quantity: 1 })
+      .expect(200);
+
+    const order = await agent
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: address.body.data.id, paymentMethod: "COD" })
+      .expect(200);
+    expect(order.body.data.contactName).toBe("Unverified Customer");
+    expect(order.body.data.contactPhone).toBe("+8801712345678");
+
+    const stillUnverified = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(stillUnverified.emailVerifiedAt).toBeNull();
+  });
+
   it("checks out a multi-shop cart and clears it", async () => {
     const shopA = await createShopWithProduct(850, 5);
     const shopB = await createShopWithProduct(500, 3);

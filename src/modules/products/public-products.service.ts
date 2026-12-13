@@ -107,7 +107,7 @@ export class PublicProductsService {
     const { page, limit, skip } = resolvePagination(query);
     const where = await this.buildWhere(query, shopId);
 
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.product.findMany({
         where,
         orderBy: this.buildOrderBy(query),
@@ -547,7 +547,7 @@ export class PublicProductsService {
       duesHidden: false,
       sellerProfile: { status: "APPROVED" },
     };
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total] = await Promise.all([
       this.prisma.shop.findMany({
         where,
         orderBy: [{ ratingAvg: "desc" }, { createdAt: "desc" }],

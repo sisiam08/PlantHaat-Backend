@@ -100,6 +100,7 @@ export function sellerExtra(lines: DeliveryQuoteLine[]): Prisma.Decimal {
 export class DeliveryQuoteService {
   private readonly logger = new Logger(DeliveryQuoteService.name);
   private readonly inflight = new Map<string, Promise<SteadfastQuote>>();
+  private previewInFlight = 0;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -116,14 +117,15 @@ export class DeliveryQuoteService {
     freeDeliveryEnabled?: boolean;
     freeDeliveryAbove?: Prisma.Decimal | null;
     allowLive?: boolean;
+    liveLane?: "preview" | "checkout";
   }): Promise<ShopDeliveryQuote> {
     const weightKg = new Prisma.Decimal(parcelWeight(params.lines));
     const extra = sellerExtra(params.lines);
     const freeDeliveryApplied = Boolean(
       params.freeDeliveryEnabled &&
-        params.freeDeliveryAbove !== null &&
-        params.freeDeliveryAbove !== undefined &&
-        params.subtotal.gte(params.freeDeliveryAbove),
+      params.freeDeliveryAbove !== null &&
+      params.freeDeliveryAbove !== undefined &&
+      params.subtotal.gte(params.freeDeliveryAbove),
     );
 
     const destination = await this.resolveDestination(params.districtId, params.thanaId);
@@ -139,7 +141,7 @@ export class DeliveryQuoteService {
       pickup.steadfastId,
       destination.steadfastId,
       weightKg,
-      params.allowLive !== false,
+      params.allowLive !== false && (params.liveLane === "preview" || this.previewInFlight === 0),
     );
     if (!rate.available || rate.charge === null) {
       return {
@@ -241,8 +243,7 @@ export class DeliveryQuoteService {
 
     if (shop.pickupThana?.dhakaZone) {
       return {
-        steadfastId:
-          shop.pickupThana.dhakaZone === "SUBURBAN" ? DHAKA_SUBURBAN_ID : DHAKA_CITY_ID,
+        steadfastId: shop.pickupThana.dhakaZone === "SUBURBAN" ? DHAKA_SUBURBAN_ID : DHAKA_CITY_ID,
         districtName: DHAKA_DISTRICT,
       };
     }
@@ -561,125 +562,129 @@ export class DeliveryQuoteService {
     thanaId?: string;
     shops: { shopId: string; items: { variantId: string; quantity: number }[] }[];
   }) {
-    const district = await this.prisma.district.findUnique({
-      where: { id: input.districtId },
-      select: { name: true },
-    });
-    const results = [];
-    let liveBudget = 2;
-    for (const shop of input.shops) {
-      const variants = await this.prisma.productVariant.findMany({
-        where: {
-          id: { in: shop.items.map((item) => item.variantId) },
-          product: { shopId: shop.shopId },
-        },
-        select: {
-          id: true,
-          price: true,
-          product: {
-            select: {
-              weightKg: true,
-              extraChargeAfterQty: true,
-              extraChargePerUnit: true,
+    this.previewInFlight += 1;
+    try {
+      const district = await this.prisma.district.findUnique({
+        where: { id: input.districtId },
+        select: { name: true },
+      });
+      const results = [];
+      let liveBudget = 2;
+      for (const shop of input.shops) {
+        const variants = await this.prisma.productVariant.findMany({
+          where: {
+            id: { in: shop.items.map((item) => item.variantId) },
+            product: { shopId: shop.shopId },
+          },
+          select: {
+            id: true,
+            price: true,
+            product: {
+              select: {
+                weightKg: true,
+                extraChargeAfterQty: true,
+                extraChargePerUnit: true,
+              },
             },
           },
-        },
-      });
-      const byId = new Map(variants.map((variant) => [variant.id, variant]));
-      const lines: DeliveryQuoteLine[] = [];
-      let subtotal = new Prisma.Decimal(0);
-      let valid = true;
-      for (const item of shop.items) {
-        const variant = byId.get(item.variantId);
-        if (!variant) {
-          valid = false;
+        });
+        const byId = new Map(variants.map((variant) => [variant.id, variant]));
+        const lines: DeliveryQuoteLine[] = [];
+        let subtotal = new Prisma.Decimal(0);
+        let valid = true;
+        for (const item of shop.items) {
+          const variant = byId.get(item.variantId);
+          if (!variant) {
+            valid = false;
+            continue;
+          }
+          subtotal = subtotal.plus(variant.price.mul(item.quantity));
+          lines.push({
+            weightKg: variant.product.weightKg,
+            quantity: item.quantity,
+            extraChargeAfterQty: variant.product.extraChargeAfterQty,
+            extraChargePerUnit: variant.product.extraChargePerUnit,
+          });
+        }
+        if (!district || !valid || lines.length === 0) {
+          results.push({
+            shopId: shop.shopId,
+            available: false,
+            deliveryCharge: null,
+            courierCharge: null,
+            sellerExtraCharge: "0",
+            parcelWeightKg: null,
+            lane: null,
+            source: null,
+            estimated: false,
+            reason: district ? "ROUTE_UNAVAILABLE" : "DISTRICT_UNMAPPED",
+            freeDeliveryApplied: false,
+            paymentMode: null,
+            estimatedDaysMin: null,
+            estimatedDaysMax: null,
+          });
           continue;
         }
-        subtotal = subtotal.plus(variant.price.mul(item.quantity));
-        lines.push({
-          weightKg: variant.product.weightKg,
-          quantity: item.quantity,
-          extraChargeAfterQty: variant.product.extraChargeAfterQty,
-          extraChargePerUnit: variant.product.extraChargePerUnit,
+        const delivery = await resolveDeliveryCondition(this.prisma, this.settings, shop.shopId, {
+          districtId: input.districtId,
+          thanaId: input.thanaId,
         });
-      }
-      if (!district || !valid || lines.length === 0) {
+        if (!delivery) {
+          results.push({
+            shopId: shop.shopId,
+            available: false,
+            deliveryCharge: null,
+            courierCharge: null,
+            sellerExtraCharge: "0",
+            parcelWeightKg: null,
+            lane: null,
+            source: null,
+            estimated: false,
+            reason: "DISTRICT_UNMAPPED",
+            freeDeliveryApplied: false,
+            paymentMode: null,
+            estimatedDaysMin: null,
+            estimatedDaysMax: null,
+          });
+          continue;
+        }
+        const quote = await this.quoteShop({
+          shopId: shop.shopId,
+          districtId: input.districtId,
+          thanaId: input.thanaId,
+          lines,
+          subtotal,
+          freeDeliveryEnabled: delivery.freeDeliveryEnabled,
+          freeDeliveryAbove: delivery.freeDeliveryAbove,
+          allowLive: liveBudget > 0,
+          liveLane: "preview",
+        });
+        if (quote.source === "LIVE") liveBudget -= 1;
         results.push({
           shopId: shop.shopId,
-          available: false,
-          deliveryCharge: null,
-          courierCharge: null,
-          sellerExtraCharge: "0",
-          parcelWeightKg: null,
-          lane: null,
-          source: null,
-          estimated: false,
-          reason: district ? "ROUTE_UNAVAILABLE" : "DISTRICT_UNMAPPED",
-          freeDeliveryApplied: false,
-          paymentMode: null,
-          estimatedDaysMin: null,
-          estimatedDaysMax: null,
+          available: quote.available,
+          deliveryCharge: quote.available ? quote.total.toString() : null,
+          courierCharge: quote.courierCharge?.toString() ?? null,
+          sellerExtraCharge: quote.extraCharge.toString(),
+          parcelWeightKg: quote.weightKg.toString(),
+          lane: quote.lane,
+          source: quote.source,
+          estimated: quote.estimated,
+          reason: quote.reason ?? null,
+          freeDeliveryApplied: quote.freeDeliveryApplied,
+          paymentMode: delivery.acceptsCod
+            ? delivery.acceptsAdvance
+              ? "COD_AND_ADVANCE"
+              : "COD_ONLY"
+            : "ADVANCE_ONLY",
+          estimatedDaysMin: delivery.estimatedDaysMin,
+          estimatedDaysMax: delivery.estimatedDaysMax,
         });
-        continue;
       }
-      const delivery = await resolveDeliveryCondition(
-        this.prisma,
-        this.settings,
-        shop.shopId,
-        { districtId: input.districtId, thanaId: input.thanaId },
-      );
-      if (!delivery) {
-        results.push({
-          shopId: shop.shopId,
-          available: false,
-          deliveryCharge: null,
-          courierCharge: null,
-          sellerExtraCharge: "0",
-          parcelWeightKg: null,
-          lane: null,
-          source: null,
-          estimated: false,
-          reason: "DISTRICT_UNMAPPED",
-          freeDeliveryApplied: false,
-          paymentMode: null,
-          estimatedDaysMin: null,
-          estimatedDaysMax: null,
-        });
-        continue;
-      }
-      const quote = await this.quoteShop({
-        shopId: shop.shopId,
-        districtId: input.districtId,
-        thanaId: input.thanaId,
-        lines,
-        subtotal,
-        freeDeliveryEnabled: delivery.freeDeliveryEnabled,
-        freeDeliveryAbove: delivery.freeDeliveryAbove,
-        allowLive: liveBudget > 0,
-      });
-      if (quote.source === "LIVE") liveBudget -= 1;
-      results.push({
-        shopId: shop.shopId,
-        available: quote.available,
-        deliveryCharge: quote.available ? quote.total.toString() : null,
-        courierCharge: quote.courierCharge?.toString() ?? null,
-        sellerExtraCharge: quote.extraCharge.toString(),
-        parcelWeightKg: quote.weightKg.toString(),
-        lane: quote.lane,
-        source: quote.source,
-        estimated: quote.estimated,
-        reason: quote.reason ?? null,
-        freeDeliveryApplied: quote.freeDeliveryApplied,
-        paymentMode: delivery.acceptsCod
-          ? delivery.acceptsAdvance
-            ? "COD_AND_ADVANCE"
-            : "COD_ONLY"
-          : "ADVANCE_ONLY",
-        estimatedDaysMin: delivery.estimatedDaysMin,
-        estimatedDaysMax: delivery.estimatedDaysMax,
-      });
+      return { shops: results };
+    } finally {
+      this.previewInFlight = Math.max(0, this.previewInFlight - 1);
     }
-    return { shops: results };
   }
   async listOverrides() {
     return this.prisma.courierQuoteCache.findMany({
