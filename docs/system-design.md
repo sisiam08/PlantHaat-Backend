@@ -194,6 +194,10 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
 - The order state machine is central. Transitions are atomic and write history. Courier
   booking happens on `PACKED → SHIPPED`; delivery proof, restock, payment/ledger effects,
   COD-risk signals and notifications are handled in transition logic.
+- Customer cancellation is allowed only before `PACKED` (so `PENDING`/`CONFIRMED`) and strictly
+  within 2 hours of order placement; the boundary is rejected. The guarded transition uses a
+  conditional `updateMany where status = from`, so a racing pack cannot be cancelled afterwards.
+  The customer cancellation-request workflow is retired; seller/admin legacy read/respond stays.
 - Stale pending orders auto-cancel after the seller-confirm timeout. Hourly stuck-order sweeps
   use advisory locks, queue notices/reminders, and eventually flag admin action.
 - Customer early release is optional and blocked by an open dispute.
@@ -242,9 +246,9 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
 - Seller withdrawals reserve available funds, validate destination/cooldown/dues, and move to
   paid-out or back to available on rejection. Admin legacy payouts still use a single-sided
   ledger path and do not write balanced account entries.
-- Complaints/disputes enforce return windows, photo rules and duplicate-open rules. Delivered
-  advance orders place funds on hold. Admin decisions create refunds/refund cases or
-  replacements.
+- Complaints/disputes require a `DELIVERED` shop order and enforce return windows, photo rules
+  and duplicate-open rules. Delivered advance orders place funds on hold. Admin decisions
+  create refunds/refund cases or replacements.
 - Refund eligibility and policy computation cover customer/product/delivery amounts, fee
   reversal, seller due/credit, return loss, risk marking and courier claim eligibility.
 - Refund cases flow request → call attempts → confirm → payable → paid, with deadlines,

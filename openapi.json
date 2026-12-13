@@ -6212,61 +6212,7 @@
             }
           }
         },
-        "summary": "Cancel a shop order while it is still PENDING",
-        "tags": [
-          "Orders"
-        ]
-      }
-    },
-    "/api/v1/orders/shop-orders/{id}/cancellation-request": {
-      "post": {
-        "operationId": "OrdersController_requestCancellation",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CancellationRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "success",
-                    "data"
-                  ],
-                  "properties": {
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "$ref": "#/components/schemas/SellerCancellationRequestDto"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "Request cancellation of a CONFIRMED/PACKED shop order",
+        "summary": "Cancel a shop order before PACKED and within 2 hours of placement",
         "tags": [
           "Orders"
         ]
@@ -20210,6 +20156,84 @@
           }
         }
       },
+      "TransitionOrderDto": {
+        "type": "object",
+        "properties": {
+          "courierName": {
+            "type": "string"
+          },
+          "trackingCode": {
+            "type": "string"
+          },
+          "trackingUrl": {
+            "type": "string",
+            "description": "HTTPS tracking link only"
+          },
+          "expectedDeliveryDate": {
+            "type": "string",
+            "description": "Expected delivery date (not in the past)"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "CONFIRMED",
+              "PACKED",
+              "SHIPPED",
+              "DELIVERED",
+              "CANCELLED",
+              "FAILED_DELIVERY"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "deliveryNote": {
+            "type": "string",
+            "description": "Optional seller note recorded when marking DELIVERED"
+          },
+          "deliveryProofUrls": {
+            "maxItems": 3,
+            "description": "Delivery proof image URLs (1-3)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "estimatedDeliveryFrom": {
+            "type": "string"
+          },
+          "estimatedDeliveryTo": {
+            "type": "string"
+          },
+          "restock": {
+            "type": "boolean",
+            "description": "Restock on cancellation (default false)"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "ManualCourierFieldsDto": {
+        "type": "object",
+        "properties": {
+          "courierName": {
+            "type": "string"
+          },
+          "trackingCode": {
+            "type": "string"
+          },
+          "trackingUrl": {
+            "type": "string",
+            "description": "HTTPS tracking link only"
+          },
+          "expectedDeliveryDate": {
+            "type": "string",
+            "description": "Expected delivery date (not in the past)"
+          }
+        }
+      },
       "SellerCancellationShopOrderRefDto": {
         "type": "object",
         "properties": {
@@ -20299,96 +20323,6 @@
           "createdAt",
           "shopOrder"
         ]
-      },
-      "CancellationRequestDto": {
-        "type": "object",
-        "properties": {
-          "reason": {
-            "type": "string",
-            "example": "Changed my mind"
-          }
-        },
-        "required": [
-          "reason"
-        ]
-      },
-      "TransitionOrderDto": {
-        "type": "object",
-        "properties": {
-          "courierName": {
-            "type": "string"
-          },
-          "trackingCode": {
-            "type": "string"
-          },
-          "trackingUrl": {
-            "type": "string",
-            "description": "HTTPS tracking link only"
-          },
-          "expectedDeliveryDate": {
-            "type": "string",
-            "description": "Expected delivery date (not in the past)"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "CONFIRMED",
-              "PACKED",
-              "SHIPPED",
-              "DELIVERED",
-              "CANCELLED",
-              "FAILED_DELIVERY"
-            ]
-          },
-          "note": {
-            "type": "string"
-          },
-          "deliveryNote": {
-            "type": "string",
-            "description": "Optional seller note recorded when marking DELIVERED"
-          },
-          "deliveryProofUrls": {
-            "maxItems": 3,
-            "description": "Delivery proof image URLs (1-3)",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "estimatedDeliveryFrom": {
-            "type": "string"
-          },
-          "estimatedDeliveryTo": {
-            "type": "string"
-          },
-          "restock": {
-            "type": "boolean",
-            "description": "Restock on cancellation (default false)"
-          }
-        },
-        "required": [
-          "status"
-        ]
-      },
-      "ManualCourierFieldsDto": {
-        "type": "object",
-        "properties": {
-          "courierName": {
-            "type": "string"
-          },
-          "trackingCode": {
-            "type": "string"
-          },
-          "trackingUrl": {
-            "type": "string",
-            "description": "HTTPS tracking link only"
-          },
-          "expectedDeliveryDate": {
-            "type": "string",
-            "description": "Expected delivery date (not in the past)"
-          }
-        }
       },
       "CancellationRespondResultDto": {
         "type": "object",

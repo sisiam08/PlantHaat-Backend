@@ -163,8 +163,7 @@ Customer/seller order routes:
 | GET | `/orders/status-counts` | Lifecycle counts |
 | GET | `/orders/:id` | Order detail |
 | GET | `/orders/:id/shop-orders/:shopOrderId/tracking` | 10/minute; tracking meta is nested in `data` |
-| POST | `/orders/shop-orders/:id/cancel` | Customer cancellation |
-| POST | `/orders/shop-orders/:id/cancellation-request` | Request seller cancellation |
+| POST | `/orders/shop-orders/:id/cancel` | Customer cancellation; only before `PACKED` and strictly within 2 hours of placement (else `409 CANCELLATION_NOT_ALLOWED`, including a lost pack race) |
 | POST | `/orders/shop-orders/:id/confirm-receipt` | Customer early release where enabled |
 
 Seller routes (`SELLER` plus approved-seller guard):
@@ -190,6 +189,12 @@ Admin order routes:
 
 Lifecycle: `PENDING → CONFIRMED → PACKED → SHIPPED → DELIVERED` with cancellation and
 `FAILED_DELIVERY` branches; no transitions leave `DELIVERED` or `CANCELLED`.
+
+Customer cancellation is allowed only while the shop order is `PENDING` or `CONFIRMED`
+(before `PACKED`) and strictly within 2 hours of the original order placement. Exactly at the
+2-hour boundary is rejected. The customer cancellation-reason/request workflow was removed;
+seller/admin cancellation-request read/respond routes remain for legacy requests only.
+Complaints can be created only after the shop order is `DELIVERED`.
 
 ## 8. Notifications, Wishlist, Reviews, Q&A
 
@@ -374,7 +379,7 @@ Refund and complaint routes:
 | GET/POST | `/refunds/cases` | Customer/Seller | POST requires `Idempotency-Key`; `shopOrderId` + `orderItemId` (single-item orders may infer the item); reason codes |
 | GET | `/refunds/cases/:id` | Customer/Seller | Detail |
 | GET | `/complaints` | Customer/Seller | Paginated |
-| POST | `/complaints` | Customer/Seller | Type, description, attachments; 20/minute |
+| POST | `/complaints` | Customer/Seller | Delivered order only; type, description, attachments; 20/minute |
 | GET | `/complaints/:id` | Customer/Seller | Detail |
 | POST | `/complaints/:id/comments` | Customer/Seller | Comment/attachment |
 | GET | `/seller/complaints` | Seller | Seller list |
