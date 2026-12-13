@@ -954,6 +954,41 @@
         ]
       }
     },
+    "/api/v1/seller/application/start": {
+      "post": {
+        "operationId": "SellerApplicationController_startApplication",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerApplicationDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start or resume a seller application for the current account",
+        "tags": [
+          "Seller onboarding"
+        ]
+      }
+    },
     "/api/v1/seller/application": {
       "get": {
         "operationId": "SellerApplicationController_getApplication",
@@ -1027,6 +1062,176 @@
           }
         },
         "summary": "Update the seller application",
+        "tags": [
+          "Seller onboarding"
+        ]
+      }
+    },
+    "/api/v1/seller/application/you": {
+      "patch": {
+        "operationId": "SellerApplicationController_updateOnboarding",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOnboardingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerApplicationDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save personal details and shop details atomically",
+        "tags": [
+          "Seller onboarding"
+        ]
+      }
+    },
+    "/api/v1/seller/application/personal": {
+      "patch": {
+        "operationId": "SellerApplicationController_updatePersonal",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePersonalStepDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerApplicationDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save the personal information step",
+        "tags": [
+          "Seller onboarding"
+        ]
+      }
+    },
+    "/api/v1/seller/application/shop": {
+      "patch": {
+        "operationId": "SellerApplicationController_updateShopStep",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateShopStepDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerApplicationDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Save the shop information step",
+        "tags": [
+          "Seller onboarding"
+        ]
+      }
+    },
+    "/api/v1/seller/application/payout/acknowledge": {
+      "post": {
+        "operationId": "SellerApplicationController_acknowledgePayout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/SellerApplicationDto"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mark the optional payout step visited and continue or skip",
         "tags": [
           "Seller onboarding"
         ]
@@ -1270,7 +1475,7 @@
             }
           }
         },
-        "summary": "Get the seller's shop",
+        "summary": "Get the seller's shop (including an application draft)",
         "tags": [
           "Seller shop"
         ]
@@ -3850,7 +4055,7 @@
             }
           }
         },
-        "summary": "Answer a question (verified users only)",
+        "summary": "Answer a question",
         "tags": [
           "Q&A"
         ]
@@ -3972,7 +4177,7 @@
             }
           }
         },
-        "summary": "Reply to an answer (verified users only)",
+        "summary": "Reply to an answer",
         "tags": [
           "Q&A"
         ]
@@ -4094,7 +4299,7 @@
             }
           }
         },
-        "summary": "Reply to a review (verified users only)",
+        "summary": "Reply to a review",
         "tags": [
           "Q&A"
         ]
@@ -4148,7 +4353,7 @@
             }
           }
         },
-        "summary": "Ask a question (verified users only)",
+        "summary": "Ask a question",
         "tags": [
           "Q&A"
         ]
@@ -9867,28 +10072,6 @@
         "tags": [
           "Reviews"
         ]
-      },
-      "delete": {
-        "operationId": "ReviewsController_remove",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Review deleted"
-          }
-        },
-        "summary": "Delete your review",
-        "tags": [
-          "Reviews"
-        ]
       }
     },
     "/api/v1/seller/reviews": {
@@ -12745,7 +12928,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The document file (binary); an S3-compatible driver redirects to a short-lived presigned URL instead",
+            "description": "The document file (binary), proxied through the same-origin admin endpoint",
             "content": {
               "application/json": {
                 "schema": {
@@ -13685,7 +13868,16 @@
     "/api/v1/auth/register": {
       "post": {
         "operationId": "AuthController_register",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "accept-language",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -13760,7 +13952,16 @@
     "/api/v1/auth/register/seller": {
       "post": {
         "operationId": "AuthController_registerSeller",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "accept-language",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -14212,7 +14413,16 @@
     "/api/v1/auth/forgot-password": {
       "post": {
         "operationId": "AuthController_forgotPassword",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "accept-language",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -14873,8 +15083,6 @@
           }
         },
         "required": [
-          "recipientName",
-          "phone",
           "districtId",
           "area",
           "addressLine"
@@ -15119,13 +15327,38 @@
               "SUSPENDED",
               "REJECTED"
             ]
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "district": {
+            "type": "string",
+            "nullable": true
+          },
+          "pickupDistrictId": {
+            "type": "number",
+            "nullable": true
+          },
+          "pickupThanaId": {
+            "type": "string",
+            "nullable": true
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
           "id",
           "name",
           "slug",
-          "status"
+          "status",
+          "phone",
+          "district",
+          "pickupDistrictId",
+          "pickupThanaId",
+          "address"
         ]
       },
       "SellerApplicationDto": {
@@ -15145,6 +15378,22 @@
           "businessName": {
             "type": "string"
           },
+          "fullName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "nullable": true
+          },
+          "emailVerified": {
+            "type": "boolean"
+          },
+          "personalPhone": {
+            "type": "string"
+          },
+          "personalAddress": {
+            "type": "string"
+          },
           "contactPhone": {
             "type": "string"
           },
@@ -15153,6 +15402,17 @@
             "nullable": true
           },
           "businessAddress": {
+            "type": "string"
+          },
+          "payoutAcknowledgedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "object"
+          },
+          "currentStep": {
             "type": "string"
           },
           "status": {
@@ -15204,9 +15464,17 @@
           "id",
           "sellerType",
           "businessName",
+          "fullName",
+          "email",
+          "emailVerified",
+          "personalPhone",
+          "personalAddress",
           "contactPhone",
           "tradeLicenseNo",
           "businessAddress",
+          "payoutAcknowledgedAt",
+          "steps",
+          "currentStep",
           "status",
           "rejectionReason",
           "submittedAt",
@@ -15219,10 +15487,6 @@
       "UpdateApplicationDto": {
         "type": "object",
         "properties": {
-          "businessName": {
-            "type": "string",
-            "example": "Green Valley Nursery"
-          },
           "sellerType": {
             "type": "string",
             "enum": [
@@ -15242,6 +15506,129 @@
           "tradeLicenseNo": {
             "type": "string",
             "example": "TRAD/12345"
+          }
+        }
+      },
+      "UpdateOnboardingDto": {
+        "type": "object",
+        "properties": {
+          "sellerType": {
+            "type": "string",
+            "enum": [
+              "NURSERY",
+              "INDIVIDUAL_GROWER",
+              "RESELLER"
+            ]
+          },
+          "contactPhone": {
+            "type": "string"
+          },
+          "businessAddress": {
+            "type": "string"
+          },
+          "tradeLicenseNo": {
+            "type": "string"
+          },
+          "shopName": {
+            "type": "string"
+          },
+          "shopDescription": {
+            "type": "string"
+          },
+          "shopPhone": {
+            "type": "string"
+          },
+          "shopDistrict": {
+            "type": "string"
+          },
+          "pickupDistrictId": {
+            "type": "number"
+          },
+          "pickupThanaId": {
+            "type": "string"
+          },
+          "shopAddress": {
+            "type": "string"
+          },
+          "logoUrl": {
+            "type": "object"
+          },
+          "bannerUrl": {
+            "type": "object"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          }
+        }
+      },
+      "UpdatePersonalStepDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "example": "Rahim Uddin"
+          },
+          "sellerType": {
+            "type": "string",
+            "enum": [
+              "NURSERY",
+              "INDIVIDUAL_GROWER",
+              "RESELLER"
+            ]
+          },
+          "contactPhone": {
+            "type": "string",
+            "example": "01712345678"
+          },
+          "businessAddress": {
+            "type": "string",
+            "example": "House 12, Mirpur, Dhaka"
+          },
+          "tradeLicenseNo": {
+            "type": "string",
+            "example": "TRAD/12345"
+          }
+        }
+      },
+      "UpdateShopStepDto": {
+        "type": "object",
+        "properties": {
+          "shopName": {
+            "type": "string",
+            "example": "Green Valley Nursery"
+          },
+          "shopPhone": {
+            "type": "string",
+            "example": "01712345678"
+          },
+          "shopDescription": {
+            "type": "string",
+            "example": "We grow seasonal plants in Sylhet."
+          },
+          "pickupDistrictId": {
+            "type": "number"
+          },
+          "pickupThanaId": {
+            "type": "string"
+          },
+          "shopAddress": {
+            "type": "string",
+            "example": "Zindabazar, Sylhet"
+          },
+          "logoUrl": {
+            "type": "object"
+          },
+          "bannerUrl": {
+            "type": "object"
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
           }
         }
       },
@@ -15280,6 +15667,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -15320,6 +15708,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -15404,6 +15793,20 @@
             "nullable": true,
             "description": "Decimal as string"
           },
+          "acceptsCod": {
+            "type": "boolean"
+          },
+          "acceptsAdvance": {
+            "type": "boolean"
+          },
+          "freeDeliveryEnabled": {
+            "type": "boolean"
+          },
+          "freeDeliveryAbove": {
+            "type": "string",
+            "nullable": true,
+            "description": "Decimal as string"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -15458,6 +15861,10 @@
           "address",
           "latitude",
           "longitude",
+          "acceptsCod",
+          "acceptsAdvance",
+          "freeDeliveryEnabled",
+          "freeDeliveryAbove",
           "status",
           "isOnVacation",
           "vacationUntil",
@@ -15479,10 +15886,10 @@
             "type": "string"
           },
           "logoUrl": {
-            "type": "string"
+            "type": "object"
           },
           "bannerUrl": {
-            "type": "string"
+            "type": "object"
           },
           "phone": {
             "type": "string",
@@ -15510,6 +15917,26 @@
           "longitude": {
             "type": "number",
             "example": 90.4125
+          },
+          "acceptsCod": {
+            "type": "boolean",
+            "default": true,
+            "description": "Shop accepts cash on delivery"
+          },
+          "acceptsAdvance": {
+            "type": "boolean",
+            "default": true,
+            "description": "Shop accepts advance payment"
+          },
+          "freeDeliveryEnabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "freeDeliveryAbove": {
+            "type": "number",
+            "nullable": true,
+            "example": 1500,
+            "description": "Seller-funded free delivery above this order amount"
           }
         }
       },
@@ -16821,8 +17248,7 @@
         },
         "required": [
           "categoryId",
-          "name",
-          "description"
+          "name"
         ]
       },
       "UpdateProductDto": {
@@ -20374,6 +20800,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -20446,6 +20873,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -20486,6 +20914,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -20628,6 +21057,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -20897,7 +21327,8 @@
             "enum": [
               "BKASH",
               "NAGAD",
-              "BANK"
+              "ROCKET",
+              "UPAY"
             ]
           },
           "accountNumber": {
@@ -20928,6 +21359,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           }
@@ -21146,7 +21578,8 @@
             "type": "string"
           },
           "productId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "shopId": {
             "type": "string"
@@ -21175,6 +21608,11 @@
               "HIDDEN"
             ]
           },
+          "refundHiddenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
           "sellerReply": {
             "type": "string",
             "nullable": true
@@ -21191,6 +21629,15 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "editableUntil": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last instant the reviewing customer may edit; fixed from createdAt."
+          },
+          "canEdit": {
+            "type": "boolean",
+            "description": "Whether the seven-day customer editing window is currently open"
           },
           "images": {
             "type": "array",
@@ -21222,10 +21669,13 @@
           "title",
           "comment",
           "status",
+          "refundHiddenAt",
           "sellerReply",
           "sellerRepliedAt",
           "createdAt",
           "updatedAt",
+          "editableUntil",
+          "canEdit",
           "images",
           "customer",
           "replyCount",
@@ -21239,7 +21689,8 @@
             "type": "string"
           },
           "productId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "shopId": {
             "type": "string"
@@ -21268,6 +21719,11 @@
               "HIDDEN"
             ]
           },
+          "refundHiddenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
           "sellerReply": {
             "type": "string",
             "nullable": true
@@ -21284,6 +21740,15 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "editableUntil": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last instant the reviewing customer may edit; fixed from createdAt."
+          },
+          "canEdit": {
+            "type": "boolean",
+            "description": "Whether the seven-day customer editing window is currently open"
           }
         },
         "required": [
@@ -21296,10 +21761,13 @@
           "title",
           "comment",
           "status",
+          "refundHiddenAt",
           "sellerReply",
           "sellerRepliedAt",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "editableUntil",
+          "canEdit"
         ]
       },
       "CreateReviewDto": {
@@ -21378,7 +21846,8 @@
             "type": "string"
           },
           "productId": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "shopId": {
             "type": "string"
@@ -21406,6 +21875,11 @@
               "VISIBLE",
               "HIDDEN"
             ]
+          },
+          "refundHiddenAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
           },
           "sellerReply": {
             "type": "string",
@@ -21444,6 +21918,7 @@
           "title",
           "comment",
           "status",
+          "refundHiddenAt",
           "sellerReply",
           "sellerRepliedAt",
           "createdAt",
@@ -24759,13 +25234,53 @@
               "SUSPENDED",
               "REJECTED"
             ]
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "logoUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "bannerUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "district": {
+            "type": "string",
+            "nullable": true
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "pickupThanaId": {
+            "type": "string",
+            "nullable": true
+          },
+          "pickupThana": {
+            "type": "object",
+            "nullable": true
           }
         },
         "required": [
           "id",
           "name",
           "slug",
-          "status"
+          "status",
+          "phone",
+          "description",
+          "logoUrl",
+          "bannerUrl",
+          "district",
+          "address",
+          "pickupThanaId",
+          "pickupThana"
         ]
       },
       "AdminSellerListItemDto": {
@@ -24878,9 +25393,6 @@
               "OTHER"
             ]
           },
-          "fileKey": {
-            "type": "string"
-          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -24890,7 +25402,6 @@
           "id",
           "sellerProfileId",
           "type",
-          "fileKey",
           "createdAt"
         ]
       },
@@ -24906,6 +25417,7 @@
               "BKASH",
               "NAGAD",
               "ROCKET",
+              "UPAY",
               "BANK"
             ]
           },
@@ -25004,6 +25516,11 @@
               "$ref": "#/components/schemas/AdminShopRefDto"
             }
           },
+          "payoutAcknowledgedAt": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time"
+          },
           "reviewedAt": {
             "type": "string",
             "nullable": true,
@@ -25046,6 +25563,7 @@
           "createdAt",
           "user",
           "shops",
+          "payoutAcknowledgedAt",
           "reviewedAt",
           "reviewedById",
           "updatedAt",
@@ -25778,6 +26296,10 @@
             "type": "number",
             "example": 1750000000000,
             "description": "Access token expiry (epoch ms)"
+          },
+          "verificationEmailSent": {
+            "type": "boolean",
+            "description": "Whether the verification email was accepted by the mail provider on registration"
           }
         },
         "required": [
@@ -25834,10 +26356,6 @@
             "type": "string",
             "example": "01712345678"
           },
-          "businessName": {
-            "type": "string",
-            "example": "Green Valley Nursery"
-          },
           "contactPhone": {
             "type": "string",
             "example": "01712345678"
@@ -25860,7 +26378,6 @@
           "email",
           "password",
           "name",
-          "businessName",
           "contactPhone"
         ]
       },

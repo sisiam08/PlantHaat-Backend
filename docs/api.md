@@ -105,7 +105,7 @@ Account and address routes are authenticated:
 |---|---|---|
 | GET/PATCH | `/users/me` | Profile; PATCH supports `name`, `phone`, `notificationPrefs` |
 | POST | `/users/me/avatar` | Multipart `file`; 5 MB |
-| GET/POST | `/addresses` | List/create; Dhaka addresses require `thanaId` |
+| GET/POST | `/addresses` | List/create; Dhaka addresses require `thanaId`. `recipientName`/`phone` may be omitted on create; the server uses the authenticated account values, but a phone must exist in one of the two sources. |
 | PATCH/DELETE | `/addresses/:id` | Update/delete |
 | POST | `/addresses/:id/default` | Set default address |
 
@@ -150,7 +150,8 @@ Checkout body: `addressId`, `paymentMethod` (`COD` or `ADVANCE`), optional `note
 Checkout recomputes product, stock, seller, shop, dues, vacation, courier and delivery
 conditions. A changed delivery total returns `409 DELIVERY_CHARGE_CHANGED`; a changed grand
 total returns `409 PRICE_CHANGED`. Replaying the same idempotency key returns the original
-order.
+order. Guest preview lookups use a bounded live-quote lane; checkout/cart lookups use
+cache/fallback while preview requests are in flight so checkout is not queued behind previews.
 
 ## 7. Orders
 
@@ -216,6 +217,11 @@ Q&A public reads cover product questions, answers and replies under products/que
 answers/reviews. Customer/seller writes cover questions, answers, replies and reports.
 Seller reads unanswered/all questions. Admin reads and resolves content reports and can
 hide/unhide content. Bodies are length-limited and HTML-stripped.
+
+Customers can ask, answer, reply and report without email verification (final owner
+policy); the account must still be `ACTIVE` and un-deleted. Sellers keep the email-
+verification requirement before posting. Ownership, duplicate, hourly rate-limit,
+moderation and report anti-spam checks still apply to unverified customers.
 
 ### Review submission and editing policy
 
@@ -434,7 +440,7 @@ Admin user/seller/shop/product/category controls:
 
 - `GET/POST /admin/users`, `GET /admin/users/:id`, suspend/reactivate.
 - `GET /admin/sellers`, detail, approve/reject/suspend/bulk-cancel/reactivate, private
-  document redirect/stream.
+  document stream (proxied through the authenticated admin endpoint).
 - `GET /admin/suspended-sellers/open-orders`.
 - `GET /admin/shops`, suspend/reactivate, dues-grace set/clear.
 - `GET /admin/products`, approve/reject/remove.
@@ -465,7 +471,8 @@ Admin content/settings/operations:
 | POST | `/uploads/documents` | Seller | 10 MB; PDF/images; private; 10/minute |
 
 Images are MIME-sniffed, re-encoded to WebP with EXIF rotation and dimension caps.
-Documents are private and exposed only through signed/short-lived access.
+Documents are private and only streamed to authorized admins through the authenticated admin
+endpoint; signed storage URLs are fetched server-side and never sent to the browser.
 
 ## 14. Realtime
 

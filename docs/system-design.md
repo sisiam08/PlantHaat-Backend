@@ -95,8 +95,9 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
   expiring.
 - Login lockout: five failed attempts trigger a 15-minute lock; suspended accounts are
   denied.
-- Seller onboarding and Q&A require verified email. Checkout does not currently enforce
-  email verification.
+- Seller onboarding requires verified email, and sellers must be verified before posting Q&A.
+  Customer Q&A (ask, answer, reply, report) does not require verification. Checkout does not
+  currently enforce email verification.
 - Admin and BFF boundaries are enforced by role/origin guards. BFF IP forwarding is trusted
   only with a matching shared BFF key.
 - Sensitive actions use short-lived, single-use reauthentication tokens.
@@ -311,6 +312,9 @@ legal review.
 - Cloudinary private documents use authenticated delivery and short-lived signed URLs; public
   assets use public upload delivery.
 - S3 public objects are immutable-cached; private objects use short-lived presigned URLs.
+- Admin document downloads are proxied: the API fetches the signed/presigned object
+  server-side and streams the bytes through the same-origin admin endpoint, so the private
+  URL never reaches the browser and cross-origin redirects cannot break the viewer.
 - Every upload starts as a PENDING `UploadedAsset`. Entity writes attach assets
   transactionally. The hourly orphan sweep relinks live references and deletes only old
   PENDING assets, skipping private documents and foreign prefixes.
