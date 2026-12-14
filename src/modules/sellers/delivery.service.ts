@@ -45,6 +45,14 @@ export class DeliveryService {
       where: { shopId: shop.id, isActive: true },
       orderBy: { charge: "asc" },
     });
+    // Payment mode is owned by the shop-level `acceptsCod`/`acceptsAdvance`
+    // fields (the checkout resolver reads only those). The legacy per-condition
+    // `paymentMode` column is no longer authoritative, so report the real mode.
+    const paymentMode = shop.acceptsCod
+      ? shop.acceptsAdvance
+        ? "COD_AND_ADVANCE"
+        : "COD_ONLY"
+      : "ADVANCE_ONLY";
     return (["INSIDE_DHAKA", "OUTSIDE_DHAKA"] as const).map((condition) => {
       const row = byCondition.get(condition);
       return {
@@ -54,7 +62,7 @@ export class DeliveryService {
         freeDeliveryAbove: row?.freeDeliveryAbove ?? legacy?.freeDeliveryAbove ?? null,
         estimatedDaysMin: row?.estimatedDaysMin ?? legacy?.estimatedDaysMin ?? 1,
         estimatedDaysMax: row?.estimatedDaysMax ?? legacy?.estimatedDaysMax ?? 3,
-        paymentMode: row?.paymentMode ?? "COD_AND_ADVANCE",
+        paymentMode,
         freeDeliveryEnabled: row?.freeDeliveryEnabled ?? false,
         isActive: row?.isActive ?? true,
         configured: Boolean(row),
@@ -79,6 +87,8 @@ export class DeliveryService {
       freeDeliveryEnabled: dto.freeDeliveryEnabled ?? existing?.freeDeliveryEnabled ?? false,
       estimatedDaysMin: dto.estimatedDaysMin ?? 1,
       estimatedDaysMax: dto.estimatedDaysMax ?? 3,
+      // Legacy column kept for older clients; checkout uses the shop-level
+      // `acceptsCod`/`acceptsAdvance` fields written by PATCH /seller/shop.
       paymentMode: dto.paymentMode,
       isActive: dto.isActive ?? true,
     };

@@ -487,10 +487,22 @@ export class OrdersService {
       groups: shopGroups,
     });
 
+    const placedShopOrders =
+      (await this.prisma.shopOrder.findMany({
+        where: { orderId },
+        select: {
+          id: true,
+          shop: { select: { sellerProfile: { select: { userId: true } } } },
+        },
+      })) ?? [];
     this.events.emit("order.placed", {
       orderId,
       customerId,
       sellerUserIds: [...new Set(shopGroups.map((g) => g.sellerUserId))],
+      sellerShopOrders: placedShopOrders.map((shopOrder) => ({
+        userId: shopOrder.shop.sellerProfile.userId,
+        shopOrderId: shopOrder.id,
+      })),
     });
 
     return this.getCustomerOrder(customerId, orderId);

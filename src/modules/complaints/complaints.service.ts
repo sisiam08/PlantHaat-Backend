@@ -293,7 +293,12 @@ export class ComplaintsService {
       where: { id, shop: { sellerProfile: { userId: sellerUserId } } },
       include: {
         attachments: true,
-        comments: { where: { isInternal: false }, orderBy: { createdAt: "asc" } },
+        refunds: true,
+        comments: {
+          where: { isInternal: false },
+          orderBy: { createdAt: "asc" },
+          include: { attachments: true },
+        },
       },
     });
     if (!complaint) {

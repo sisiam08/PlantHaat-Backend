@@ -188,12 +188,17 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
 - Server totals are authoritative. Changed expected totals return a conflict with changed
   lines.
 - COD is gated by global enablement, maximum amount and COD risk. Advance is gated by global
-  and provider settings.
+  and provider settings. Shop-level `acceptsCod`/`acceptsAdvance` are the authoritative seller
+  preferences; checkout re-reads them and rejects the whole multi-shop cart if any shop blocks
+  the selected method. The legacy per-condition `paymentMode` is not used for eligibility.
 - Order creation runs in a transaction: order, shop orders, items, stock decrement/logs,
   status history, payment records, optional payment-intent allocations and cart cleanup.
 - The order state machine is central. Transitions are atomic and write history. Courier
   booking happens on `PACKED → SHIPPED`; delivery proof, restock, payment/ledger effects,
   COD-risk signals and notifications are handled in transition logic.
+- Dispute `RETURN_TO_SELLER` closes the complaint and releases held seller funds. There is no
+  return-shipment/receipt domain flow yet, so it does not book a courier return; role UIs state
+  that no return shipment was arranged.
 - Customer cancellation is allowed only before `PACKED` (so `PENDING`/`CONFIRMED`) and strictly
   within 2 hours of order placement; the boundary is rejected. The guarded transition uses a
   conditional `updateMany where status = from`, so a racing pack cannot be cancelled afterwards.
@@ -406,6 +411,9 @@ Realtime:
 - One-time ticket via `POST /realtime/ticket`, in-memory hashed ticket store, short ticket TTL,
   maximum connection age and per-user connection cap.
 - Server events: notification creation/count/refresh and session revocation.
+- Notification `data` carries validated entity ids (for example `orderId`, `shopOrderId`,
+  `complaintId`, `productId`) used by clients to build role-specific internal links. New-order
+  notifications include the seller's shop-order id; no arbitrary URL is trusted.
 - In-memory ticket/connection state is not multi-instance safe.
 
 ## 10. Configuration and Operations

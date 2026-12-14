@@ -204,6 +204,13 @@ Complaints can be created only after the shop order is `DELIVERED`.
 | GET | `/notifications/unread-count` | Auth | Count |
 | PATCH | `/notifications/:id/read` | Auth | Mark one read |
 | POST | `/notifications/read-all` | Auth | Mark all read |
+
+Notification payloads carry validated entity ids for deep links: `ORDER_PLACED` includes
+`orderId` and the seller's `shopOrderId`; `ORDER_STATUS_CHANGED`/`ORDER_CANCELLED` include
+both ids; complaint notifications include `complaintId` (plus `shopOrderId` where relevant).
+Clients build internal routes from these ids per role and must not follow arbitrary URLs
+from `data`; informational types (for example `ANNOUNCEMENT`) open a detail view instead.
+
 | GET | `/wishlist` | Customer/Seller | Paginated |
 | POST | `/wishlist/:productId` | Customer/Seller | Idempotent add |
 | DELETE | `/wishlist/:productId` | Customer/Seller | 204 |
@@ -295,6 +302,14 @@ Seller onboarding and shop routes (`CUSTOMER` or `SELLER` for application start/
 | PUT | `/seller/delivery-conditions/:condition` | Update condition |
 | GET/POST | `/seller/delivery-zones` | Legacy zone list/create |
 | PATCH/DELETE | `/seller/delivery-zones/:id` | Legacy zone update/delete |
+
+Payment preferences: `PATCH /seller/shop` `acceptsCod` / `acceptsAdvance` are the
+authoritative shop settings read by cart and checkout. COD is additionally gated by the
+platform `payment.cod.enabled`, `order.codMaxAmount` and COD-risk checks; Advance also
+requires the platform flag plus a live provider. A seller cannot enable either method when
+the platform has disabled it. `GET /seller/delivery-conditions` now derives `paymentMode`
+from those shop fields; the legacy per-condition `paymentMode` column is kept for older
+clients but is not read by checkout.
 
 An existing customer starts an application with the same authenticated user and email.
 `SellerProfile.userId` is unique, so repeated start/submit calls cannot create a second
@@ -402,6 +417,14 @@ Refund and complaint routes:
 | POST | `/admin/complaints/:id/resolve` | Admin | Resolve |
 | POST | `/admin/complaints/:id/decision` | Admin | Decision/refund fields |
 | POST | `/admin/complaints/:id/comment` | Admin | Comment |
+
+The complaint conversation is the existing `ComplaintComment` thread (not a new messaging
+system). Customer and admin detail responses include non-internal comments with attachments;
+seller detail now includes non-internal comments with attachments and refunds. Internal admin
+comments remain hidden from customer and seller. `POST /admin/complaints/:id/decision` keeps
+its existing refund/replacement/fund-release effects and returns the updated complaint so
+clients can update without a reload. `RETURN_TO_SELLER` closes the complaint and releases any
+held seller funds; it does not book a courier return or create a return shipment.
 
 ## 11. Delivery Rates and Courier
 

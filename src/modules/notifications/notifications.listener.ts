@@ -30,6 +30,8 @@ export interface OrderPlacedEvent {
   orderId: string;
   customerId: string;
   sellerUserIds: string[];
+  /** Per-seller shop-order ids so the notification can deep-link exactly. */
+  sellerShopOrders?: { userId: string; shopOrderId: string }[];
 }
 
 export interface OrderStatusChangedEvent {
@@ -97,13 +99,19 @@ export class NotificationsListener {
 
   @OnEvent("order.placed", { async: true })
   async handleOrderPlaced(payload: OrderPlacedEvent): Promise<void> {
+    const shopOrderBySeller = new Map(
+      (payload.sellerShopOrders ?? []).map((row) => [row.userId, row.shopOrderId]),
+    );
     for (const userId of payload.sellerUserIds) {
+      const shopOrderId = shopOrderBySeller.get(userId);
       await this.notifications.create({
         userId,
         type: "ORDER_PLACED",
         title: "New order",
         body: "You have a new order to confirm.",
-        data: { orderId: payload.orderId },
+        data: shopOrderId
+          ? { orderId: payload.orderId, shopOrderId }
+          : { orderId: payload.orderId },
       });
     }
   }

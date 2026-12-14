@@ -13,7 +13,7 @@ import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
-import { clearSettings } from "./settings-test-helper";
+import { clearSettings, setSettings } from "./settings-test-helper";
 import {
   mapDistrictToSteadfast,
   useTestDeliveryRates,
@@ -475,6 +475,81 @@ describe("Checkout & orders (e2e)", () => {
       .set("Idempotency-Key", randomUUID())
       .send({ addressId: customer.addressId, paymentMethod: "COD" })
       .expect(400);
+  });
+
+  it("rejects a multi-shop checkout when one shop blocks the selected method", async () => {
+    await setSettings(app, prisma, {
+      "payment.advance.enabled": true,
+      "payment.bkash.enabled": true,
+      "payment.bkash.number": "01712345678",
+    });
+    const codOnly = await createShopWithProduct(300, 5);
+    const both = await createShopWithProduct(400, 5);
+    await prisma.shop.update({
+      where: { id: codOnly.shop.id },
+      data: { acceptsCod: true, acceptsAdvance: false },
+    });
+    await prisma.shop.update({
+      where: { id: both.shop.id },
+      data: { acceptsCod: true, acceptsAdvance: true },
+    });
+    const customer = await createCustomer();
+    const add = (variantId: string) =>
+      customer.agent
+        .put(`${API}/cart/items`)
+        .set("Origin", ORIGIN)
+        .send({ variantId, quantity: 1 })
+        .expect(200);
+    await add(codOnly.variant.id);
+    await add(both.variant.id);
+
+    const cart = await customer.agent
+      .get(`${API}/cart?districtId=${districtId}`)
+      .expect(200);
+    expect(cart.body.data.shops).toHaveLength(2);
+    const flags = new Map(
+      (cart.body.data.shops as { shopId: string }[]).map((shop) => [shop.shopId, shop]),
+    );
+    expect(flags.get(codOnly.shop.id)).toMatchObject({
+      codAllowed: true,
+      advanceAllowed: false,
+    });
+    expect(flags.get(both.shop.id)).toMatchObject({
+      codAllowed: true,
+      advanceAllowed: true,
+    });
+
+    // Advance is blocked by one shop, so no order/shop-order/payment row is
+    // created for the whole cart.
+    await customer.agent
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: customer.addressId, paymentMethod: "ADVANCE" })
+      .expect(400);
+    expect(await prisma.order.count({ where: { customerId: customer.userId } })).toBe(0);
+    expect(
+      await prisma.shopOrder.count({ where: { order: { customerId: customer.userId } } }),
+    ).toBe(0);
+    expect(
+      await prisma.payment.count({ where: { order: { customerId: customer.userId } } }),
+    ).toBe(0);
+
+    // COD is accepted by both shops and creates consistent per-shop records.
+    await customer.agent
+      .post(`${API}/checkout`)
+      .set("Origin", ORIGIN)
+      .set("Idempotency-Key", randomUUID())
+      .send({ addressId: customer.addressId, paymentMethod: "COD" })
+      .expect(200);
+    const order = await prisma.order.findFirstOrThrow({
+      where: { customerId: customer.userId },
+      include: { shopOrders: true, payments: true },
+    });
+    expect(order.paymentMethod).toBe("COD");
+    expect(order.shopOrders).toHaveLength(2);
+    expect(order.payments).toHaveLength(2);
+    expect(order.payments.every((payment) => payment.status === "PENDING")).toBe(true);
   });
 
   it("uses the admin courier-lane ETA in the cart", async () => {
