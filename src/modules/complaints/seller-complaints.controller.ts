@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -36,6 +37,7 @@ export class SellerComplaintsController {
     return this.complaintsService.getForSeller(sellerUserId, id);
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post("complaints/:id/comments")
   @ApiOperation({ summary: "Respond to a complaint" })
   @ApiEnvelopeResponse(ComplaintCommentResponseDto, { status: 201 })

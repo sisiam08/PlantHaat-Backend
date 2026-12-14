@@ -192,6 +192,7 @@ export class QaPublicController {
   }
 
   @Roles(Role.CUSTOMER, Role.SELLER)
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
   @Post("questions/:id/report")
   @ApiOperation({ summary: "Report a question" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })
@@ -204,6 +205,7 @@ export class QaPublicController {
   }
 
   @Roles(Role.CUSTOMER, Role.SELLER)
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
   @Post("answers/:id/report")
   @ApiOperation({ summary: "Report an answer" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })
@@ -228,6 +230,7 @@ export class QaPublicController {
   }
 
   @Roles(Role.CUSTOMER, Role.SELLER)
+  @Throttle({ default: { limit: 10, ttl: 60 * 60 * 1000 } })
   @Post("reviews/:id/report")
   @ApiOperation({ summary: "Report a review" })
   @ApiEnvelopeResponse(ContentReportDto, { status: 201 })

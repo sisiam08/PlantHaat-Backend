@@ -46,6 +46,7 @@ export class ComplaintsController {
     return this.complaintsService.getForCustomer(customerId, id);
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post(":id/comments")
   @ApiOperation({ summary: "Add a comment to a complaint" })
   @ApiEnvelopeResponse(ComplaintCommentResponseDto, { status: 201 })

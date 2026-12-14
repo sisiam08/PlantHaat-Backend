@@ -52,7 +52,9 @@ export class DeliveryService {
       ? shop.acceptsAdvance
         ? "COD_AND_ADVANCE"
         : "COD_ONLY"
-      : "ADVANCE_ONLY";
+      : shop.acceptsAdvance
+        ? "ADVANCE_ONLY"
+        : null;
     return (["INSIDE_DHAKA", "OUTSIDE_DHAKA"] as const).map((condition) => {
       const row = byCondition.get(condition);
       return {

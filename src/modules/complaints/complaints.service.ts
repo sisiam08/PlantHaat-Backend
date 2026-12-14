@@ -293,7 +293,6 @@ export class ComplaintsService {
       where: { id, shop: { sellerProfile: { userId: sellerUserId } } },
       include: {
         attachments: true,
-        refunds: true,
         comments: {
           where: { isInternal: false },
           orderBy: { createdAt: "asc" },

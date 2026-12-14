@@ -44,4 +44,10 @@ describe("DeliveryService.listConditions", () => {
     const conditions = await service.listConditions("u1");
     expect(conditions.every((row) => row.paymentMode === "ADVANCE_ONLY")).toBe(true);
   });
+
+  it("reports no mode when a legacy shop accepts neither method", async () => {
+    const service = createService({ id: "s1", acceptsCod: false, acceptsAdvance: false });
+    const conditions = await service.listConditions("u1");
+    expect(conditions.every((row) => row.paymentMode === null)).toBe(true);
+  });
 });

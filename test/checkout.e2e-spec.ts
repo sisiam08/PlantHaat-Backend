@@ -392,6 +392,11 @@ describe("Checkout & orders (e2e)", () => {
   });
 
   it("delivers nationwide with both payment methods when a shop has legacy zones", async () => {
+    await setSettings(app, prisma, {
+      "payment.advance.enabled": true,
+      "payment.bkash.enabled": true,
+      "payment.bkash.number": "01712345678",
+    });
     const shop = await createShopWithProduct(300, 10);
     const customer = await createCustomer();
     await customer.agent
@@ -418,6 +423,11 @@ describe("Checkout & orders (e2e)", () => {
   });
 
   it("enforces shop-level payment methods and free delivery by order amount", async () => {
+    await setSettings(app, prisma, {
+      "payment.advance.enabled": true,
+      "payment.bkash.enabled": true,
+      "payment.bkash.number": "01712345678",
+    });
     const shop = await createShopWithProduct(300, 10);
     const customer = await createCustomer();
     await prisma.shop.update({
@@ -521,12 +531,13 @@ describe("Checkout & orders (e2e)", () => {
 
     // Advance is blocked by one shop, so no order/shop-order/payment row is
     // created for the whole cart.
-    await customer.agent
+    const blocked = await customer.agent
       .post(`${API}/checkout`)
       .set("Origin", ORIGIN)
       .set("Idempotency-Key", randomUUID())
       .send({ addressId: customer.addressId, paymentMethod: "ADVANCE" })
       .expect(400);
+    expect(blocked.body.error.code).toBe("PAYMENT_METHOD_NOT_AVAILABLE");
     expect(await prisma.order.count({ where: { customerId: customer.userId } })).toBe(0);
     expect(
       await prisma.shopOrder.count({ where: { order: { customerId: customer.userId } } }),

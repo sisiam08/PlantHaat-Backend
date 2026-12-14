@@ -3482,3 +3482,23 @@ Redesign Aâ€“G; cart/checkout fixes; Settings registry + admin Settings UI 
 - No backend source or schema change was needed this session. Documented that `RETURN_TO_SELLER` closes the complaint and releases held seller funds but has no return-shipment/receipt workflow, so it does not book a courier return or create a return shipment.
 - Verification on guarded `planthaat_test`: typecheck, lint (secret + DB guard) and build pass; unit **71 suites / 495 tests**; checkout E2E **17/17**; courier/booking delivery-proof E2E **30/30**; settlement/complaint-decision E2E **16/16**; order-lifecycle + realtime notification E2E **19/19**.
 - No migration, production data/config/secret change, deployment, commit or push.
+
+## 2026-12-14 Independent review fixes and production-readiness audit
+- Code review fixes: repaired the notifications API table split, made the post-commit shop-order read unable to turn a successful checkout into a 500, made delivery-condition `paymentMode` report `null` when a legacy shop accepts neither method, asserted `PAYMENT_METHOD_NOT_AVAILABLE` in the multi-shop rejection E2E, and added endpoint throttles for email verification, password reset, review create/update, complaint comments and Q&A reports.
+- Verification on guarded `planthaat_test`: typecheck, lint (secret + DB guard) and build pass; unit **71 suites / 496 tests**; checkout E2E **17/17**; settlement + order-lifecycle + realtime **35/35**.
+- Audit evidence: backend Helmet adds HSTS on API responses, but storefront HSTS and HTTP/canonical-host redirects remain Vercel/operator settings; no web analytics provider exists (the `analytics` module is business dashboards); CAPTCHA/bot challenge is absent and requires an owner-approved provider. No migration, production data/config/secret change, commit, push or deploy.
+
+## 2026-12-14 Deferred backend review fixes: multi-shop notifications, cart eligibility, refund privacy
+- Multi-shop seller notifications: `order.placed` now carries each `shopOrderId` + shop name; the listener creates one notification per shop order for a seller, so a seller owning two shops in one order keeps both deep links. Added `notifications.listener.spec.ts` (3 cases).
+- Cart eligibility now combines platform COD/effective-Advance flags, shop acceptance and the COD amount limit, matching checkout's authoritative rules. Added cart service tests for platform/shop/limit combinations.
+- Seller complaint detail no longer includes `refunds` rows (the seller DTO never declared them); added a query-shape privacy test.
+- `RETURN_TO_SELLER` wording remains explicit that no physical return shipment is arranged; no speculative return workflow was added.
+- Verification: typecheck, lint (secret + DB guard) and build pass; unit **72 suites / 502 tests**; checkout E2E **17/17**; settlement + order-lifecycle + realtime **35/35** on guarded `planthaat_test`.
+- No schema/migration, production data/config/secret change, commit, push or deploy.
+
+## 2026-12-14 Release-gate audit: full E2E, notification dedupe and cart boundaries
+- Full backend E2E coverage completed in five fresh-process batches on guarded `planthaat_test` (35 suites): **343 passed, 2 skipped**. The two skips are the known catalog avatar/upload expectations. A single-process run hit the documented Node heap ceiling after ~71 minutes; the batched run replaced it. One transient Neon transaction-start timeout in `settings-history` passed **4/4** on isolated rerun.
+- Added a defensive `new Set(payload.sellerUserIds)` in the order-placed listener so repeated seller ids cannot produce duplicate notifications; added multi-seller and repeated-id cases. Added a COD-maximum boundary test (exactly at limit allowed, one paisa above blocked).
+- Corrected the payment documentation: the platform flag is enforced by cart/checkout; the seller UI disables a known-off control but a stored shop preference cannot bypass platform validation.
+- Verification on current source: typecheck, lint (secret + DB guard) and build pass; unit **72 suites / 505 tests**.
+- No schema/migration, production data/config/secret change, commit, push or deploy.

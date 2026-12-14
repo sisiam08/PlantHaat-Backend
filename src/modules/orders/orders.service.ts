@@ -487,14 +487,34 @@ export class OrdersService {
       groups: shopGroups,
     });
 
-    const placedShopOrders =
-      (await this.prisma.shopOrder.findMany({
-        where: { orderId },
-        select: {
-          id: true,
-          shop: { select: { sellerProfile: { select: { userId: true } } } },
-        },
-      })) ?? [];
+    // The order is already committed. A failure in this optional read must not
+    // turn a successful checkout into a 500; the notification then falls back
+    // to the order-id-only payload.
+    let placedShopOrders: {
+      id: string;
+      shop: { name: string; sellerProfile: { userId: string } };
+    }[] = [];
+    try {
+      placedShopOrders =
+        (await this.prisma.shopOrder.findMany({
+          where: { orderId },
+          select: {
+            id: true,
+            shop: {
+              select: {
+                name: true,
+                sellerProfile: { select: { userId: true } },
+              },
+            },
+          },
+        })) ?? [];
+    } catch (error) {
+      this.logger.warn(
+        `Could not load placed shop orders for ${orderId}: ${
+          error instanceof Error ? error.message : "unknown"
+        }`,
+      );
+    }
     this.events.emit("order.placed", {
       orderId,
       customerId,
@@ -502,6 +522,7 @@ export class OrdersService {
       sellerShopOrders: placedShopOrders.map((shopOrder) => ({
         userId: shopOrder.shop.sellerProfile.userId,
         shopOrderId: shopOrder.id,
+        shopName: shopOrder.shop.name,
       })),
     });
 

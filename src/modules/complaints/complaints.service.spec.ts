@@ -310,3 +310,18 @@ describe("ComplaintsService", () => {
     expect(arg.where.shopOrder.is.total).toEqual({ gte: 100, lte: 2000 });
   });
 });
+
+describe("ComplaintsService seller detail privacy", () => {
+  it("does not request or return refund rows for sellers", async () => {
+    const { service, prisma } = createService();
+    prisma.complaint.findFirst.mockResolvedValue({ id: "c1", comments: [] });
+
+    await service.getForSeller("seller-user", "c1");
+
+    const args = prisma.complaint.findFirst.mock.calls[0][0] as {
+      include: { refunds?: unknown; comments: { include?: { attachments?: boolean } } };
+    };
+    expect(args.include.refunds).toBeUndefined();
+    expect(args.include.comments.include?.attachments).toBe(true);
+  });
+});

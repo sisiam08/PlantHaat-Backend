@@ -144,6 +144,10 @@ cursor/includeTotal. Sorts are whitelisted: `newest`, `price_asc`, `price_desc`,
 | POST | `/checkout` | Customer/Seller | Required `Idempotency-Key`; 20/minute |
 | POST | `/delivery-quote/preview` | Public | Up to 10 shops and 50 lines per shop; 20/minute |
 
+`shops[].codAllowed` / `advanceAllowed` combine the platform `payment.cod.enabled` and
+effective Advance status with the shop's acceptance and the COD amount limit. Checkout
+still revalidates the selected method at order creation.
+
 Checkout body: `addressId`, `paymentMethod` (`COD` or `ADVANCE`), optional `note`,
 `expectedGrandTotal`, `expectedDeliveryTotal`.
 
@@ -204,13 +208,6 @@ Complaints can be created only after the shop order is `DELIVERED`.
 | GET | `/notifications/unread-count` | Auth | Count |
 | PATCH | `/notifications/:id/read` | Auth | Mark one read |
 | POST | `/notifications/read-all` | Auth | Mark all read |
-
-Notification payloads carry validated entity ids for deep links: `ORDER_PLACED` includes
-`orderId` and the seller's `shopOrderId`; `ORDER_STATUS_CHANGED`/`ORDER_CANCELLED` include
-both ids; complaint notifications include `complaintId` (plus `shopOrderId` where relevant).
-Clients build internal routes from these ids per role and must not follow arbitrary URLs
-from `data`; informational types (for example `ANNOUNCEMENT`) open a detail view instead.
-
 | GET | `/wishlist` | Customer/Seller | Paginated |
 | POST | `/wishlist/:productId` | Customer/Seller | Idempotent add |
 | DELETE | `/wishlist/:productId` | Customer/Seller | 204 |
@@ -224,6 +221,12 @@ from `data`; informational types (for example `ANNOUNCEMENT`) open a detail view
 | POST | `/admin/review-reports/:id/resolve` | Admin | Resolve report |
 | POST | `/admin/reviews/:id/hide` | Admin | Hide |
 | POST | `/admin/reviews/:id/unhide` | Admin | Unhide |
+
+Notification payloads carry validated entity ids for deep links: `ORDER_PLACED` includes
+`orderId` and the seller's `shopOrderId`; `ORDER_STATUS_CHANGED`/`ORDER_CANCELLED` include
+both ids; complaint notifications include `complaintId` (plus `shopOrderId` where relevant).
+Clients build internal routes from these ids per role and must not follow arbitrary URLs
+from `data`; informational types (for example `ANNOUNCEMENT`) open a detail view instead.
 
 Q&A public reads cover product questions, answers and replies under products/questions/
 answers/reviews. Customer/seller writes cover questions, answers, replies and reports.
@@ -306,10 +309,12 @@ Seller onboarding and shop routes (`CUSTOMER` or `SELLER` for application start/
 Payment preferences: `PATCH /seller/shop` `acceptsCod` / `acceptsAdvance` are the
 authoritative shop settings read by cart and checkout. COD is additionally gated by the
 platform `payment.cod.enabled`, `order.codMaxAmount` and COD-risk checks; Advance also
-requires the platform flag plus a live provider. A seller cannot enable either method when
-the platform has disabled it. `GET /seller/delivery-conditions` now derives `paymentMode`
+requires the platform flag plus a live provider. The seller UI disables a control when its
+platform flag is known to be off, and cart/checkout always re-check the platform flags so a
+stored shop preference cannot bypass them. `GET /seller/delivery-conditions` now derives `paymentMode`
 from those shop fields; the legacy per-condition `paymentMode` column is kept for older
-clients but is not read by checkout.
+clients but is not read by checkout. A legacy shop that accepts neither method reports
+`paymentMode: null` rather than claiming a method is available.
 
 An existing customer starts an application with the same authenticated user and email.
 `SellerProfile.userId` is unique, so repeated start/submit calls cannot create a second

@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
 import { ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -33,6 +34,7 @@ export class ReviewsController {
   }
 
   @Roles(Role.CUSTOMER, Role.SELLER)
+  @Throttle({ default: { limit: 20, ttl: 60 * 60 * 1000 } })
   @Post("orders/items/:orderItemId/review")
   @ApiOperation({ summary: "Review a delivered order item" })
   @ApiEnvelopeResponse(ReviewDto, { status: 201 })
@@ -45,6 +47,7 @@ export class ReviewsController {
   }
 
   @Roles(Role.CUSTOMER, Role.SELLER)
+  @Throttle({ default: { limit: 20, ttl: 60 * 60 * 1000 } })
   @Patch("reviews/:id")
   @ApiOperation({ summary: "Edit your review (within 7 days)" })
   @ApiEnvelopeResponse(ReviewDto)

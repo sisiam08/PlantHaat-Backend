@@ -31,7 +31,7 @@ export interface OrderPlacedEvent {
   customerId: string;
   sellerUserIds: string[];
   /** Per-seller shop-order ids so the notification can deep-link exactly. */
-  sellerShopOrders?: { userId: string; shopOrderId: string }[];
+  sellerShopOrders?: { userId: string; shopOrderId: string; shopName?: string }[];
 }
 
 export interface OrderStatusChangedEvent {
@@ -99,20 +99,45 @@ export class NotificationsListener {
 
   @OnEvent("order.placed", { async: true })
   async handleOrderPlaced(payload: OrderPlacedEvent): Promise<void> {
-    const shopOrderBySeller = new Map(
-      (payload.sellerShopOrders ?? []).map((row) => [row.userId, row.shopOrderId]),
-    );
-    for (const userId of payload.sellerUserIds) {
-      const shopOrderId = shopOrderBySeller.get(userId);
-      await this.notifications.create({
-        userId,
-        type: "ORDER_PLACED",
-        title: "New order",
-        body: "You have a new order to confirm.",
-        data: shopOrderId
-          ? { orderId: payload.orderId, shopOrderId }
-          : { orderId: payload.orderId },
-      });
+    // A seller may own more than one shop in the same order. Create one
+    // notification per shop order so each keeps its exact deep-link context.
+    const shopOrdersBySeller = new Map<
+      string,
+      { shopOrderId: string; shopName?: string }[]
+    >();
+    for (const row of payload.sellerShopOrders ?? []) {
+      const entries = shopOrdersBySeller.get(row.userId) ?? [];
+      entries.push({ shopOrderId: row.shopOrderId, shopName: row.shopName });
+      shopOrdersBySeller.set(row.userId, entries);
+    }
+
+    for (const userId of new Set(payload.sellerUserIds)) {
+      const shopOrders = shopOrdersBySeller.get(userId) ?? [];
+      if (shopOrders.length === 0) {
+        await this.notifications.create({
+          userId,
+          type: "ORDER_PLACED",
+          title: "New order",
+          body: "You have a new order to confirm.",
+          data: { orderId: payload.orderId },
+        });
+        continue;
+      }
+      for (const shopOrder of shopOrders) {
+        await this.notifications.create({
+          userId,
+          type: "ORDER_PLACED",
+          title: "New order",
+          body: shopOrder.shopName
+            ? `You have a new order from ${shopOrder.shopName} to confirm.`
+            : "You have a new order to confirm.",
+          data: {
+            orderId: payload.orderId,
+            shopOrderId: shopOrder.shopOrderId,
+            ...(shopOrder.shopName ? { shopName: shopOrder.shopName } : {}),
+          },
+        });
+      }
     }
   }
 

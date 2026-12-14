@@ -148,6 +148,11 @@ export class CartService {
       include: CART_ITEM_INCLUDE,
       orderBy: { createdAt: "asc" },
     });
+    const [platformCod, platformAdvance, codMaxAmount] = await Promise.all([
+      this.settings.getBoolean("payment.cod.enabled"),
+      this.settings.getEffectiveAdvance(),
+      this.settings.getNumber("order.codMaxAmount"),
+    ]);
 
     interface GroupItem {
       variantId: string;
@@ -305,8 +310,8 @@ export class CartService {
             estimatedDaysMin = delivery.estimatedDaysMin;
             estimatedDaysMax = delivery.estimatedDaysMax;
             deliveryCondition = delivery.condition;
-            codAllowed = delivery.acceptsCod;
-            advanceAllowed = delivery.acceptsAdvance;
+            codAllowed = delivery.acceptsCod && platformCod;
+            advanceAllowed = delivery.acceptsAdvance && platformAdvance;
             const quote = await this.deliveryQuote.quoteShop({
               shopId: group.shopId,
               districtId,
@@ -365,6 +370,11 @@ export class CartService {
       }
     }
 
+    const grandTotal = subtotal.plus(deliveryTotal);
+    if (codMaxAmount > 0 && grandTotal.gt(codMaxAmount)) {
+      for (const shop of shops) shop.codAllowed = false;
+    }
+
     const changedLineCount = shops.reduce(
       (count, shop) => count + shop.items.filter((item) => item.priceChanged).length,
       0,
@@ -373,7 +383,7 @@ export class CartService {
       shops,
       subtotal,
       deliveryTotal,
-      grandTotal: subtotal.plus(deliveryTotal),
+      grandTotal,
       itemCount: items.reduce((total, item) => total + item.quantity, 0),
       priceChanged: changedLineCount > 0,
       changedLineCount,
