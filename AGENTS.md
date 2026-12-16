@@ -19,11 +19,16 @@ conflict with these repo-specific rules.
   `--env-file=.env.test --test-only`.
 - Dev writes, if ever authorized, require `--allow-dev` plus
   `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`.
-- Never weaken `scripts/check-db-write-guards.mjs` or `scripts/lib/db-write-guard.ts`.
+- Production writes require `--production` plus
+  `ALLOW_PRODUCTION_DB_WRITE=YES_I_UNDERSTAND` and the approved production Neon host/database.
+  Never weaken `scripts/check-db-write-guards.mjs` or `scripts/lib/db-write-guard.ts`.
 - Do not delete `logs/` while the API is running. Do not delete `dist/` or generated Prisma
   output while needed by a running process.
-- Keep `prisma/seed.ts` as the only baseline seed entry point. `seed-thanas.ts` is a helper,
-  not a CLI seed command.
+- Keep `prisma/seed.ts` as the development baseline seed entry point and
+  `prisma/bootstrap-production.ts` as the production-only bootstrap entry point.
+  `seed-thanas.ts`, `seed-reference.ts` and `seed-target.ts` are helpers, not CLI seed
+  commands. Production deployment must never invoke demo seed scripts (`seed-demo*.ts`,
+  `seed-demo-reviews*.ts`) directly or indirectly.
 
 ## Architecture Rules
 

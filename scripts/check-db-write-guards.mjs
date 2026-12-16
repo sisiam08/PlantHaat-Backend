@@ -33,6 +33,7 @@ const writeCommands = [
   "db:migrate",
   "db:deploy",
   "db:seed",
+  "db:bootstrap",
   "db:seed:demo",
   "db:fetch:thanas",
   "db:seed:test-fixtures",

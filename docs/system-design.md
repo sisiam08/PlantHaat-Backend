@@ -440,16 +440,25 @@ Realtime:
   - Every Prisma-writing script must import the shared guard.
   - Test-only scripts hard-fail outside a `*_test` database.
   - Dev writes require `--allow-dev` and `ALLOW_DEV_DB_WRITE=YES_I_UNDERSTAND`.
+  - Production writes require `--production`, `ALLOW_PRODUCTION_DB_WRITE=YES_I_UNDERSTAND`,
+    and the approved production Neon host/database.
   - Static lint verifies guarded scripts and package commands.
 - Fixture entry point: `scripts/seed-test-fixtures.ts` is the single guarded runner for
   base, browser-demo, delivery, delivery-cache and dashboard fixtures. The fixture modules
   retain every existing scenario, ID, marker, relationship and cleanup path.
-- Production baseline seed entry point is `prisma/seed.ts`. `seed-thanas.ts` is an internal
-  helper module, not a separate seed command.
+- `prisma/seed.ts` is the development baseline seed entry point; it refuses the production
+  database. Production uses `prisma/bootstrap-production.ts` via `npm run db:bootstrap`, which
+  seeds only the required reference/config rows, the configured admin and the global commission
+  rule. `seed-reference.ts`, `seed-thanas.ts` and `seed-target.ts` are internal helpers, not
+  separate seed commands.
 - `prisma/seed-admin.ts` is an internal helper used by `prisma/seed.ts` and the runtime
   bootstrap policy. Seeding uses the same create-only policy: an existing admin is left
-  untouched and a non-admin with the configured email is refused, never promoted. The seed
-  command remains behind the database write guard.
+  untouched and a non-admin with the configured email is refused, never promoted. The
+  production bootstrap command uses the same `ensureAdminAccount` policy and Argon2id hashing;
+  both seed commands remain behind the database write guard.
+- Demo seeds (`seed-demo.ts`, `seed-demo-reviews.ts`, review cleanup) are local/test-only and
+  refuse the production database even if a dev write override is present. Production deployment
+  must never invoke them.
 
 ## 12. Current Limitations and Decisions
 

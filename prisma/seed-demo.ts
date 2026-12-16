@@ -8,6 +8,7 @@ import { Prisma, PrismaClient } from "../src/generated/prisma/client";
 import { createPrismaClient } from "../src/prisma/prisma-client";
 import { DISTRICTS } from "./data/bd-districts";
 import { DEFAULT_CATEGORIES } from "./data/categories";
+import { requireNonProductionSeedTarget } from "./seed-target";
 
 const SELLER_PASSWORD = "SellerDemo1";
 const CUSTOMER_PASSWORD = "CustomerDemo1";
@@ -251,12 +252,6 @@ const PRODUCTS: DemoProduct[] = [
   { name: "Seed Starter Tray", categorySlug: "gardening-tools", price: 220 },
   { name: "Spray Bottle 2L", categorySlug: "gardening-tools", price: 190 },
 ];
-
-function requireNonProduction(): void {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run the demo seed with NODE_ENV=production");
-  }
-}
 
 async function ensureReferenceData(prisma: PrismaClient): Promise<void> {
   for (const district of DISTRICTS) {
@@ -761,7 +756,7 @@ async function seedOrders(prisma: PrismaClient, customerIds: string[], districtI
 }
 
 async function main(): Promise<void> {
-  requireNonProduction();
+  requireNonProductionSeedTarget("the demo seed");
   const prisma = createPrismaClient();
   try {
     await ensureReferenceData(prisma);

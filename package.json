@@ -22,6 +22,7 @@
     "db:migrate": "node scripts/db-write-guard.mjs --allow-dev && prisma migrate dev",
     "db:deploy": "node scripts/db-write-guard.mjs --allow-dev && prisma migrate deploy",
     "db:seed": "node scripts/db-write-guard.mjs --allow-dev && prisma db seed",
+    "db:bootstrap": "node scripts/db-write-guard.mjs --production && tsx ./prisma/bootstrap-production.ts",
     "db:seed:demo": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo.ts",
     "db:fetch:thanas": "node scripts/db-write-guard.mjs --allow-dev && tsx ./scripts/fetch-steadfast-thanas.ts",
     "db:seed:demo:reviews": "node scripts/db-write-guard.mjs --allow-dev && tsx ./prisma/seed-demo-reviews.ts",
