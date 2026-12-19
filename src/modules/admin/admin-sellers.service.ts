@@ -20,6 +20,19 @@ import type { SuspendDto } from "./dto/suspend.dto";
 
 const OPEN_ORDER_STATUSES = ["PENDING", "CONFIRMED", "PACKED", "SHIPPED", "FAILED_DELIVERY"] as const;
 
+/**
+ * Seller profiles only exist for admins after the applicant submits the
+ * complete application. DRAFT and unsubmitted profiles stay invisible to
+ * admin lists, detail views, actions and private document downloads.
+ */
+const SUBMITTED_PROFILE_WHERE = {
+  status: { not: "DRAFT" },
+  OR: [
+    { submittedAt: { not: null } },
+    { status: { in: ["APPROVED", "SUSPENDED"] } },
+  ],
+} satisfies Prisma.SellerProfileWhereInput;
+
 const SELLER_LIST_INCLUDE = {
   user: { select: { id: true, email: true, name: true, status: true } },
   shops: {
@@ -48,7 +61,9 @@ export class AdminSellersService {
 
   async list(query: QuerySellersDto): Promise<PaginatedResult<unknown>> {
     const { page, limit, skip } = resolvePagination(query);
-    const where: Prisma.SellerProfileWhereInput = query.status ? { status: query.status } : {};
+    const where: Prisma.SellerProfileWhereInput = {
+      AND: [SUBMITTED_PROFILE_WHERE, query.status ? { status: query.status } : {}],
+    };
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.sellerProfile.findMany({
         where,
@@ -63,8 +78,8 @@ export class AdminSellersService {
   }
 
   async get(id: string) {
-    const profile = await this.prisma.sellerProfile.findUnique({
-      where: { id },
+    const profile = await this.prisma.sellerProfile.findFirst({
+      where: { AND: [{ id }, SUBMITTED_PROFILE_WHERE] },
       include: {
         user: { select: { id: true, email: true, name: true, phone: true, status: true } },
         documents: {
@@ -240,7 +255,7 @@ export class AdminSellersService {
 
   async listSuspendedOpenOrders() {
     const sellers = await this.prisma.sellerProfile.findMany({
-      where: { status: "SUSPENDED" },
+      where: { AND: [{ status: "SUSPENDED" }, SUBMITTED_PROFILE_WHERE] },
       select: {
         id: true,
         businessName: true,
@@ -427,7 +442,11 @@ export class AdminSellersService {
 
   async getDocumentPath(sellerProfileId: string, documentId: string): Promise<string> {
     const document = await this.prisma.sellerDocument.findFirst({
-      where: { id: documentId, sellerProfileId },
+      where: {
+        id: documentId,
+        sellerProfileId,
+        sellerProfile: SUBMITTED_PROFILE_WHERE,
+      },
       select: { fileKey: true },
     });
     if (!document) {
@@ -437,8 +456,8 @@ export class AdminSellersService {
   }
 
   private async getOrThrow(id: string) {
-    const profile = await this.prisma.sellerProfile.findUnique({
-      where: { id },
+    const profile = await this.prisma.sellerProfile.findFirst({
+      where: { AND: [{ id }, SUBMITTED_PROFILE_WHERE] },
       select: {
         id: true,
         userId: true,

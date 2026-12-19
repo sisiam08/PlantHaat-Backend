@@ -16,7 +16,12 @@ const meta = { ipAddress: "127.0.0.1", userAgent: "test" };
 
 function setup() {
   const prisma = {
-    sellerProfile: { findUnique: mockFn(), update: mockFn() },
+    sellerProfile: {
+      findFirst: mockFn(),
+      findMany: mockFn(),
+      count: mockFn(),
+      update: mockFn(),
+    },
     shop: { updateMany: mockFn() },
     user: { update: mockFn() },
     shopOrder: { count: mockFn().mockResolvedValue(0) },
@@ -30,10 +35,59 @@ function setup() {
   return { service, prisma };
 }
 
+describe("AdminSellersService submission visibility", () => {
+  it("excludes DRAFT and unsubmitted profiles from the admin list", async () => {
+    const { service, prisma } = setup();
+    (prisma.sellerProfile.findMany as unknown as MockFn).mockResolvedValueOnce([]);
+    (prisma.sellerProfile.count as unknown as MockFn).mockResolvedValueOnce(0);
+
+    await service.list({ page: 1, limit: 20 });
+
+    const args = (prisma.sellerProfile.findMany as unknown as MockFn).mock.calls[0][0] as {
+      where: unknown;
+    };
+    expect(args.where).toMatchObject({
+      AND: expect.arrayContaining([
+        expect.objectContaining({
+          status: { not: "DRAFT" },
+          OR: expect.arrayContaining([
+            { submittedAt: { not: null } },
+            { status: { in: ["APPROVED", "SUSPENDED"] } },
+          ]),
+        }),
+      ]),
+    });
+  });
+
+  it("hides DRAFT profiles from admin detail and actions", async () => {
+    const { service, prisma } = setup();
+    (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(null);
+    await expect(service.get("draft-profile")).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(null);
+    await expect(service.approve("draft-profile", actor, meta)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(prisma.sellerProfile.update).not.toHaveBeenCalled();
+
+    const visibility = (
+      (prisma.sellerProfile.findFirst as unknown as MockFn).mock.calls.at(-1)?.[0] as {
+        where: unknown;
+      }
+    ).where;
+    expect(visibility).toMatchObject({
+      AND: expect.arrayContaining([
+        { id: "draft-profile" },
+        expect.objectContaining({ status: { not: "DRAFT" } }),
+      ]),
+    });
+  });
+});
+
 describe("AdminSellersService approval", () => {
   it("upgrades the existing customer account to the SELLER role on approval", async () => {
     const { service, prisma } = setup();
-    (prisma.sellerProfile.findUnique as unknown as MockFn)
+    (prisma.sellerProfile.findFirst as unknown as MockFn)
       .mockResolvedValueOnce({
         id: "sp1",
         userId: "u1",
@@ -57,7 +111,7 @@ describe("AdminSellersService approval", () => {
 
   it("never demotes an administrator who owns a seller profile", async () => {
     const { service, prisma } = setup();
-    (prisma.sellerProfile.findUnique as unknown as MockFn)
+    (prisma.sellerProfile.findFirst as unknown as MockFn)
       .mockResolvedValueOnce({
         id: "sp2",
         userId: "u2",

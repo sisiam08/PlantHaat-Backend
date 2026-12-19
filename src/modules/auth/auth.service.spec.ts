@@ -184,21 +184,8 @@ describe("AuthService", () => {
   });
 
   describe("registerSeller", () => {
-    it("creates a seller draft with a nested seller profile", async () => {
+    it("rejects the legacy seller signup without creating an account or seller profile", async () => {
       const prisma = createPrismaMock();
-      prisma.user.findUnique.mockResolvedValue(null);
-      prisma.user.findFirst.mockResolvedValue(null);
-      prisma.$transaction.mockImplementation(async (op) =>
-        (op as (tx: unknown) => unknown)(prisma),
-      );
-      prisma.user.create.mockResolvedValue({
-        ...activeUser,
-        id: "u-new",
-        role: "SELLER",
-        email: "seller@b.com",
-      });
-      prisma.authToken.create.mockResolvedValue({});
-      prisma.refreshSession.create.mockResolvedValue({ id: "s2" });
       const mail = { queue: jest.fn() } as unknown as MailService;
       const service = new AuthService(
         prisma as unknown as PrismaService,
@@ -209,26 +196,21 @@ describe("AuthService", () => {
         settingsMock,
       );
 
-      const result = await service.registerSeller(
-        {
-          email: "Seller@B.com",
-          password: "Str0ngPass1!",
-          name: "Seller",
-          contactPhone: "01798765432",
-          phone: "01712345678",
-          businessAddress: " Road 2 ",
-        } as never,
-        {},
-      );
-
-      expect(result.user.role).toBe("SELLER");
-      const created = prisma.user.create.mock.calls[0][0] as {
-        data: { role: string; sellerProfile: { create: Record<string, unknown> } };
-      };
-      expect(created.data.role).toBe("SELLER");
-      expect(created.data.sellerProfile.create.businessName).toBe("Seller");
-      expect(created.data.sellerProfile.create.sellerType).toBe("NURSERY");
-      expect((mail.queue as unknown as jest.Mock).mock.calls[0]?.[1]).toBe("sellers");
+      await expect(
+        service.registerSeller(
+          {
+            email: "Seller@B.com",
+            password: "Str0ngPass1!",
+            name: "Seller",
+            contactPhone: "01798765432",
+            phone: "01712345678",
+            businessAddress: " Road 2 ",
+          } as never,
+          {},
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(mail.queue).not.toHaveBeenCalled();
     });
   });
 

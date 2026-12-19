@@ -145,13 +145,14 @@ export async function seedTestStack(): Promise<void> {
       const user = await upsertUser(prisma, seller.email, seller.name, "SELLER", seller.password);
       const profile = await prisma.sellerProfile.upsert({
         where: { userId: user.id },
-        update: { status: "APPROVED", businessName: seller.shop },
+        update: { status: "APPROVED", businessName: seller.shop, submittedAt: new Date() },
         create: {
           userId: user.id,
           businessName: seller.shop,
           contactPhone: "01722222222",
           businessAddress: "Test Road",
           status: "APPROVED",
+          submittedAt: new Date(),
           verifiedAt: new Date(),
         },
       });

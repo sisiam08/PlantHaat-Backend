@@ -25,6 +25,7 @@ import {
   SellerDocumentDto,
   SellerPayoutAccountDto,
 } from "./dto/seller-response.dto";
+import { SubmitSellerApplicationDto } from "./dto/submit-seller-application.dto";
 import { UpdateApplicationDto } from "./dto/update-application.dto";
 import { UpdateOnboardingDto } from "./dto/update-onboarding.dto";
 import { UpdatePersonalStepDto } from "./dto/update-personal-step.dto";
@@ -39,7 +40,10 @@ export class SellerApplicationController {
 
   @Post("application/start")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Start or resume a seller application for the current account" })
+  @ApiOperation({
+    summary: "Disabled legacy draft start; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   startApplication(@CurrentUser("id") userId: string) {
     return this.sellersService.startApplication(userId);
@@ -53,28 +57,40 @@ export class SellerApplicationController {
   }
 
   @Patch("application")
-  @ApiOperation({ summary: "Update the seller application" })
+  @ApiOperation({
+    summary: "Disabled legacy draft update; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   updateApplication(@CurrentUser("id") userId: string, @Body() dto: UpdateApplicationDto) {
     return this.sellersService.updateApplication(userId, dto);
   }
 
   @Patch("application/you")
-  @ApiOperation({ summary: "Save personal details and shop details atomically" })
+  @ApiOperation({
+    summary: "Disabled legacy combined draft save; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   updateOnboarding(@CurrentUser("id") userId: string, @Body() dto: UpdateOnboardingDto) {
     return this.sellersService.updateOnboarding(userId, dto);
   }
 
   @Patch("application/personal")
-  @ApiOperation({ summary: "Save the personal information step" })
+  @ApiOperation({
+    summary: "Disabled legacy personal-step draft save; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   updatePersonal(@CurrentUser("id") userId: string, @Body() dto: UpdatePersonalStepDto) {
     return this.sellersService.updatePersonal(userId, dto);
   }
 
   @Patch("application/shop")
-  @ApiOperation({ summary: "Save the shop information step" })
+  @ApiOperation({
+    summary: "Disabled legacy shop-step draft save; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   updateShopStep(@CurrentUser("id") userId: string, @Body() dto: UpdateShopStepDto) {
     return this.sellersService.updateShopStep(userId, dto);
@@ -82,14 +98,20 @@ export class SellerApplicationController {
 
   @Post("application/payout/acknowledge")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Mark the optional payout step visited and continue or skip" })
+  @ApiOperation({
+    summary: "Disabled legacy payout acknowledgement; submit the complete application instead",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerApplicationDto)
   acknowledgePayout(@CurrentUser("id") userId: string) {
     return this.sellersService.acknowledgePayoutStep(userId);
   }
 
   @Post("application/documents")
-  @ApiOperation({ summary: "Attach an uploaded document to the application" })
+  @ApiOperation({
+    summary: "Disabled legacy document attachment; include documents in the final submission",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(SellerDocumentDto, { status: 201 })
   addDocument(@CurrentUser("id") userId: string, @Body() dto: AddDocumentDto) {
     return this.sellersService.addDocument(userId, dto);
@@ -97,7 +119,10 @@ export class SellerApplicationController {
 
   @Delete("application/documents/:id")
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: "Remove a document from the application" })
+  @ApiOperation({
+    summary: "Disabled legacy document removal; include documents in the final submission",
+    deprecated: true,
+  })
   @ApiNoContentResponse({ description: "Document removed" })
   async removeDocument(@CurrentUser("id") userId: string, @Param("id") id: string) {
     await this.sellersService.removeDocument(userId, id);
@@ -105,10 +130,10 @@ export class SellerApplicationController {
 
   @Post("application/submit")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Submit the application for admin review" })
+  @ApiOperation({ summary: "Atomically submit the complete seller application for admin review" })
   @ApiEnvelopeResponse(SellerApplicationDto)
-  submit(@CurrentUser("id") userId: string) {
-    return this.sellersService.submitApplication(userId);
+  submit(@CurrentUser("id") userId: string, @Body() dto: SubmitSellerApplicationDto) {
+    return this.sellersService.submitApplication(userId, dto);
   }
 
   @Get("payout-accounts")

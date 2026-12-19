@@ -111,10 +111,15 @@ database allow-list checks. Non-test writes require the explicit `--allow-dev` f
   also accepts an optional common `attributes.additionalInfo` text for storefront display.
 - Category changes propagate kinds only to descendants/products still carrying the old
   default; deletion is blocked while children or products exist.
-- Seller registration creates a user and draft profile. An existing authenticated customer can
-  start the same application through `POST /seller/application/start`; the unique
-  `SellerProfile.userId` guarantees one application per account. Onboarding covers email
-  verification, personal details, shop, documents, payout acknowledgment and submission.
+- Seller onboarding is one atomic submission: `POST /seller/application/submit` is the only
+  write path (the legacy incremental draft endpoints and `/auth/register/seller` always
+  return `409 CONFLICT`). Wizard progress lives only in client memory; leaving, refreshing
+  or closing the tab before submitting abandons it permanently with no server draft. The
+  submit transaction creates/reuses the `DRAFT`/`REJECTED` profile, upserts the shop
+  (unique slug), replaces documents/payout accounts, attaches owned document assets, and
+  sets `PENDING`; admin notification happens post-commit with caught/logged failures. The
+  unique `SellerProfile.userId` guarantees one application per account, and payout status
+  is derived from actual `SellerPayoutAccount` rows, not acknowledgment timestamps.
 - Admin approval activates the seller, shop and same user account atomically by upgrading the
   user to `SELLER`. Customer-facing routes accept both `CUSTOMER` and `SELLER`, so approved
   sellers retain shopping. Suspension can bulk-cancel open orders.

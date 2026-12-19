@@ -41,7 +41,11 @@ describe("AdminSellersService.getDocumentPath", () => {
     );
 
     expect(prisma.sellerDocument.findFirst).toHaveBeenCalledWith({
-      where: { id: "doc1", sellerProfileId: "sp1" },
+      where: {
+        id: "doc1",
+        sellerProfileId: "sp1",
+        sellerProfile: expect.objectContaining({ status: { not: "DRAFT" } }),
+      },
       select: { fileKey: true },
     });
     expect(storage.getPrivateUrl).toHaveBeenCalledWith(
@@ -66,5 +70,29 @@ describe("AdminSellersService.getDocumentPath", () => {
     await expect(service.getDocumentPath("sp1", "missing")).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+  });
+
+  it("does not expose documents of a DRAFT or unsubmitted profile", async () => {
+    const { service, prisma, storage } = setup();
+    (prisma.sellerDocument.findFirst as unknown as MockFn).mockResolvedValue(null);
+
+    await expect(service.getDocumentPath("sp1", "doc1")).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(prisma.sellerDocument.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "doc1",
+        sellerProfileId: "sp1",
+        sellerProfile: {
+          status: { not: "DRAFT" },
+          OR: [
+            { submittedAt: { not: null } },
+            { status: { in: ["APPROVED", "SUSPENDED"] } },
+          ],
+        },
+      },
+      select: { fileKey: true },
+    });
+    expect(storage.getPrivateUrl).not.toHaveBeenCalled();
   });
 });

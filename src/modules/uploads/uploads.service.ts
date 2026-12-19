@@ -130,7 +130,7 @@ export class UploadsService {
 
   async uploadDocument(
     file: Express.Multer.File | undefined,
-    _ownerId: string,
+    ownerId: string,
   ): Promise<{ key: string }> {
     if (!file) {
       throw AppException.badRequest(ErrorCode.VALIDATION_FAILED, "A file is required");
@@ -157,6 +157,23 @@ export class UploadsService {
       visibility: "private",
       resourceType: kind === "pdf" ? "raw" : "image",
     });
+    // Track ownership so the atomic seller application submission can verify
+    // the applicant uploaded the document key they are attaching.
+    try {
+      await this.prisma.uploadedAsset.create({
+        data: {
+          publicId: stored.key,
+          resourceType: "raw",
+          url: null,
+          purpose: "seller-document",
+          ownerId,
+          status: "PENDING",
+        },
+      });
+    } catch (error) {
+      await this.storage.delete(stored.key, "private").catch((): void => undefined);
+      throw error;
+    }
     return { key: stored.key };
   }
 

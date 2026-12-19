@@ -111,6 +111,39 @@ describe("UploadsService", () => {
     });
   });
 
+  it("tracks uploaded private documents with owner and pending status", async () => {
+    const storage = {
+      put: mockFn().mockResolvedValue({
+        key: "doc-key.pdf",
+        url: "",
+        resourceType: "raw",
+      }),
+      delete: mockFn(),
+    } as unknown as StorageService;
+    const prisma = {
+      uploadedAsset: { create: mockFn().mockResolvedValue({}) },
+    } as unknown as PrismaService;
+    const service = new UploadsService(storage, prisma);
+    const pdf = Buffer.from("%PDF-1.4\n% test document\n");
+
+    const result = await service.uploadDocument(
+      file({ mimetype: "application/pdf", originalname: "nid.pdf", buffer: pdf, size: pdf.length }),
+      "user-1",
+    );
+
+    expect(result).toEqual({ key: "doc-key.pdf" });
+    expect(prisma.uploadedAsset.create).toHaveBeenCalledWith({
+      data: {
+        publicId: "doc-key.pdf",
+        resourceType: "raw",
+        url: null,
+        purpose: "seller-document",
+        ownerId: "user-1",
+        status: "PENDING",
+      },
+    });
+  });
+
   it("never throws when storage cleanup fails", async () => {
     const { service, storage } = setup();
     (storage.deleteByUrl as unknown as MockFn).mockRejectedValue(new Error("network"));

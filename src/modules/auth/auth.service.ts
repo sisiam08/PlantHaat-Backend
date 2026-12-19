@@ -166,57 +166,17 @@ export class AuthService {
     return { user: toPublicUser(user), tokens, verificationEmailSent };
   }
 
-  async registerSeller(
-    dto: RegisterSellerDto,
-    meta: SessionMeta,
-    locale: MailLocale = "bn",
+  registerSeller(
+    _dto: RegisterSellerDto,
+    _meta: SessionMeta,
+    _locale: MailLocale = "bn",
   ): Promise<AuthResult> {
-    const email = dto.email.trim().toLowerCase();
-    await this.ensureEmailAvailable(email);
-    const phone = this.normalizePhone(dto.phone);
-    if (phone) {
-      await this.ensurePhoneAvailable(phone);
-    }
-    const contactPhone = this.normalizePhone(dto.contactPhone)!;
-    const passwordHash = await hashPassword(dto.password);
-
-    const { user, token } = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({
-        data: {
-          email,
-          name: dto.name.trim(),
-          passwordHash,
-          phone,
-          role: "SELLER",
-          sellerProfile: {
-            create: {
-              businessName: dto.name.trim(),
-              contactPhone,
-              sellerType: dto.sellerType ?? "NURSERY",
-              businessAddress: dto.businessAddress?.trim() ?? "",
-            },
-          },
-        },
-        select: PUBLIC_USER_SELECT,
-      });
-      const verificationToken = await this.issueAuthToken(
-        tx,
-        created.id,
-        "EMAIL_VERIFICATION",
-        EMAIL_VERIFICATION_TTL_SECONDS,
-      );
-      return { user: created, token: verificationToken };
-    });
-
-    const verificationEmailSent = await this.sendVerificationEmail(
-      user.email,
-      user.name,
-      token,
-      locale,
-      "sellers",
+    return Promise.reject(
+      AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Seller signup now uses the unified seller application. Register a customer account and submit the final application from /seller/apply.",
+      ),
     );
-    const tokens = await this.createAuthTokens({ userId: user.id, role: user.role, meta });
-    return { user: toPublicUser(user), tokens, verificationEmailSent };
   }
 
   async login(dto: LoginDto, meta: SessionMeta): Promise<AuthResult> {

@@ -32,6 +32,7 @@ export class SellerContextService {
           },
         },
         documents: { orderBy: { createdAt: "asc" } },
+        payoutAccounts: { select: { id: true } },
       },
     });
   }

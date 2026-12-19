@@ -9,6 +9,7 @@ import { hashPassword } from "../src/common/utils/password";
 import { AppConfigService } from "../src/config/app-config.service";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { resetDatabase } from "./cleanup";
+import { createApprovedSeller } from "./seller-fixtures";
 
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
@@ -58,32 +59,8 @@ describe("Product kinds (e2e)", () => {
   });
 
   async function approvedSeller() {
-    const agent = request.agent(server);
-    const reg = await agent
-      .post(`${API}/auth/register/seller`)
-      .send({
-        email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
-        password: "Str0ngPass1!",
-        name: "Seller",
-        contactPhone: "01712345678",
-      })
-      .expect(201);
-    const userId = reg.body.data.user.id as string;
-    const profile = await prisma.sellerProfile.findUniqueOrThrow({ where: { userId } });
-    await prisma.sellerProfile.update({
-      where: { id: profile.id },
-      data: { status: "APPROVED", businessAddress: "Mirpur" },
-    });
-    const shop = await prisma.shop.create({
-      data: {
-        sellerProfileId: profile.id,
-        name: "Green Valley Nursery",
-        slug: `green-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-        status: "ACTIVE",
-        approvedAt: new Date(),
-      },
-    });
-    return { agent, shop };
+    const seller = await createApprovedSeller(server, prisma);
+    return { agent: seller.agent, shop: seller.shop };
   }
 
   async function category(kind: string, slug = `cat-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`) {

@@ -83,7 +83,7 @@ Sensitive admin actions use short-lived reauthentication tokens:
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | POST | `/auth/register` | Public | `email,password,name,phone?`; sets cookies; 5/hour |
-| POST | `/auth/register/seller` | Public | Seller registration plus draft profile; 5/hour |
+| POST | `/auth/register/seller` | Public | Deprecated legacy seller signup; always `409 CONFLICT`. Use `/auth/register` (customer) then `POST /seller/application/submit` |
 | POST | `/auth/login` | Public | `email,password`; 10/minute |
 | POST | `/auth/refresh` | Public cookie | Rotates refresh session; 30/minute |
 | POST | `/auth/logout` | Public | Revokes session family; 204 |
@@ -284,19 +284,22 @@ moderation and report anti-spam checks still apply to unverified customers.
 
 ## 9. Seller Onboarding, Shop, Products, Finance
 
-Seller onboarding and shop routes (`CUSTOMER` or `SELLER` for application start/steps; `SELLER` for approved shop operations):
+Seller onboarding is a single atomic submission; there is no server-side draft.
+The wizard collects progress only in client memory and nothing is persisted,
+visible to admins, public, or notified until the final submit succeeds:
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/seller/application/start` | Create or resume the one draft application for the authenticated account |
-| GET/PATCH | `/seller/application` | Read/update application |
-| PATCH | `/seller/application/you` | Atomic personal + shop update |
-| PATCH | `/seller/application/personal` | Personal step |
-| PATCH | `/seller/application/shop` | Shop step |
-| POST | `/seller/application/payout/acknowledge` | Payout policy acknowledgment |
-| POST | `/seller/application/documents` | `{ type, fileKey }` |
-| DELETE | `/seller/application/documents/:id` | Delete document |
-| POST | `/seller/application/submit` | Submit for review |
+| POST | `/seller/application/start` | Deprecated; always `409 CONFLICT` |
+| GET | `/seller/application` | Read own application (`403 SELLER_PROFILE_MISSING` when none submitted) |
+| PATCH | `/seller/application` | Deprecated; always `409 CONFLICT` |
+| PATCH | `/seller/application/you` | Deprecated; always `409 CONFLICT` |
+| PATCH | `/seller/application/personal` | Deprecated; always `409 CONFLICT` |
+| PATCH | `/seller/application/shop` | Deprecated; always `409 CONFLICT` |
+| POST | `/seller/application/payout/acknowledge` | Deprecated; always `409 CONFLICT` |
+| POST | `/seller/application/documents` | Deprecated; always `409 CONFLICT` |
+| DELETE | `/seller/application/documents/:id` | Deprecated; always `409 CONFLICT` |
+| POST | `/seller/application/submit` | Atomic final submission (see below); `CUSTOMER` + verified email only |
 | GET/POST | `/seller/payout-accounts` | Masked list/create |
 | DELETE | `/seller/payout-accounts/:id` | Delete |
 | GET/PATCH | `/seller/shop` | Read/upsert shop |
@@ -316,18 +319,33 @@ from those shop fields; the legacy per-condition `paymentMode` column is kept fo
 clients but is not read by checkout. A legacy shop that accepts neither method reports
 `paymentMode: null` rather than claiming a method is available.
 
-An existing customer starts an application with the same authenticated user and email.
-`SellerProfile.userId` is unique, so repeated start/submit calls cannot create a second
-application. The user keeps the customer role while the application is draft, pending or
-rejected. Admin approval upgrades that same account to `SELLER`; customer catalogue, cart,
-checkout, order and review routes remain available to `SELLER`. Pending approval, rejection,
-reapplication and suspension are returned by the application resource; suspended applications
-cannot enter the submittable state. Onboarding profile, shop and document edits are locked
-while the application is `PENDING`, `APPROVED` or `SUSPENDED`; a `REJECTED` application stays
-editable so it can be corrected and resubmitted. Payout-account create/remove is allowed while
-the application is a draft or rejected (the optional onboarding payout step) and for approved
-sellers managing their wallet, but is rejected with `CONFLICT` while `PENDING` or `SUSPENDED`.
-Approval never demotes an administrator.
+`POST /seller/application/submit` accepts one complete payload:
+`personal {fullName,sellerType,contactPhone,businessAddress,tradeLicenseNo?}`,
+`shop {shopName,shopPhone,shopDescription?,pickupDistrictId,pickupThanaId?,shopAddress,logoUrl?,bannerUrl?,latitude?,longitude?}`,
+`documents [{type,fileKey}]` (both `NID_FRONT` and `NID_BACK` required; keys must be
+owned by the submitter) and optional `payoutAccounts[] {method,accountName,accountNumber,isDefault?}`.
+The transaction creates or reuses the account's `DRAFT`/`REJECTED` profile, updates the user
+name, creates/updates the shop with a unique slug, replaces documents and payout accounts
+(encrypted/masked), attaches private document assets, and sets `PENDING` with
+`submittedAt` set and `rejectionReason` cleared. Admins are notified only after commit
+(failures are caught and logged). Errors: `403 EMAIL_NOT_VERIFIED`, `403
+ADMIN_CANNOT_PURCHASE` (admins), `422 SELLER_APPLICATION_INCOMPLETE` (missing NID side),
+`400 VALIDATION_FAILED` (bad payload, invalid/unowned documents, invalid payout),
+`400 ADDRESS_THANA_REQUIRED` (Dhaka pickup without thana), `409
+SELLER_APPLICATION_ALREADY_SUBMITTED` (already pending) and `409 CONFLICT` (approved or
+suspended profile). No `SELLER` role is assigned at registration or submission.
+
+An existing customer submits with the same authenticated user and email.
+`SellerProfile.userId` is unique, so submit cannot create a second application, and a
+`REJECTED` resubmission reuses the same profile and shop. The user keeps the customer role
+while pending or rejected. Admin approval upgrades that same account to `SELLER`; customer
+catalogue, cart, checkout, order and review routes remain available to `SELLER`. Admin
+seller list/detail/document routes exclude unsubmitted `DRAFT` profiles
+(`SUBMITTED_PROFILE_WHERE`); legacy `APPROVED`/`SUSPENDED` fixtures without `submittedAt`
+remain visible. Payout status is derived from actual `SellerPayoutAccount` rows (never
+`payoutAcknowledgedAt`): no rows means `Pending`, rows mean `Complete`; skipping never
+blocks submission and creates no placeholder. Wallet payout-account create/delete is
+restricted to `APPROVED` sellers. Approval never demotes an administrator.
 
 Seller product routes (`SELLER` plus approved-seller guard):
 

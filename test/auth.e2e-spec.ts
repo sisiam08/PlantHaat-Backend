@@ -248,14 +248,11 @@ describe("Auth (e2e)", () => {
     void registered;
   });
 
-  it("keeps registration successful when mail fails and lets the seller resend", async () => {
+  it("keeps registration successful when mail fails and lets the customer resend", async () => {
     const sendSpy = jest.spyOn(mail, "sendNow").mockResolvedValueOnce(false);
     const agent = request.agent(server);
     const payload = buildPayload();
-    const registered = await agent
-      .post(`${API}/auth/register/seller`)
-      .send({ ...payload, contactPhone: "01712345678" })
-      .expect(201);
+    const registered = await agent.post(`${API}/auth/register`).send(payload).expect(201);
     expect(registered.body.data.verificationEmailSent).toBe(false);
     const userId = registered.body.data.user.id as string;
 

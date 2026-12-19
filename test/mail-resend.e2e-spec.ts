@@ -136,10 +136,18 @@ describe("Resend sender selection and failure behaviour (e2e)", () => {
       email: email("seller"),
       password: "Str0ngPass1!",
       name: "Seller User",
-      contactPhone: "01712345678",
     };
-    const registered = await agent.post(`${API}/auth/register/seller`).send(payload).expect(201);
-    expect(registered.body.data.user.role).toBe("SELLER");
+    const registered = await agent.post(`${API}/auth/register`).send(payload).expect(201);
+    const userId = registered.body.data.user.id as string;
+    await prisma.user.update({ where: { id: userId }, data: { role: "SELLER" } });
+    await ageVerificationToken(userId);
+    fake.state.messages.length = 0;
+
+    await agent
+      .post(`${API}/auth/resend-verification`)
+      .set("Origin", ORIGIN)
+      .expect(200);
+    await waitForMessages(1);
     expect(fake.state.messages).toHaveLength(1);
     const sent = fake.state.messages[0];
     expect(sent.body.from).toBe(SELLERS_FROM);
@@ -157,10 +165,16 @@ describe("Resend sender selection and failure behaviour (e2e)", () => {
       email: email("reset_seller"),
       password: "Str0ngPass1!",
       name: "Reset Seller",
-      contactPhone: "01712345678",
     };
     await request(server).post(`${API}/auth/register`).send(customer).expect(201);
-    await request(server).post(`${API}/auth/register/seller`).send(seller).expect(201);
+    const registeredSeller = await request(server)
+      .post(`${API}/auth/register`)
+      .send(seller)
+      .expect(201);
+    await prisma.user.update({
+      where: { id: registeredSeller.body.data.user.id as string },
+      data: { role: "SELLER" },
+    });
     fake.state.messages.length = 0;
 
     await request(server)
@@ -191,14 +205,23 @@ describe("Resend sender selection and failure behaviour (e2e)", () => {
       email: email("approve_seller"),
       password: "Str0ngPass1!",
       name: "Approve Seller",
-      contactPhone: "01712345678",
     };
     const registered = await request(server)
-      .post(`${API}/auth/register/seller`)
+      .post(`${API}/auth/register`)
       .send(seller)
       .expect(201);
     const userId = registered.body.data.user.id as string;
-    const profile = await prisma.sellerProfile.findFirstOrThrow({ where: { userId } });
+    await prisma.user.update({ where: { id: userId }, data: { role: "SELLER" } });
+    const profile = await prisma.sellerProfile.create({
+      data: {
+        userId,
+        businessName: "Approve Seller Nursery",
+        contactPhone: "01712345678",
+        businessAddress: "Mirpur, Dhaka",
+        status: "PENDING",
+        submittedAt: new Date(),
+      },
+    });
     fake.state.messages.length = 0;
 
     const adminEmail = email("admin");

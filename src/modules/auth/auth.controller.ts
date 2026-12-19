@@ -116,7 +116,10 @@ export class AuthController {
   @Post("register/seller")
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { limit: 5, ttl: HOUR_MS } })
-  @ApiOperation({ summary: "Register a seller account (creates a draft seller profile)" })
+  @ApiOperation({
+    summary: "Disabled legacy seller signup; register a customer and submit the seller application",
+    deprecated: true,
+  })
   @ApiEnvelopeResponse(AuthSessionResponseDto, { status: 201 })
   @ApiErrorResponses([400, 409, 429])
   async registerSeller(

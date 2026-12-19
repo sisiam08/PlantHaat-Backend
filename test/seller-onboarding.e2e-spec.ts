@@ -12,6 +12,14 @@ import { resetDatabase } from "./cleanup";
 
 const API = "/api/v1";
 const ORIGIN = "http://localhost:3000";
+const PASSWORD = "Str0ngPass1!";
+
+let sequence = 0;
+
+function uniqueEmail(prefix: string): string {
+  sequence += 1;
+  return `${prefix}_${Date.now()}_${sequence}_${Math.random().toString(16).slice(2, 8)}@example.com`;
+}
 
 function extractCookie(response: request.Response, name: string): string | undefined {
   const header: string | string[] | undefined = response.headers["set-cookie"];
@@ -33,21 +41,14 @@ function accessTokenRole(token: string | undefined): string | undefined {
   }).role;
 }
 
-function sellerPayload() {
-  return {
-    email: `seller_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`,
-    password: "Str0ngPass1!",
-    name: "Seller User",
-    contactPhone: "01712345678",
-  };
-}
-
 describe("Seller onboarding (e2e)", () => {
   let app: INestApplication;
   let server: Server;
   let prisma: PrismaService;
+  let adminId: string;
   let adminEmail: string;
   let districtId: number;
+  let dhakaDistrictId: number;
   const adminPassword = "AdminStr0ng1!";
 
   beforeAll(async () => {
@@ -69,9 +70,8 @@ describe("Seller onboarding (e2e)", () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
-
-    adminEmail = `admin_${Date.now()}@example.com`;
-    await prisma.user.create({
+    adminEmail = uniqueEmail("admin");
+    const admin = await prisma.user.create({
       data: {
         email: adminEmail,
         name: "Admin",
@@ -80,79 +80,43 @@ describe("Seller onboarding (e2e)", () => {
         emailVerifiedAt: new Date(),
       },
     });
+    adminId = admin.id;
     const district = await prisma.district.create({
       data: {
-        name: `Sylhet ${Date.now()}`,
+        name: `Sylhet ${Date.now()}_${sequence}`,
         nameBn: "সিলেট",
         division: "Sylhet",
       },
     });
     districtId = district.id;
+    const dhaka = await prisma.district.create({
+      data: {
+        name: "Dhaka",
+        nameBn: "ঢাকা",
+        division: "Dhaka",
+      },
+    });
+    dhakaDistrictId = dhaka.id;
   });
 
-  async function registerSeller(verified = true) {
+  async function registerCustomer(options: { verified?: boolean; name?: string } = {}) {
     const agent = request.agent(server);
-    const payload = sellerPayload();
-    const res = await agent.post(`${API}/auth/register/seller`).send(payload).expect(201);
-    const userId = res.body.data.user.id as string;
-    if (verified) {
+    const email = uniqueEmail("customer");
+    const name = options.name ?? "Seller User";
+    const response = await agent
+      .post(`${API}/auth/register`)
+      .set("Origin", ORIGIN)
+      .send({ email, password: PASSWORD, name })
+      .expect(201);
+    const userId = response.body.data.user.id as string;
+    expect(response.body.data.user.role).toBe("CUSTOMER");
+    if (options.verified !== false) {
       await prisma.user.update({
         where: { id: userId },
         data: { emailVerifiedAt: new Date() },
       });
     }
-    return { agent, userId, payload };
-  }
-
-  function savePersonal(agent: ReturnType<typeof request.agent>) {
-    return agent
-      .patch(`${API}/seller/application/personal`)
-      .set("Origin", ORIGIN)
-      .send({
-        fullName: "Seller User",
-        contactPhone: "01712345678",
-        businessAddress: "Mirpur, Dhaka",
-      });
-  }
-
-  function saveShop(agent: ReturnType<typeof request.agent>, name = "Green Valley Nursery") {
-    return agent
-      .patch(`${API}/seller/application/shop`)
-      .set("Origin", ORIGIN)
-      .send({
-        shopName: name,
-        shopPhone: "01812345678",
-        shopDescription: "Seasonal plants grown locally.",
-        pickupDistrictId: districtId,
-        shopAddress: "Zindabazar, Sylhet",
-      });
-  }
-
-  async function uploadDocument(
-    agent: ReturnType<typeof request.agent>,
-    type: "NID_FRONT" | "NID_BACK" | "TRADE_LICENSE",
-  ) {
-    const uploaded = await agent
-      .post(`${API}/uploads/documents`)
-      .set("Origin", ORIGIN)
-      .attach("file", Buffer.from("%PDF-1.4\n% test document\n"), {
-        filename: `${type}.pdf`,
-        contentType: "application/pdf",
-      })
-      .expect(201);
-    return agent
-      .post(`${API}/seller/application/documents`)
-      .set("Origin", ORIGIN)
-      .send({ type, fileKey: uploaded.body.data.key })
-      .expect(201);
-  }
-
-  async function completeSteps(agent: ReturnType<typeof request.agent>) {
-    await savePersonal(agent).expect(200);
-    await saveShop(agent).expect(200);
-    await uploadDocument(agent, "NID_FRONT");
-    await uploadDocument(agent, "NID_BACK");
-    await agent.post(`${API}/seller/application/payout/acknowledge`).set("Origin", ORIGIN).expect(200);
+    return { agent, userId, email, name, registerResponse: response };
   }
 
   async function adminAgent() {
@@ -164,257 +128,209 @@ describe("Seller onboarding (e2e)", () => {
     return agent;
   }
 
-  it("blocks every wizard write until the email is verified", async () => {
-    const { agent } = await registerSeller(false);
-    const calls = [
-      () => agent.patch(`${API}/seller/application/personal`).send({ contactPhone: "01712345678" }),
-      () => agent.patch(`${API}/seller/application/shop`).send({ shopName: "Blocked Shop" }),
-      () =>
-        agent
-          .post(`${API}/seller/application/documents`)
-          .send({ type: "NID_FRONT", fileKey: "documents/test.pdf" }),
-      () => agent.post(`${API}/seller/application/payout/acknowledge`).send({}),
-      () => agent.post(`${API}/seller/application/submit`).send({}),
-    ];
-    for (const call of calls) {
-      const response = await call().set("Origin", ORIGIN).expect(403);
-      expect(response.body.error.code).toBe("EMAIL_NOT_VERIFIED");
-    }
-  });
-
-  it("unlocks step 1 after the email is verified", async () => {
-    const { agent, userId } = await registerSeller(false);
-    const application = await agent.get(`${API}/seller/application`).expect(200);
-    expect(application.body.data.emailVerified).toBe(false);
-    expect(application.body.data.currentStep).toBe("email");
-
-    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
-    const unlocked = await agent.get(`${API}/seller/application`).expect(200);
-    expect(unlocked.body.data.emailVerified).toBe(true);
-    expect(unlocked.body.data.currentStep).toBe("personal");
-    const saved = await savePersonal(agent).expect(200);
-    expect(saved.body.data.steps.personal).toBe(true);
-    expect(saved.body.data.currentStep).toBe("shop");
-  });
-
-  it("rejects out-of-order saves with the previous step name", async () => {
-    const { agent } = await registerSeller();
-    const shopFirst = await saveShop(agent).expect(422);
-    expect(shopFirst.body.error.code).toBe("PREVIOUS_STEP_INCOMPLETE");
-    expect(shopFirst.body.error.details.step).toBe("personal");
-
-    await savePersonal(agent).expect(200);
-    const payoutFirst = await agent
-      .post(`${API}/seller/application/payout/acknowledge`)
+  async function uploadDocument(agent: ReturnType<typeof request.agent>) {
+    const uploaded = await agent
+      .post(`${API}/uploads/documents`)
       .set("Origin", ORIGIN)
-      .expect(422);
-    expect(payoutFirst.body.error.details.step).toBe("shop");
-
-    await saveShop(agent).expect(200);
-    const oneNid = await uploadDocument(agent, "NID_FRONT");
-    expect(oneNid.body.data.type).toBe("NID_FRONT");
-    const payoutBeforeDocs = await agent
-      .post(`${API}/seller/application/payout/acknowledge`)
-      .set("Origin", ORIGIN)
-      .expect(422);
-    expect(payoutBeforeDocs.body.error.details.step).toBe("documents");
-  });
-
-  it("saves each step and keeps shop description with its 500 character limit", async () => {
-    const { agent } = await registerSeller();
-    await savePersonal(agent).expect(200);
-    const saved = await saveShop(agent).expect(200);
-    expect(saved.body.data.shop.name).toBe("Green Valley Nursery");
-    expect(saved.body.data.shop.phone).toBe("01812345678");
-    expect(saved.body.data.steps.shop).toBe(true);
-    expect(saved.body.data.currentStep).toBe("documents");
-
-    const tooLong = await agent
-      .patch(`${API}/seller/application/shop`)
-      .set("Origin", ORIGIN)
-      .send({ shopDescription: "x".repeat(501) })
-      .expect(400);
-    expect(tooLong.body.error.code).toBe("VALIDATION_FAILED");
-  });
-
-  it("treats the optional payout step as complete after an explicit skip", async () => {
-    const { agent } = await registerSeller();
-    await savePersonal(agent).expect(200);
-    await saveShop(agent).expect(200);
-    await uploadDocument(agent, "NID_FRONT");
-    await uploadDocument(agent, "NID_BACK");
-
-    const acknowledged = await agent
-      .post(`${API}/seller/application/payout/acknowledge`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    expect(acknowledged.body.data.steps.payout).toBe(true);
-    expect(acknowledged.body.data.currentStep).toBe("review");
-
-    const submitted = await agent
-      .post(`${API}/seller/application/submit`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    expect(submitted.body.data.status).toBe("PENDING");
-  });
-
-  it("rejects submission before earlier steps are complete", async () => {
-    const { agent } = await registerSeller();
-    const res = await agent
-      .post(`${API}/seller/application/submit`)
-      .set("Origin", ORIGIN)
-      .expect(422);
-    expect(res.body.error.code).toBe("PREVIOUS_STEP_INCOMPLETE");
-    expect(res.body.error.details.step).toBe("personal");
-  });
-
-  it("keeps all steps unlocked after a rejection and allows resubmission", async () => {
-    const { agent, userId } = await registerSeller();
-    await completeSteps(agent);
-    await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
-
-    const admin = await adminAgent();
-    const queue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
-    const profile = queue.body.data.find((p: { userId: string }) => p.userId === userId) as {
-      id: string;
-    };
-    await admin
-      .post(`${API}/admin/sellers/${profile.id}/reject`)
-      .set("Origin", ORIGIN)
-      .send({ reason: "Trade license unreadable" })
+      .attach("file", Buffer.from("%PDF-1.4\n% test document\n"), {
+        filename: `nid-${sequence}-${Math.random().toString(16).slice(2, 8)}.pdf`,
+        contentType: "application/pdf",
+      })
       .expect(201);
+    return uploaded.body.data.key as string;
+  }
 
-    const rejected = await agent.get(`${API}/seller/application`).expect(200);
-    expect(rejected.body.data.status).toBe("REJECTED");
-    expect(rejected.body.data.steps).toEqual({
-      personal: true,
-      shop: true,
-      documents: true,
-      payout: true,
-    });
+  async function uploadDocumentPair(agent: ReturnType<typeof request.agent>) {
+    return {
+      nidFront: await uploadDocument(agent),
+      nidBack: await uploadDocument(agent),
+    };
+  }
 
-    await saveShop(agent, "Green Valley Nursery 2").expect(200);
-    const resubmitted = await agent
-      .post(`${API}/seller/application/submit`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    expect(resubmitted.body.data.status).toBe("PENDING");
-  });
-
-  it("keeps the old combined endpoint working for compatibility", async () => {
-    const { agent } = await registerSeller();
-    const saved = await agent
-      .patch(`${API}/seller/application/you`)
-      .set("Origin", ORIGIN)
-      .send({
+  function payload(
+    docs: { nidFront: string; nidBack: string },
+    overrides: {
+      fullName?: string;
+      shopName?: string;
+      shopPhone?: string;
+      pickupDistrictId?: number;
+      pickupThanaId?: string;
+      documents?: { type: string; fileKey: string }[];
+      payoutAccounts?: {
+        method: string;
+        accountName: string;
+        accountNumber: string;
+        isDefault?: boolean;
+      }[];
+      includePayoutAccounts?: boolean;
+    } = {},
+  ) {
+    const body: Record<string, unknown> = {
+      personal: {
+        fullName: overrides.fullName ?? "Seller User",
         sellerType: "NURSERY",
         contactPhone: "01712345678",
         businessAddress: "Mirpur, Dhaka",
-        shopName: "Atomic Shop",
-        shopPhone: "01812345678",
-        shopDistrict: "Sylhet",
-        shopAddress: "Zindabazar",
-      })
-      .expect(200);
-    expect(saved.body.data.personalPhone).toBe("+8801712345678");
-    expect(saved.body.data.shop.name).toBe("Atomic Shop");
-  });
+        tradeLicenseNo: "TRAD-123",
+      },
+      shop: {
+        shopName: overrides.shopName ?? "Green Valley Nursery",
+        shopPhone: overrides.shopPhone ?? "01812345678",
+        shopDescription: "Seasonal plants grown locally.",
+        pickupDistrictId: overrides.pickupDistrictId ?? districtId,
+        pickupThanaId: overrides.pickupThanaId,
+        shopAddress: "Zindabazar, Sylhet",
+      },
+      documents: overrides.documents ?? [
+        { type: "NID_FRONT", fileKey: docs.nidFront },
+        { type: "NID_BACK", fileKey: docs.nidBack },
+      ],
+    };
+    if (overrides.includePayoutAccounts !== false) {
+      body.payoutAccounts = overrides.payoutAccounts ?? [];
+    }
+    return body;
+  }
 
-  it("keeps shop-level payment methods and free delivery in one shop update", async () => {
-    const { agent } = await registerSeller();
-    const saved = await agent
-      .patch(`${API}/seller/shop`)
+  function submitApplication(
+    agent: ReturnType<typeof request.agent>,
+    docs: { nidFront: string; nidBack: string },
+    overrides: Parameters<typeof payload>[1] = {},
+  ) {
+    return agent
+      .post(`${API}/seller/application/submit`)
       .set("Origin", ORIGIN)
-      .send({
-        name: "Payment Test Shop",
-        acceptsCod: true,
-        acceptsAdvance: false,
-        freeDeliveryEnabled: true,
-        freeDeliveryAbove: 1000,
-      })
-      .expect(200);
-    expect(saved.body.data.acceptsCod).toBe(true);
-    expect(saved.body.data.acceptsAdvance).toBe(false);
-    expect(Number(saved.body.data.freeDeliveryAbove)).toBe(1000);
+      .send(payload(docs, overrides));
+  }
 
-    const invalid = await agent
-      .patch(`${API}/seller/shop`)
+  async function submitCompleteApplication(
+    options: { name?: string; shopName?: string; payoutAccounts?: never[] } = {},
+  ) {
+    const customer = await registerCustomer({ name: options.name });
+    const docs = await uploadDocumentPair(customer.agent);
+    const response = await submitApplication(customer.agent, docs, {
+      fullName: options.name ?? "Seller User",
+      shopName: options.shopName ?? "Green Valley Nursery",
+      payoutAccounts: options.payoutAccounts ?? [],
+    }).expect(200);
+    return { ...customer, docs, response };
+  }
+
+  it("guest registers as a customer and submits a complete application atomically", async () => {
+    const customer = await registerCustomer();
+    expect(
+      await prisma.notification.count({
+        where: { userId: adminId, title: "New seller application" },
+      }),
+    ).toBe(0);
+    const unstarted = await customer.agent
+      .get(`${API}/seller/application`)
       .set("Origin", ORIGIN)
-      .send({ acceptsCod: false, acceptsAdvance: false })
-      .expect(400);
-    expect(invalid.body.error.code).toBe("VALIDATION_FAILED");
-  });
+      .expect(403);
+    expect(unstarted.body.error.code).toBe("SELLER_PROFILE_MISSING");
 
-  it("lets an existing customer start once for the same account", async () => {
-    const agent = request.agent(server);
-    const email = `customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
-    const registered = await agent
-      .post(`${API}/auth/register`)
-      .set("Origin", ORIGIN)
-      .send({ email, password: "CustomerPass1!", name: "Existing Customer" })
-      .expect(201);
-    const userId = registered.body.data.user.id as string;
-    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs).expect(200);
+    expect(submitted.body.data).toMatchObject({
+      status: "PENDING",
+      email: customer.email,
+      emailVerified: true,
+      businessName: "Green Valley Nursery",
+      contactPhone: "+8801712345678",
+      businessAddress: "Mirpur, Dhaka",
+      steps: { personal: true, shop: true, documents: true, payout: false },
+      currentStep: "payout",
+      shop: {
+        name: "Green Valley Nursery",
+        phone: "01812345678",
+        district: expect.stringContaining("Sylhet"),
+        status: "PENDING",
+      },
+    });
+    expect(submitted.body.data.submittedAt).toBeTruthy();
+    expect(submitted.body.data.rejectionReason).toBeNull();
 
-    const started = await agent
-      .post(`${API}/seller/application/start`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    const profileId = started.body.data.id as string;
-    expect(started.body.data.email).toBe(email);
-    expect(started.body.data.status).toBe("DRAFT");
-
-    const repeated = await agent
-      .post(`${API}/seller/application/start`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    expect(repeated.body.data.id).toBe(profileId);
-    expect(await prisma.sellerProfile.count({ where: { userId } })).toBe(1);
-
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: customer.userId } });
     expect(user.role).toBe("CUSTOMER");
+    expect(user.name).toBe("Seller User");
+    const profiles = await prisma.sellerProfile.findMany({
+      where: { userId: customer.userId },
+      include: { shops: true, documents: true },
+    });
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0].status).toBe("PENDING");
+    expect(profiles[0].shops).toHaveLength(1);
+    expect(profiles[0].shops[0].status).toBe("PENDING");
+    expect(profiles[0].documents).toHaveLength(2);
+    expect(profiles[0].shops[0].slug).toMatch(/^green-valley-nursery-/);
+    expect(
+      await prisma.notification.count({
+        where: { userId: adminId, title: "New seller application" },
+      }),
+    ).toBe(1);
+
+    const assets = await prisma.uploadedAsset.findMany({
+      where: { ownerId: customer.userId, purpose: "seller-document" },
+    });
+    expect(assets).toHaveLength(2);
+    expect(assets.every((asset) => asset.status === "ATTACHED" && asset.url === null)).toBe(
+      true,
+    );
+
+    // The pending shop is not public and the customer still has no seller role.
+    const slug = profiles[0].shops[0].slug;
+    const publicShops = await request(server).get(`${API}/shops`).expect(200);
+    expect(
+      publicShops.body.data.some((shop: { slug: string }) => shop.slug === slug),
+    ).toBe(false);
+    await request(server).get(`${API}/shops/${slug}`).expect(404);
+    await customer.agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(403);
+
+    const admin = await adminAgent();
+    const queue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
+    expect(
+      queue.body.data.some((profile: { id: string }) => profile.id === profiles[0].id),
+    ).toBe(true);
   });
 
-  it("upgrades the same account on approval and keeps customer shopping access", async () => {
-    const agent = request.agent(server);
-    const email = `customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
-    const registered = await agent
-      .post(`${API}/auth/register`)
+  it("existing customer authenticates and continues without a duplicate account", async () => {
+    const customer = await registerCustomer({ name: "Existing Customer" });
+    const loginAgent = request.agent(server);
+    await loginAgent
+      .post(`${API}/auth/login`)
       .set("Origin", ORIGIN)
-      .send({ email, password: "CustomerPass1!", name: "Shopping Seller" })
-      .expect(201);
-    const userId = registered.body.data.user.id as string;
-    await prisma.user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
+      .send({ email: customer.email, password: PASSWORD })
+      .expect(200);
+    const docs = await uploadDocumentPair(loginAgent);
+    const submitted = await submitApplication(loginAgent, docs, {
+      fullName: "Existing Customer",
+      shopName: "Existing Customer Plants",
+    }).expect(200);
+    expect(submitted.body.data.status).toBe("PENDING");
+    expect(await prisma.user.count({ where: { email: customer.email } })).toBe(1);
+    expect(await prisma.sellerProfile.count({ where: { userId: customer.userId } })).toBe(1);
+    expect(await prisma.sellerProfile.findFirstOrThrow({ where: { userId: customer.userId } }))
+      .toMatchObject({ businessName: "Existing Customer Plants", status: "PENDING" });
+  });
 
-    // Capture the session created while the account was still a customer.
-    const staleAccessToken = extractCookie(registered, "ph_at");
-    const staleRefreshToken = extractCookie(registered, "ph_rt");
+  it("upgrades the same account on approval and keeps customer and session behavior", async () => {
+    const customer = await registerCustomer({ name: "Shopping Seller" });
+    const staleAccessToken = extractCookie(customer.registerResponse, "ph_at");
+    const staleRefreshToken = extractCookie(customer.registerResponse, "ph_rt");
     expect(accessTokenRole(staleAccessToken)).toBe("CUSTOMER");
 
-    const otherAgent = request.agent(server);
-    const otherEmail = `other_customer_${Date.now()}_${Math.random().toString(16).slice(2, 8)}@example.com`;
-    const otherRegistered = await otherAgent
-      .post(`${API}/auth/register`)
-      .set("Origin", ORIGIN)
-      .send({ email: otherEmail, password: "CustomerPass1!", name: "Other Customer" })
-      .expect(201);
-    const otherAccessToken = extractCookie(otherRegistered, "ph_at");
-    expect(accessTokenRole(otherAccessToken)).toBe("CUSTOMER");
+    const other = await registerCustomer({ name: "Other Customer" });
+    const otherAccessToken = extractCookie(other.registerResponse, "ph_at");
 
-    const started = await agent
-      .post(`${API}/seller/application/start`)
-      .set("Origin", ORIGIN)
-      .expect(200);
-    const profileId = started.body.data.id as string;
+    const docs = await uploadDocumentPair(customer.agent);
+    await submitApplication(customer.agent, docs, { fullName: "Shopping Seller" }).expect(200);
+    const profile = await prisma.sellerProfile.findUniqueOrThrow({
+      where: { userId: customer.userId },
+      include: { shops: true },
+    });
+    await customer.agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(403);
 
-    await completeSteps(agent);
-    await agent.post(`${API}/seller/application/submit`).set("Origin", ORIGIN).expect(200);
-
-    // A customer awaiting approval cannot reach seller-only operations.
-    await agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(403);
-
-    // A pending application is under review: payout details are locked.
-    const pendingPayout = await agent
+    const pendingPayout = await customer.agent
       .post(`${API}/seller/payout-accounts`)
       .set("Origin", ORIGIN)
       .send({ method: "BKASH", accountName: "Shopping Seller", accountNumber: "01712345678" });
@@ -423,15 +339,19 @@ describe("Seller onboarding (e2e)", () => {
 
     const admin = await adminAgent();
     await admin
-      .post(`${API}/admin/sellers/${profileId}/approve`)
+      .post(`${API}/admin/sellers/${profile.id}/approve`)
       .set("Origin", ORIGIN)
       .expect(201);
 
-    const approved = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    expect(approved.role).toBe("SELLER");
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: customer.userId } })).role).toBe(
+      "SELLER",
+    );
+    const publicShop = await request(server)
+      .get(`${API}/shops/${profile.shops[0].slug}`)
+      .expect(200);
+    expect(publicShop.body.data.id).toBe(profile.shops[0].id);
 
-    // The access token still carries CUSTOMER, but the backend re-reads the
-    // database role on every request, so it must not block the approved seller.
+    // The access token still carries CUSTOMER, but protected routes re-read the DB role.
     const staleMe = await request(server)
       .get(`${API}/auth/me`)
       .set("Cookie", `ph_at=${staleAccessToken}`)
@@ -443,103 +363,642 @@ describe("Seller onboarding (e2e)", () => {
       .set("Origin", ORIGIN)
       .expect(200);
 
-    // Refresh rotation must reissue an access token with the current role.
     const refreshed = await request(server)
       .post(`${API}/auth/refresh`)
       .set("Cookie", `ph_rt=${staleRefreshToken}`)
       .expect(200);
-    const refreshedAccess = extractCookie(refreshed, "ph_at");
-    const refreshedRefresh = extractCookie(refreshed, "ph_rt");
-    expect(accessTokenRole(refreshedAccess)).toBe("SELLER");
-    expect(refreshedRefresh).toBeDefined();
-    const refreshedMe = await request(server)
-      .get(`${API}/auth/me`)
-      .set("Cookie", `ph_at=${refreshedAccess}`)
-      .expect(200);
-    expect(refreshedMe.body.data.role).toBe("SELLER");
-    const rotatedAgain = await request(server)
-      .post(`${API}/auth/refresh`)
-      .set("Cookie", `ph_rt=${refreshedRefresh}`)
-      .expect(200);
-    expect(accessTokenRole(extractCookie(rotatedAgain, "ph_at"))).toBe("SELLER");
+    expect(accessTokenRole(extractCookie(refreshed, "ph_at"))).toBe("SELLER");
 
-    // The approved account can now use seller-only operations.
-    await agent.get(`${API}/seller/orders`).set("Origin", ORIGIN).expect(200);
-
-    // A different customer's session is untouched.
+    // A different customer's session and role stay untouched.
     await request(server)
       .get(`${API}/seller/orders`)
       .set("Cookie", `ph_at=${otherAccessToken}`)
       .set("Origin", ORIGIN)
       .expect(403);
-    const otherMe = await request(server)
-      .get(`${API}/auth/me`)
-      .set("Cookie", `ph_at=${otherAccessToken}`)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: other.userId } })).role).toBe(
+      "CUSTOMER",
+    );
+
+    // The upgraded account keeps customer shopping routes.
+    await customer.agent.get(`${API}/cart`).set("Origin", ORIGIN).expect(200);
+    await customer.agent.get(`${API}/orders`).set("Origin", ORIGIN).expect(200);
+    await customer.agent.get(`${API}/wishlist`).set("Origin", ORIGIN).expect(200);
+  });
+
+  it("blocks unverified accounts from submitting and creates no server progress", async () => {
+    const customer = await registerCustomer({ verified: false });
+    const docs = await uploadDocumentPair(customer.agent);
+    const blocked = await submitApplication(customer.agent, docs).expect(403);
+    expect(blocked.body.error.code).toBe("EMAIL_NOT_VERIFIED");
+    expect(await prisma.sellerProfile.count()).toBe(0);
+    expect(await prisma.shop.count()).toBe(0);
+    expect(await prisma.notification.count({ where: { title: "New seller application" } })).toBe(
+      0,
+    );
+    expect(
+      (
+        await prisma.uploadedAsset.findMany({
+          where: { ownerId: customer.userId, purpose: "seller-document" },
+        })
+      ).every((asset) => asset.status === "PENDING"),
+    ).toBe(true);
+
+    await prisma.user.update({
+      where: { id: customer.userId },
+      data: { emailVerifiedAt: new Date() },
+    });
+    const submitted = await submitApplication(customer.agent, docs).expect(200);
+    expect(submitted.body.data.status).toBe("PENDING");
+  });
+
+  it("keeps normal customer registration and permanently disables legacy seller signup", async () => {
+    const before = await prisma.user.count();
+    const legacy = await request(server)
+      .post(`${API}/auth/register/seller`)
+      .set("Origin", ORIGIN)
+      .send({
+        email: uniqueEmail("legacy_seller"),
+        password: PASSWORD,
+        name: "Legacy Seller",
+        contactPhone: "01712345678",
+      })
+      .expect(409);
+    expect(legacy.body.error.code).toBe("CONFLICT");
+    expect(await prisma.user.count()).toBe(before);
+    expect(await prisma.sellerProfile.count()).toBe(0);
+
+    const customer = await registerCustomer();
+    expect(customer.registerResponse.body.data.user.role).toBe("CUSTOMER");
+  });
+
+  it("neutralizes every legacy draft write endpoint without persisting progress", async () => {
+    const customer = await registerCustomer();
+    const calls = [
+      () => customer.agent.post(`${API}/seller/application/start`).send({}),
+      () =>
+        customer.agent
+          .patch(`${API}/seller/application`)
+          .send({ contactPhone: "01712345678" }),
+      () =>
+        customer.agent
+          .patch(`${API}/seller/application/personal`)
+          .send({ fullName: "Draft", contactPhone: "01712345678", businessAddress: "Dhaka" }),
+      () =>
+        customer.agent
+          .patch(`${API}/seller/application/shop`)
+          .send({ shopName: "Draft Shop", shopPhone: "01812345678" }),
+      () =>
+        customer.agent
+          .patch(`${API}/seller/application/you`)
+          .send({ contactPhone: "01712345678", shopName: "Draft Shop" }),
+      () => customer.agent.post(`${API}/seller/application/payout/acknowledge`).send({}),
+      () =>
+        customer.agent
+          .post(`${API}/seller/application/documents`)
+          .send({ type: "NID_FRONT", fileKey: "documents/draft.pdf" }),
+      () =>
+        customer.agent.delete(`${API}/seller/application/documents/00000000-0000-0000-0000-000000000000`),
+    ];
+    for (const call of calls) {
+      const response = await call().set("Origin", ORIGIN).expect(409);
+      expect(response.body.error.code).toBe("CONFLICT");
+    }
+    expect(await prisma.sellerProfile.count()).toBe(0);
+    expect(await prisma.shop.count()).toBe(0);
+    expect(await prisma.sellerDocument.count()).toBe(0);
+    expect(await prisma.notification.count({ where: { title: "New seller application" } })).toBe(
+      0,
+    );
+  });
+
+  it("rejects incomplete or invalid final payloads atomically", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+
+    await customer.agent
+      .post(`${API}/seller/application/submit`)
+      .set("Origin", ORIGIN)
+      .send({})
+      .expect(400);
+
+    const singleDocument = await submitApplication(customer.agent, docs, {
+      documents: [{ type: "NID_FRONT", fileKey: docs.nidFront }],
+    }).expect(400);
+    expect(singleDocument.body.error.code).toBe("VALIDATION_FAILED");
+
+    const missingBack = await submitApplication(customer.agent, docs, {
+      documents: [
+        { type: "NID_FRONT", fileKey: docs.nidFront },
+        { type: "OTHER", fileKey: docs.nidBack },
+      ],
+    }).expect(422);
+    expect(missingBack.body.error.code).toBe("SELLER_APPLICATION_INCOMPLETE");
+
+    const unknownDistrict = await submitApplication(customer.agent, docs, {
+      pickupDistrictId: 999999,
+    }).expect(400);
+    expect(unknownDistrict.body.error.code).toBe("VALIDATION_FAILED");
+
+    const dhakaWithoutThana = await submitApplication(customer.agent, docs, {
+      pickupDistrictId: dhakaDistrictId,
+    }).expect(400);
+    expect(dhakaWithoutThana.body.error.code).toBe("ADDRESS_THANA_REQUIRED");
+
+    const invalidPayout = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [
+        { method: "BKASH", accountName: "Seller", accountNumber: "12345" },
+      ],
+    }).expect(400);
+    expect(invalidPayout.body.error.code).toBe("VALIDATION_FAILED");
+
+    const tooLongDescription = await customer.agent
+      .post(`${API}/seller/application/submit`)
+      .set("Origin", ORIGIN)
+      .send({
+        ...payload(docs),
+        shop: { ...(payload(docs).shop as Record<string, unknown>), shopDescription: "x".repeat(501) },
+      })
+      .expect(400);
+    expect(tooLongDescription.body.error.code).toBe("VALIDATION_FAILED");
+
+    expect(await prisma.sellerProfile.count()).toBe(0);
+    expect(await prisma.shop.count()).toBe(0);
+    expect(await prisma.sellerPayoutAccount.count()).toBe(0);
+    expect(await prisma.notification.count({ where: { title: "New seller application" } })).toBe(
+      0,
+    );
+
+    const submitted = await submitApplication(customer.agent, docs).expect(200);
+    expect(submitted.body.data.status).toBe("PENDING");
+    expect(await prisma.sellerProfile.count()).toBe(1);
+  });
+
+  it("only accepts document keys uploaded by the same applicant", async () => {
+    const owner = await registerCustomer();
+    const ownerDocs = await uploadDocumentPair(owner.agent);
+    const attacker = await registerCustomer();
+    const attackerDocs = await uploadDocumentPair(attacker.agent);
+
+    const victim = await registerCustomer();
+    const victimFront = await uploadDocument(victim.agent);
+    const stolen = await submitApplication(victim.agent, {
+      nidFront: victimFront,
+      nidBack: ownerDocs.nidBack,
+    }).expect(400);
+    expect(stolen.body.error.code).toBe("VALIDATION_FAILED");
+
+    const forged = await submitApplication(victim.agent, {
+      nidFront: victimFront,
+      nidBack: "00000000-0000-0000-0000-000000000000.pdf",
+    }).expect(400);
+    expect(forged.body.error.code).toBe("VALIDATION_FAILED");
+
+    expect(await prisma.sellerProfile.count()).toBe(0);
+    expect(
+      (
+        await prisma.uploadedAsset.findMany({
+          where: { publicId: { in: [ownerDocs.nidBack, attackerDocs.nidFront] } },
+        })
+      ).every((asset) => asset.status === "PENDING"),
+    ).toBe(true);
+  });
+
+  it("blocks admins, unauthenticated requests and suspended accounts from submitting", async () => {
+    const docs = await uploadDocumentPair(
+      (await registerCustomer()).agent,
+    );
+    const admin = await adminAgent();
+    const adminSubmit = await admin
+      .post(`${API}/seller/application/submit`)
+      .set("Origin", ORIGIN)
+      .send(payload(docs))
+      .expect(403);
+    expect(adminSubmit.body.error.code).toBe("ADMIN_CANNOT_PURCHASE");
+    expect(await prisma.sellerProfile.count()).toBe(0);
+
+    await request(server)
+      .post(`${API}/seller/application/submit`)
+      .set("Origin", ORIGIN)
+      .send(payload(docs))
+      .expect(401);
+
+    const suspended = await registerCustomer();
+    await prisma.user.update({
+      where: { id: suspended.userId },
+      data: { status: "SUSPENDED" },
+    });
+    const suspendedResponse = await submitApplication(suspended.agent, docs);
+    expect(suspendedResponse.status).toBe(403);
+    expect(["ACCOUNT_SUSPENDED", "FORBIDDEN_ROLE"]).toContain(
+      suspendedResponse.body.error?.code,
+    );
+    expect(await prisma.sellerProfile.count()).toBe(0);
+  });
+
+  it("prevents duplicate or escalating submissions for existing seller states", async () => {
+    const { agent, userId, docs } = await submitCompleteApplication();
+    const duplicate = await submitApplication(agent, docs, {
+      shopName: "Second Shop Attempt",
+    }).expect(409);
+    expect(duplicate.body.error.code).toBe("SELLER_APPLICATION_ALREADY_SUBMITTED");
+    const profiles = await prisma.sellerProfile.findMany({
+      where: { userId },
+      include: { shops: true },
+    });
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0].shops).toHaveLength(1);
+    expect(profiles[0].shops[0].name).toBe("Green Valley Nursery");
+    expect(await prisma.notification.count({ where: { title: "New seller application" } })).toBe(
+      1,
+    );
+
+    const admin = await adminAgent();
+    await admin.post(`${API}/admin/sellers/${profiles[0].id}/approve`).set("Origin", ORIGIN).expect(201);
+    const approvedRetry = await submitApplication(agent, docs).expect(409);
+    expect(approvedRetry.body.error.code).toBe("CONFLICT");
+    expect((await prisma.sellerProfile.findUniqueOrThrow({ where: { id: profiles[0].id } })).status)
+      .toBe("APPROVED");
+
+    const sellerWithoutProfile = await registerCustomer();
+    await prisma.user.update({
+      where: { id: sellerWithoutProfile.userId },
+      data: { role: "SELLER" },
+    });
+    const sellerDocs = await uploadDocumentPair(sellerWithoutProfile.agent);
+    const sellerSubmit = await submitApplication(sellerWithoutProfile.agent, sellerDocs).expect(
+      403,
+    );
+    expect(sellerSubmit.body.error.code).toBe("FORBIDDEN_ROLE");
+    expect(
+      await prisma.sellerProfile.count({ where: { userId: sellerWithoutProfile.userId } }),
+    ).toBe(0);
+
+    const suspendedProfile = await prisma.sellerProfile.create({
+      data: {
+        userId: sellerWithoutProfile.userId,
+        sellerType: "NURSERY",
+        businessName: "Suspended Shop",
+        contactPhone: "+8801712345678",
+        businessAddress: "Mirpur, Dhaka",
+        status: "SUSPENDED",
+        submittedAt: new Date(),
+      },
+    });
+    const suspendedSubmit = await submitApplication(sellerWithoutProfile.agent, sellerDocs).expect(
+      409,
+    );
+    expect(suspendedSubmit.body.error.code).toBe("CONFLICT");
+    expect(
+      (await prisma.sellerProfile.findUniqueOrThrow({ where: { id: suspendedProfile.id } })).status,
+    ).toBe("SUSPENDED");
+  });
+
+  it("reuses a rejected profile and shop on atomic resubmission and clears rejection state", async () => {
+    const { agent, userId, docs } = await submitCompleteApplication();
+    const profile = await prisma.sellerProfile.findUniqueOrThrow({
+      where: { userId },
+      include: { shops: true },
+    });
+    const admin = await adminAgent();
+    await admin
+      .post(`${API}/admin/sellers/${profile.id}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Trade license unreadable" })
+      .expect(201);
+
+    const rejected = await agent.get(`${API}/seller/application`).set("Origin", ORIGIN).expect(200);
+    expect(rejected.body.data.status).toBe("REJECTED");
+    expect(rejected.body.data.rejectionReason).toBe("Trade license unreadable");
+
+    const replacementDocs = await uploadDocumentPair(agent);
+    const resubmitted = await submitApplication(agent, replacementDocs, {
+      shopName: "Green Valley Nursery 2",
+      fullName: "Seller User Updated",
+    }).expect(200);
+    expect(resubmitted.body.data).toMatchObject({
+      status: "PENDING",
+      businessName: "Green Valley Nursery 2",
+      rejectionReason: null,
+      shop: { id: profile.shops[0].id, name: "Green Valley Nursery 2", status: "PENDING" },
+    });
+
+    const profiles = await prisma.sellerProfile.findMany({
+      where: { userId },
+      include: { shops: true, documents: true },
+    });
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0].id).toBe(profile.id);
+    expect(profiles[0].shops).toHaveLength(1);
+    expect(profiles[0].shops[0].id).toBe(profile.shops[0].id);
+    expect(profiles[0].documents.map((document) => document.fileKey).sort()).toEqual(
+      [replacementDocs.nidFront, replacementDocs.nidBack].sort(),
+    );
+
+    const oldAssets = await prisma.uploadedAsset.findMany({
+      where: { publicId: { in: [docs.nidFront, docs.nidBack] } },
+      select: { status: true },
+    });
+    expect(oldAssets.every((asset) => asset.status === "ATTACHED")).toBe(true);
+  });
+
+  it("hides DRAFT and unsubmitted profiles from admin lists, actions and documents", async () => {
+    const draftUser = await registerCustomer({ name: "Draft User" });
+    const draft = await prisma.sellerProfile.create({
+      data: {
+        userId: draftUser.userId,
+        sellerType: "NURSERY",
+        businessName: "Draft Shop",
+        contactPhone: "+8801712345678",
+        businessAddress: "Mirpur, Dhaka",
+        status: "DRAFT",
+      },
+    });
+    const draftShop = await prisma.shop.create({
+      data: {
+        sellerProfileId: draft.id,
+        name: "Draft Shop",
+        slug: `draft-shop-${Date.now()}`,
+        status: "PENDING",
+      },
+    });
+    const draftDocument = await prisma.sellerDocument.create({
+      data: {
+        sellerProfileId: draft.id,
+        type: "NID_FRONT",
+        fileKey: "draft.pdf",
+      },
+    });
+
+    const pendingUnsubmitted = await prisma.sellerProfile.create({
+      data: {
+        userId: (await registerCustomer()).userId,
+        sellerType: "NURSERY",
+        businessName: "Unsubmitted Legacy",
+        contactPhone: "+8801712345678",
+        businessAddress: "Mirpur, Dhaka",
+        status: "PENDING",
+        submittedAt: null,
+      },
+    });
+
+    const admin = await adminAgent();
+    const list = await admin.get(`${API}/admin/sellers?limit=50`).expect(200);
+    const listedIds = list.body.data.map((profile: { id: string }) => profile.id);
+    expect(listedIds).not.toContain(draft.id);
+    expect(listedIds).not.toContain(pendingUnsubmitted.id);
+
+    await admin.get(`${API}/admin/sellers/${draft.id}`).set("Origin", ORIGIN).expect(404);
+    await admin
+      .post(`${API}/admin/sellers/${draft.id}/approve`)
+      .set("Origin", ORIGIN)
+      .expect(404);
+    await admin
+      .post(`${API}/admin/sellers/${draft.id}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Should not be visible" })
+      .expect(404);
+    await admin
+      .get(`${API}/admin/sellers/${draft.id}/documents/${draftDocument.id}`)
+      .set("Origin", ORIGIN)
+      .expect(404);
+    expect(
+      (await prisma.sellerProfile.findUniqueOrThrow({ where: { id: draft.id } })).status,
+    ).toBe("DRAFT");
+    expect(
+      (await prisma.shop.findUniqueOrThrow({ where: { id: draftShop.id } })).status,
+    ).toBe("PENDING");
+
+    // Submitted applications become visible immediately.
+    const { response } = await submitCompleteApplication();
+    const submittedId = response.body.data.id as string;
+    const afterSubmit = await admin.get(`${API}/admin/sellers/${submittedId}`).expect(200);
+    expect(afterSubmit.body.data.status).toBe("PENDING");
+    const pendingQueue = await admin.get(`${API}/admin/sellers?status=PENDING`).expect(200);
+    expect(
+      pendingQueue.body.data.some((profile: { id: string }) => profile.id === submittedId),
+    ).toBe(true);
+  });
+
+  it("treats a skipped optional payout step as pending without blocking submission", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs, {
+      includePayoutAccounts: false,
+    }).expect(200);
+    expect(submitted.body.data.status).toBe("PENDING");
+    expect(submitted.body.data.steps.payout).toBe(false);
+    expect(submitted.body.data.currentStep).toBe("payout");
+    expect(submitted.body.data.payoutAcknowledgedAt).toBeNull();
+    expect(await prisma.sellerPayoutAccount.count()).toBe(0);
+    expect(
+      await prisma.notification.count({
+        where: { userId: adminId, title: "New seller application" },
+      }),
+    ).toBe(1);
+
+    const admin = await adminAgent();
+    const detail = await admin.get(`${API}/admin/sellers/${submitted.body.data.id}`).expect(200);
+    expect(detail.body.data.payoutAccounts).toEqual([]);
+    expect(detail.body.data.status).toBe("PENDING");
+  });
+
+  it("stores saved payout accounts encrypted and marks the payout step complete", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [
+        {
+          method: "BKASH",
+          accountName: "Green Valley Nursery",
+          accountNumber: "01712345678",
+          isDefault: true,
+        },
+        {
+          method: "NAGAD",
+          accountName: "Green Valley Backup",
+          accountNumber: "01812345678",
+          isDefault: true,
+        },
+      ],
+    }).expect(200);
+    expect(submitted.body.data.steps.payout).toBe(true);
+    expect(submitted.body.data.currentStep).toBe("review");
+
+    const rows = await prisma.sellerPayoutAccount.findMany({
+      where: { sellerProfileId: submitted.body.data.id },
+      orderBy: { method: "asc" },
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((row) => row.isDefault)).toHaveLength(1);
+    for (const row of rows) {
+      expect(row.accountNumberEnc).not.toContain("01712345678");
+      expect(row.accountNumberEnc).not.toContain("01812345678");
+      expect(row.accountMasked).toBe("****5678");
+    }
+    const list = await customer.agent
+      .get(`${API}/seller/payout-accounts`)
+      .set("Origin", ORIGIN)
       .expect(200);
-    expect(otherMe.body.data.role).toBe("CUSTOMER");
+    expect(list.body.data).toHaveLength(2);
+    expect(list.body.data[0]).toMatchObject({ accountMasked: "****5678", isDefault: true });
+    expect(JSON.stringify(list.body.data)).not.toContain("01712345678");
+    expect(JSON.stringify(list.body.data)).not.toContain("01812345678");
+  });
 
-    // The upgraded account must keep the customer-facing routes it had before.
-    const cart = await agent.get(`${API}/cart`).set("Origin", ORIGIN).expect(200);
-    expect(cart.body.data).toBeDefined();
-    const orders = await agent.get(`${API}/orders`).set("Origin", ORIGIN).expect(200);
-    expect(Array.isArray(orders.body.data)).toBe(true);
-    const wishlist = await agent.get(`${API}/wishlist`).set("Origin", ORIGIN).expect(200);
-    expect(wishlist.body.data).toBeDefined();
+  it("updates saved payout data on rejected resubmission and derives Complete from saved rows", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [
+        {
+          method: "BKASH",
+          accountName: "Old Account",
+          accountNumber: "01712345678",
+          isDefault: true,
+        },
+      ],
+    }).expect(200);
+    expect(submitted.body.data.steps.payout).toBe(true);
 
-    // Approved sellers manage payout accounts normally again.
-    const created = await agent
+    const admin = await adminAgent();
+    await admin
+      .post(`${API}/admin/sellers/${submitted.body.data.id}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Update payout data" })
+      .expect(201);
+
+    const resubmitted = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [
+        {
+          method: "NAGAD",
+          accountName: "Updated Account",
+          accountNumber: "01912345678",
+          isDefault: true,
+        },
+      ],
+    }).expect(200);
+    expect(resubmitted.body.data.status).toBe("PENDING");
+    expect(resubmitted.body.data.steps.payout).toBe(true);
+    expect(resubmitted.body.data.currentStep).toBe("review");
+
+    const rows = await prisma.sellerPayoutAccount.findMany({
+      where: { sellerProfileId: submitted.body.data.id },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      method: "NAGAD",
+      accountName: "Updated Account",
+      accountMasked: "****5678",
+      isDefault: true,
+    });
+    expect(rows[0].accountNumberEnc).not.toContain("01912345678");
+  });
+
+  it("returns payout status to Pending when resubmission removes saved payout data", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [
+        {
+          method: "BKASH",
+          accountName: "Old Account",
+          accountNumber: "01712345678",
+          isDefault: true,
+        },
+      ],
+    }).expect(200);
+    const admin = await adminAgent();
+    await admin
+      .post(`${API}/admin/sellers/${submitted.body.data.id}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Remove payout" })
+      .expect(201);
+
+    const resubmitted = await submitApplication(customer.agent, docs, {
+      payoutAccounts: [],
+    }).expect(200);
+    expect(resubmitted.body.data.status).toBe("PENDING");
+    expect(resubmitted.body.data.steps.payout).toBe(false);
+    expect(resubmitted.body.data.currentStep).toBe("payout");
+    expect(
+      await prisma.sellerPayoutAccount.count({
+        where: { sellerProfileId: submitted.body.data.id },
+      }),
+    ).toBe(0);
+  });
+
+  it("keeps payout account wallet changes locked until approval and ownership-scoped afterwards", async () => {
+    const customer = await registerCustomer();
+    const docs = await uploadDocumentPair(customer.agent);
+    const submitted = await submitApplication(customer.agent, docs).expect(200);
+    const profileId = submitted.body.data.id as string;
+
+    const pendingCreate = await customer.agent
       .post(`${API}/seller/payout-accounts`)
       .set("Origin", ORIGIN)
-      .send({ method: "BKASH", accountName: "Shopping Seller", accountNumber: "01712345678" })
+      .send({ method: "BKASH", accountName: "Seller", accountNumber: "01712345678" });
+    expect(pendingCreate.status).toBe(409);
+    expect(pendingCreate.body.error.code).toBe("CONFLICT");
+    const pendingRemove = await customer.agent
+      .delete(`${API}/seller/payout-accounts/00000000-0000-0000-0000-000000000000`)
+      .set("Origin", ORIGIN);
+    expect(pendingRemove.status).toBe(409);
+
+    const admin = await adminAgent();
+    await admin.post(`${API}/admin/sellers/${profileId}/approve`).set("Origin", ORIGIN).expect(201);
+
+    const created = await customer.agent
+      .post(`${API}/seller/payout-accounts`)
+      .set("Origin", ORIGIN)
+      .send({ method: "BKASH", accountName: "Seller", accountNumber: "01712345678" })
       .expect(201);
-    expect(created.body.data.method).toBe("BKASH");
     expect(created.body.data.accountMasked).toBe("****5678");
-    await agent
+    expect(JSON.stringify(created.body.data)).not.toContain("01712345678");
+
+    const other = await registerCustomer();
+    await other.agent
+      .delete(`${API}/seller/payout-accounts/${created.body.data.id}`)
+      .set("Origin", ORIGIN)
+      .expect(403);
+
+    await customer.agent
       .delete(`${API}/seller/payout-accounts/${created.body.data.id}`)
       .set("Origin", ORIGIN)
       .expect(204);
+    const remaining = await prisma.sellerPayoutAccount.count({ where: { sellerProfileId: profileId } });
+    expect(remaining).toBe(0);
   });
 
-  it("streams application documents to admins only and keeps them ownership-scoped", async () => {
-    const { agent } = await registerSeller();
-    await savePersonal(agent).expect(200);
-    await saveShop(agent).expect(200);
-    const uploaded = await uploadDocument(agent, "NID_FRONT");
-    const documentId = uploaded.body.data.id as string;
-    const application = await agent.get(`${API}/seller/application`).expect(200);
-    const profileId = application.body.data.id as string;
+  it("streams submitted application documents to admins only and expires rejected documents", async () => {
+    const { agent, userId, docs, response } = await submitCompleteApplication();
+    const profileId = response.body.data.id as string;
+    const documents = await prisma.sellerDocument.findMany({
+      where: { sellerProfileId: profileId },
+      orderBy: { type: "asc" },
+    });
+    expect(documents).toHaveLength(2);
+    const firstDocument = documents[0];
 
     const admin = await adminAgent();
-    const document = await admin
-      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+    const streamed = await admin
+      .get(`${API}/admin/sellers/${profileId}/documents/${firstDocument.id}`)
       .set("Origin", ORIGIN)
       .expect(200);
-    expect(String(document.headers["content-type"])).toContain("pdf");
-    expect(Number(document.headers["content-length"])).toBeGreaterThan(0);
+    expect(String(streamed.headers["content-type"])).toContain("pdf");
+    expect(Number(streamed.headers["content-length"])).toBeGreaterThan(0);
 
     await agent
-      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+      .get(`${API}/admin/sellers/${profileId}/documents/${firstDocument.id}`)
       .set("Origin", ORIGIN)
       .expect(403);
-
-    const customer = request.agent(server);
-    await customer
-      .post(`${API}/auth/register`)
-      .set("Origin", ORIGIN)
-      .send({
-        email: `doc_customer_${Date.now()}@example.com`,
-        password: "CustomerPass1!",
-        name: "Document Customer",
-      })
-      .expect(201);
-    await customer
-      .get(`${API}/admin/sellers/${profileId}/documents/${documentId}`)
+    const other = await registerCustomer();
+    await other.agent
+      .get(`${API}/admin/sellers/${profileId}/documents/${firstDocument.id}`)
       .set("Origin", ORIGIN)
       .expect(403);
-
     await admin
       .get(
-        `${API}/admin/sellers/00000000-0000-0000-0000-000000000000/documents/${documentId}`,
+        `${API}/admin/sellers/00000000-0000-0000-0000-000000000000/documents/${firstDocument.id}`,
       )
       .set("Origin", ORIGIN)
       .expect(404);
@@ -549,5 +1008,28 @@ describe("Seller onboarding (e2e)", () => {
       )
       .set("Origin", ORIGIN)
       .expect(404);
+
+    await admin
+      .post(`${API}/admin/sellers/${profileId}/reject`)
+      .set("Origin", ORIGIN)
+      .send({ reason: "Replace documents" })
+      .expect(201);
+    const replacement = await uploadDocumentPair(agent);
+    await submitApplication(agent, replacement).expect(200);
+
+    const replaced = await prisma.sellerDocument.findMany({
+      where: { sellerProfileId: profileId },
+      orderBy: { type: "asc" },
+    });
+    expect(replaced).toHaveLength(2);
+    expect(replaced.some((document) => document.id === firstDocument.id)).toBe(false);
+    await admin
+      .get(`${API}/admin/sellers/${profileId}/documents/${firstDocument.id}`)
+      .set("Origin", ORIGIN)
+      .expect(404);
+    expect(
+      (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).role,
+    ).toBe("CUSTOMER");
+    expect(replacement.nidFront).not.toBe(docs.nidFront);
   });
 });
