@@ -304,8 +304,16 @@ export class AnalyticsService {
       this.prisma.user.count({
         where: { role: "CUSTOMER", createdAt: { gte: range.from, lte: range.to } },
       }),
-      this.prisma.sellerProfile.count({
-        where: { createdAt: { gte: range.from, lte: range.to } },
+      this.prisma.user.count({
+        where: {
+          role: "SELLER",
+          sellerProfile: {
+            is: {
+              status: "APPROVED",
+              verifiedAt: { gte: range.from, lte: range.to },
+            },
+          },
+        },
       }),
       this.prisma.sellerProfile.count({ where: { status: "PENDING" } }),
       this.prisma.complaint.count({
@@ -407,8 +415,16 @@ export class AnalyticsService {
       this.prisma.user.count({
         where: { role: "CUSTOMER", createdAt: { gte: range.from, lte: range.to } },
       }),
-      this.prisma.sellerProfile.count({
-        where: { createdAt: { gte: range.from, lte: range.to } },
+      this.prisma.user.count({
+        where: {
+          role: "SELLER",
+          sellerProfile: {
+            is: {
+              status: "APPROVED",
+              verifiedAt: { gte: range.from, lte: range.to },
+            },
+          },
+        },
       }),
       this.prisma.refund.aggregate({
         where: { status: "PROCESSED", processedAt: { gte: range.from, lte: range.to } },

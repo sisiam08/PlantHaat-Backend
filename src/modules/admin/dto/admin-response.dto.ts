@@ -52,6 +52,17 @@ export class AdminUserStatusDto {
   @ApiProperty({ enum: Object.values(UserStatus) }) status!: UserStatus;
 }
 
+export class AdminUserStatsDto {
+  @ApiProperty() allUsers!: number;
+  @ApiProperty() customers!: number;
+  @ApiProperty() sellers!: number;
+  @ApiProperty() approvedSellers!: number;
+  @ApiProperty() admins!: number;
+  @ApiProperty() pendingApplications!: number;
+  @ApiProperty() rejectedApplications!: number;
+  @ApiProperty() suspendedSellers!: number;
+}
+
 /* ── Admin: categories ─────────────────────────────────────────── */
 
 export class AdminCategoryDto {

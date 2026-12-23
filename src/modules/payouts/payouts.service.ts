@@ -48,7 +48,7 @@ export class PayoutsService {
   }
 
   async createPayout(dto: CreatePayoutDto, actor: AuthenticatedUser, meta: RequestMeta) {
-    await this.assertSeller(dto.sellerProfileId);
+    await this.assertApprovedSeller(dto.sellerProfileId);
     const amount = new Prisma.Decimal(dto.amount);
     if (amount.lte(0)) {
       throw AppException.unprocessable(
@@ -113,6 +113,7 @@ export class PayoutsService {
     if (!existing) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Payout not found");
     }
+    await this.assertApprovedSeller(existing.sellerProfileId);
     const payout = await this.prisma.payout.update({
       where: { id },
       data: {
@@ -142,7 +143,7 @@ export class PayoutsService {
     actor: AuthenticatedUser,
     meta: RequestMeta,
   ): Promise<{ balance: string }> {
-    await this.assertSeller(sellerProfileId);
+    await this.assertApprovedSeller(sellerProfileId);
     const amount = new Prisma.Decimal(dto.amount);
     await this.prisma.$transaction(async (tx) => {
       await this.ledger.postBatch(
@@ -180,7 +181,7 @@ export class PayoutsService {
     actor: AuthenticatedUser,
     meta: RequestMeta,
   ): Promise<{ balance: string }> {
-    await this.assertSeller(sellerProfileId);
+    await this.assertApprovedSeller(sellerProfileId);
     const amount = new Prisma.Decimal(dto.amount);
     await this.prisma.$transaction(async (tx) => {
       // Balanced manual adjustment: platform holdings move to/from the seller.
@@ -216,7 +217,7 @@ export class PayoutsService {
   }
 
   async sellerLedger(sellerProfileId: string, query: QueryLedgerDto) {
-    await this.assertSeller(sellerProfileId);
+    await this.assertSellerExists(sellerProfileId);
     return this.ledger.list(sellerProfileId, query);
   }
 
@@ -239,17 +240,28 @@ export class PayoutsService {
   }
 
   async sellerBalance(sellerProfileId: string) {
-    await this.assertSeller(sellerProfileId);
+    await this.assertSellerExists(sellerProfileId);
     return this.ledger.balances(sellerProfileId);
   }
 
-  private async assertSeller(sellerProfileId: string): Promise<void> {
+  private async assertSellerExists(sellerProfileId: string) {
     const seller = await this.prisma.sellerProfile.findUnique({
       where: { id: sellerProfileId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!seller) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Seller not found");
+    }
+    return seller;
+  }
+
+  private async assertApprovedSeller(sellerProfileId: string): Promise<void> {
+    const seller = await this.assertSellerExists(sellerProfileId);
+    if (seller.status !== "APPROVED") {
+      throw AppException.forbidden(
+        ErrorCode.SELLER_NOT_APPROVED,
+        "Seller must be approved before this financial action",
+      );
     }
   }
 }

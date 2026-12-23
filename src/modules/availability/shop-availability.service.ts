@@ -4,6 +4,8 @@ import { Cron, CronExpression } from "@nestjs/schedule";
 import { AppException } from "../../common/errors/app.exception";
 import { ErrorCode } from "../../common/errors/error-codes";
 import { Prisma } from "../../generated/prisma/client";
+import type { Role } from "../../generated/prisma/enums";
+import type { RequestMeta } from "../../common/utils/request-meta";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -115,14 +117,18 @@ export class ShopAvailabilityService {
     }
   }
 
-  async refreshForSeller(sellerProfileId: string, actorId?: string): Promise<void> {
+  async refreshForSeller(
+    sellerProfileId: string,
+    actorId?: string,
+    actorRole?: Role,
+  ): Promise<void> {
     const shops = await this.prisma.shop.findMany({
       where: { sellerProfileId },
       select: { id: true },
     });
     for (const shop of shops) {
       try {
-        await this.refreshShop(shop.id, actorId);
+        await this.refreshShop(shop.id, actorId, actorRole);
       } catch (error) {
         this.logger.warn(
           `COD dues refresh failed for shop ${shop.id}: ${(error as Error).message}`,
@@ -131,8 +137,12 @@ export class ShopAvailabilityService {
     }
   }
 
-  async refreshForShop(shopId: string, actorId?: string): Promise<ShopDuesState> {
-    await this.refreshShop(shopId, actorId);
+  async refreshForShop(
+    shopId: string,
+    actorId?: string,
+    actorRole?: Role,
+  ): Promise<ShopDuesState> {
+    await this.refreshShop(shopId, actorId, actorRole);
     return this.stateForShop(shopId);
   }
 
@@ -141,6 +151,8 @@ export class ShopAvailabilityService {
     until: Date,
     reason: string,
     actorId: string,
+    actorRole?: Role,
+    meta?: RequestMeta,
   ): Promise<ShopDuesState> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
@@ -159,6 +171,7 @@ export class ShopAvailabilityService {
     });
     await this.audit.record({
       actorId,
+      actorRole: actorRole ?? null,
       action: "shop.dues_grace",
       entityType: "Shop",
       entityId: shopId,
@@ -167,11 +180,17 @@ export class ShopAvailabilityService {
         graceUntil: shop.duesGraceUntil?.toISOString() ?? null,
       },
       after: { graceUntil: until.toISOString(), reason: reason.trim() },
+      ...meta,
     });
-    return this.refreshForShop(shopId, actorId);
+    return this.refreshForShop(shopId, actorId, actorRole);
   }
 
-  async clearGrace(shopId: string, actorId: string): Promise<ShopDuesState> {
+  async clearGrace(
+    shopId: string,
+    actorId: string,
+    actorRole?: Role,
+    meta?: RequestMeta,
+  ): Promise<ShopDuesState> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
       select: { id: true, duesGraceUntil: true, duesGraceReason: true },
@@ -189,6 +208,7 @@ export class ShopAvailabilityService {
     });
     await this.audit.record({
       actorId,
+      actorRole: actorRole ?? null,
       action: "shop.dues_grace_clear",
       entityType: "Shop",
       entityId: shopId,
@@ -197,8 +217,9 @@ export class ShopAvailabilityService {
         reason: shop.duesGraceReason,
       },
       after: { graceUntil: null, reason: null },
+      ...meta,
     });
-    return this.refreshForShop(shopId, actorId);
+    return this.refreshForShop(shopId, actorId, actorRole);
   }
 
   @Cron(CronExpression.EVERY_5_MINUTES)
@@ -249,7 +270,11 @@ export class ShopAvailabilityService {
     }
   }
 
-  private async refreshShop(shopId: string, actorId?: string): Promise<void> {
+  private async refreshShop(
+    shopId: string,
+    actorId?: string,
+    actorRole?: Role,
+  ): Promise<void> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: shopId },
       select: {
@@ -282,6 +307,7 @@ export class ShopAvailabilityService {
     if (hidden !== shop.duesHidden) {
       await this.audit.record({
         actorId: actorId ?? null,
+        actorRole: actorRole ?? null,
         action: "shop.dues_visibility",
         entityType: "Shop",
         entityId: shop.id,

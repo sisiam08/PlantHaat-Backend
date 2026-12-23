@@ -73,17 +73,26 @@ export class AdminShopsService {
     id: string,
     dto: DuesGraceDto,
     actor: AuthenticatedUser,
-    _meta: RequestMeta,
+    meta: RequestMeta,
   ) {
     const shop = await this.getOrThrow(id);
+    this.assertApprovedSeller(shop);
     const until = new Date(Date.now() + dto.days * 86_400_000);
-    const state = await this.availability.setGrace(shop.id, until, dto.reason, actor.id);
+    const state = await this.availability.setGrace(
+      shop.id,
+      until,
+      dto.reason,
+      actor.id,
+      actor.role,
+      meta,
+    );
     return { ...state, reason: dto.reason };
   }
 
-  async clearDuesGrace(id: string, actor: AuthenticatedUser, _meta: RequestMeta) {
+  async clearDuesGrace(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const shop = await this.getOrThrow(id);
-    return this.availability.clearGrace(shop.id, actor.id);
+    this.assertApprovedSeller(shop);
+    return this.availability.clearGrace(shop.id, actor.id, actor.role, meta);
   }
 
   async suspend(
@@ -93,6 +102,7 @@ export class AdminShopsService {
     meta: RequestMeta,
   ) {
     const shop = await this.getOrThrow(id);
+    this.assertApprovedSeller(shop);
     await this.prisma.shop.update({
       where: { id },
       data: { status: "SUSPENDED", suspendedAt: new Date(), suspensionReason: reason ?? null },
@@ -111,6 +121,7 @@ export class AdminShopsService {
 
   async reactivate(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const shop = await this.getOrThrow(id);
+    this.assertApprovedSeller(shop);
     await this.prisma.shop.update({
       where: { id },
       data: { status: "ACTIVE", suspendedAt: null, suspensionReason: null },
@@ -130,11 +141,26 @@ export class AdminShopsService {
   private async getOrThrow(id: string) {
     const shop = await this.prisma.shop.findUnique({
       where: { id },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        sellerProfile: { select: { id: true, status: true } },
+      },
     });
     if (!shop) {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Shop not found");
     }
     return shop;
+  }
+
+  private assertApprovedSeller(shop: {
+    sellerProfile: { status: string };
+  }): void {
+    if (shop.sellerProfile.status !== "APPROVED") {
+      throw AppException.forbidden(
+        ErrorCode.SELLER_NOT_APPROVED,
+        "Seller must be approved before managing this shop",
+      );
+    }
   }
 }

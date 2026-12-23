@@ -8,7 +8,9 @@ import {
   Param,
   Patch,
   Post,
+  Req,
 } from "@nestjs/common";
+import type { Request } from "express";
 import { ApiNoContentResponse, ApiOperation, ApiTags } from "@nestjs/swagger";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -18,6 +20,7 @@ import {
   ApiEnvelopeResponse,
 } from "../../common/swagger/api-response.decorators";
 import { Role } from "../../generated/prisma/enums";
+import { getRequestMeta } from "../../common/utils/request-meta";
 import { AddDocumentDto } from "./dto/add-document.dto";
 import { CreatePayoutAccountDto } from "./dto/create-payout-account.dto";
 import {
@@ -132,8 +135,12 @@ export class SellerApplicationController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Atomically submit the complete seller application for admin review" })
   @ApiEnvelopeResponse(SellerApplicationDto)
-  submit(@CurrentUser("id") userId: string, @Body() dto: SubmitSellerApplicationDto) {
-    return this.sellersService.submitApplication(userId, dto);
+  submit(
+    @CurrentUser("id") userId: string,
+    @Body() dto: SubmitSellerApplicationDto,
+    @Req() request: Request,
+  ) {
+    return this.sellersService.submitApplication(userId, dto, getRequestMeta(request));
   }
 
   @Get("payout-accounts")

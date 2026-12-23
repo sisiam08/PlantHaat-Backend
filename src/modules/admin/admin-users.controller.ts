@@ -21,7 +21,12 @@ import {
 import type { AuthenticatedUser } from "../../common/types/authenticated-user";
 import { getRequestMeta } from "../../common/utils/request-meta";
 import { Role } from "../../generated/prisma/enums";
-import { AdminUserDetailDto, AdminUserListItemDto, AdminUserStatusDto } from "./dto/admin-response.dto";
+import {
+  AdminUserDetailDto,
+  AdminUserListItemDto,
+  AdminUserStatsDto,
+  AdminUserStatusDto,
+} from "./dto/admin-response.dto";
 import { AdminUsersService } from "./admin-users.service";
 import { CreateAdminUserDto, QueryUsersDto } from "./dto/admin-users.dto";
 
@@ -47,6 +52,13 @@ export class AdminUsersController {
     @Req() request: Request,
   ) {
     return this.adminUsers.createAdmin(dto, actor, getRequestMeta(request));
+  }
+
+  @Get("stats")
+  @ApiOperation({ summary: "Canonical user and seller application counts" })
+  @ApiEnvelopeResponse(AdminUserStatsDto)
+  stats() {
+    return this.adminUsers.stats();
   }
 
   @Get(":id")

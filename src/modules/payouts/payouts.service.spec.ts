@@ -93,7 +93,7 @@ describe("PayoutsService", () => {
 
   it("creates a payout, records a negative ledger entry and audits it", async () => {
     const prisma = createPrismaMock();
-    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1" });
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "APPROVED" });
     const ledger = {
       record: jest.fn<() => Promise<void>>(),
       postBatch: jest.fn<() => Promise<number>>().mockResolvedValue(1),
@@ -140,9 +140,39 @@ describe("PayoutsService", () => {
     });
   });
 
+  it("rejects financial actions for a non-approved seller", async () => {
+    const prisma = createPrismaMock();
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "PENDING" });
+    prisma.payout.findUnique.mockResolvedValue({
+      id: "p-1",
+      status: "PENDING",
+      sellerProfileId: "seller-1",
+    });
+    const service = createService(prisma);
+
+    for (const call of [
+      service.createPayout(
+        { sellerProfileId: "seller-1", amount: 100 } as never,
+        actor,
+        {},
+      ),
+      service.recordDuesPayment("seller-1", { amount: 50 } as never, actor, {}),
+      service.recordAdjustment("seller-1", { amount: 10, note: "x" } as never, actor, {}),
+      service.updatePayout("p-1", { status: "PAID" } as never, actor, {}),
+    ]) {
+      await expect(call).rejects.toMatchObject({ code: ErrorCode.SELLER_NOT_APPROVED });
+    }
+    expect(prisma.payout.update).not.toHaveBeenCalled();
+  });
+
   it("updates a payout and stamps processor on PAID", async () => {
     const prisma = createPrismaMock();
-    prisma.payout.findUnique.mockResolvedValue({ id: "p-1", status: "PENDING" });
+    prisma.payout.findUnique.mockResolvedValue({
+      id: "p-1",
+      status: "PENDING",
+      sellerProfileId: "seller-1",
+    });
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "APPROVED" });
     prisma.payout.update.mockResolvedValue({ id: "p-1", status: "PAID" });
     const service = createService(prisma);
 
@@ -172,7 +202,7 @@ describe("PayoutsService", () => {
 
   it("records a dues payment and returns the new balance", async () => {
     const prisma = createPrismaMock();
-    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1" });
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "APPROVED" });
     const ledger = {
       record: jest.fn<() => Promise<void>>(),
       postBatch: jest.fn<() => Promise<number>>().mockResolvedValue(1),
@@ -193,7 +223,7 @@ describe("PayoutsService", () => {
 
   it("records a signed adjustment", async () => {
     const prisma = createPrismaMock();
-    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1" });
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "APPROVED" });
     const ledger = {
       record: jest.fn<() => Promise<void>>(),
       postBatch: jest.fn<() => Promise<number>>().mockResolvedValue(1),
@@ -218,7 +248,7 @@ describe("PayoutsService", () => {
 
   it("delegates the seller ledger query to the ledger service", async () => {
     const prisma = createPrismaMock();
-    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1" });
+    prisma.sellerProfile.findUnique.mockResolvedValue({ id: "seller-1", status: "APPROVED" });
     const ledger = {
       record: jest.fn<() => Promise<void>>(),
       postBatch: jest.fn<() => Promise<number>>().mockResolvedValue(1),

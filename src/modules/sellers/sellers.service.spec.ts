@@ -3,6 +3,7 @@ import { jest } from "@jest/globals";
 import { AppException } from "../../common/errors/app.exception";
 import type { AppConfigService } from "../../config/app-config.service";
 import type { PrismaService } from "../../prisma/prisma.service";
+import type { AuditService } from "../audit/audit.service";
 import type { NotificationsService } from "../notifications/notifications.service";
 import type { SettingsService } from "../settings/settings.service";
 import type { UploadsService } from "../uploads/uploads.service";
@@ -119,6 +120,7 @@ function setup() {
   const config = {
     dataEncryptionKeyring: { primary: ENCRYPTION_KEY, keys: [ENCRYPTION_KEY] },
   } as unknown as AppConfigService;
+  const audit = { record: mockFn().mockResolvedValue(undefined) } as unknown as AuditService;
 
   const service = new SellersService(
     prisma as PrismaService,
@@ -127,8 +129,9 @@ function setup() {
     notifications,
     uploads,
     settings,
+    audit,
   );
-  return { service, prisma, context, notifications, uploads, settings };
+  return { service, prisma, context, notifications, uploads, settings, audit };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -364,8 +367,8 @@ describe("SellersService.submitApplication atomic validation", () => {
 });
 
 describe("SellersService.submitApplication atomic persistence", () => {
-  it("creates the profile, shop, documents and submits in one transaction, then notifies admins", async () => {
-    const { service, prisma, context, notifications, uploads } = setup();
+  it("creates the profile, shop, documents and submits in one transaction, then audits and notifies admins", async () => {
+    const { service, prisma, context, notifications, uploads, audit } = setup();
     mockSubmitDependencies(prisma);
     (context.requireProfile as unknown as MockFn).mockResolvedValue(profile());
     const events: string[] = [];
@@ -389,6 +392,17 @@ describe("SellersService.submitApplication atomic persistence", () => {
 
     expect(result.status).toBe("PENDING");
     expect(events).toEqual(["profile-created", "notify"]);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: "u1",
+        actorRole: "CUSTOMER",
+        action: "seller.application.submit",
+        entityType: "SellerProfile",
+        entityId: "sp1",
+        after: expect.objectContaining({ status: "PENDING", resubmission: false }),
+      }),
+    );
     expect(prisma.sellerProfile.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         userId: "u1",
@@ -473,7 +487,7 @@ describe("SellersService.submitApplication atomic persistence", () => {
   });
 
   it("reuses a REJECTED application profile and shop on resubmission", async () => {
-    const { service, prisma, context, notifications } = setup();
+    const { service, prisma, context, notifications, audit } = setup();
     mockSubmitDependencies(prisma);
     prisma.sellerProfile.findUnique.mockResolvedValue({
       id: "sp-rejected",
@@ -510,6 +524,27 @@ describe("SellersService.submitApplication atomic persistence", () => {
     // Existing own documents remain valid without a fresh upload.
     expect(prisma.uploadedAsset.findFirst).not.toHaveBeenCalled();
     expect(notifications.createForAdmins).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "seller.application.submit",
+        entityId: "sp-rejected",
+        before: { status: "REJECTED" },
+        after: expect.objectContaining({ status: "PENDING", resubmission: true }),
+      }),
+    );
+  });
+
+  it("does not record a submission audit or notify admins when the transaction fails", async () => {
+    const { service, prisma, context, notifications, audit } = setup();
+    mockSubmitDependencies(prisma);
+    (context.requireProfile as unknown as MockFn).mockResolvedValue(profile());
+    (prisma.$transaction as unknown as MockFn).mockRejectedValueOnce(new Error("write failed"));
+
+    await expect(service.submitApplication("u1", validDto())).rejects.toThrow("write failed");
+    expect(prisma.sellerProfile.create).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+    expect(notifications.createForAdmins).not.toHaveBeenCalled();
   });
 
   it("keeps the submitted application committed when the admin notification fails", async () => {

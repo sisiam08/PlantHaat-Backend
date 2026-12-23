@@ -84,6 +84,67 @@ describe("AdminSellersService submission visibility", () => {
   });
 });
 
+describe("AdminSellersService lifecycle gates", () => {
+  const profile = (status: string) => ({
+    id: "sp1",
+    userId: "u1",
+    status,
+    businessName: "Shop",
+    user: { role: status === "APPROVED" || status === "SUSPENDED" ? "SELLER" : "CUSTOMER" },
+  });
+
+  it("only approves or rejects pending applications", async () => {
+    for (const status of ["APPROVED", "REJECTED", "SUSPENDED"]) {
+      const { service, prisma } = setup();
+      (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(profile(status));
+
+      await expect(service.approve("sp1", actor, meta)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(profile(status));
+      await expect(service.reject("sp1", "No", actor, meta)).rejects.toMatchObject({
+        code: "CONFLICT",
+      });
+      expect(prisma.sellerProfile.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it("blocks suspend, reactivate and bulk cancel for unapproved applicants", async () => {
+    for (const status of ["PENDING", "REJECTED"]) {
+      for (const call of [
+        (service: AdminSellersService) =>
+          service.suspend("sp1", { reason: "No" }, actor, meta),
+        (service: AdminSellersService) => service.reactivate("sp1", actor, meta),
+        (service: AdminSellersService) =>
+          service.bulkCancelOpenOrders("sp1", { reason: "No" }, actor, meta),
+      ]) {
+        const { service, prisma } = setup();
+        (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(
+          profile(status),
+        );
+
+        await expect(call(service)).rejects.toMatchObject({
+          code: "SELLER_NOT_APPROVED",
+        });
+        expect(prisma.sellerProfile.update).not.toHaveBeenCalled();
+        expect(prisma.shop.updateMany).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("rejects reactivating an already approved seller as a conflict", async () => {
+    const { service, prisma } = setup();
+    (prisma.sellerProfile.findFirst as unknown as MockFn).mockResolvedValueOnce(
+      profile("APPROVED"),
+    );
+
+    await expect(service.reactivate("sp1", actor, meta)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(prisma.sellerProfile.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("AdminSellersService approval", () => {
   it("upgrades the existing customer account to the SELLER role on approval", async () => {
     const { service, prisma } = setup();

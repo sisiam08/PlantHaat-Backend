@@ -337,7 +337,10 @@ suspended profile). No `SELLER` role is assigned at registration or submission.
 
 An existing customer submits with the same authenticated user and email.
 `SellerProfile.userId` is unique, so submit cannot create a second application, and a
-`REJECTED` resubmission reuses the same profile and shop. The user keeps the customer role
+`REJECTED` resubmission reuses the same profile and shop. Each successful submit records
+exactly one `seller.application.submit` audit event after the transaction commits (actor,
+role, entity, previous status and request metadata; rejected resubmissions also record the
+transition `REJECTED` → `PENDING` without duplicating events). The user keeps the customer role
 while pending or rejected. Admin approval upgrades that same account to `SELLER`; customer
 catalogue, cart, checkout, order and review routes remain available to `SELLER`. Admin
 seller list/detail/document routes exclude unsubmitted `DRAFT` profiles
@@ -489,15 +492,32 @@ connection webhook bearer token and `x-signature` HMAC-SHA256 over the raw body,
 
 Admin user/seller/shop/product/category controls:
 
-- `GET/POST /admin/users`, `GET /admin/users/:id`, suspend/reactivate.
+- `GET/POST /admin/users`, `GET /admin/users/stats`, `GET /admin/users/:id`,
+  suspend/reactivate.
 - `GET /admin/sellers`, detail, approve/reject/suspend/bulk-cancel/reactivate, private
   document stream (proxied through the authenticated admin endpoint).
 - `GET /admin/suspended-sellers/open-orders`.
 - `GET /admin/shops`, suspend/reactivate, dues-grace set/clear.
 - `GET /admin/products`, approve/reject/remove.
 - CRUD `/admin/categories`.
-- `GET /admin/audit-logs`.
+- `GET /admin/audit-logs` (newest first; `entityType`, `action`, `actorId`, `page` and
+  `limit` are optional filters/pagination; omitting filters returns all available logs).
 - `POST /admin/uploads/storage-check`.
+
+Canonical counts (`GET /admin/users/stats`): `allUsers` counts non-deleted users by account
+role; `customers` and `admins` are role counts; `sellers` counts all `SELLER` accounts;
+`approvedSellers` requires role `SELLER` and an `APPROVED` seller profile;
+`pendingApplications`/`rejectedApplications` count submitted seller profiles by status;
+`suspendedSellers` counts suspended profiles. Registration is always `CUSTOMER`; a pending or
+rejected applicant is still a customer and not an approved seller. Suspension does not restore
+the customer role.
+
+Approval gates: operational admin shop/seller controls (dues-grace set/clear, shop
+suspend/reactivate, seller suspend/reactivate/bulk-cancel, payouts create/update, dues
+payments and adjustments) require an `APPROVED` seller profile and otherwise return
+`403 SELLER_NOT_APPROVED`. Viewing applications/documents, approve and reject remain
+available; wrong-state lifecycle transitions return `409 CONFLICT`. Rejected resubmission
+keeps the shop and account unapproved until an admin approves.
 
 Admin content/settings/operations:
 

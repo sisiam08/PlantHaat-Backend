@@ -53,6 +53,45 @@ export class AdminUsersService {
     return paginate(rows, total, page, limit);
   }
 
+  async stats() {
+    const userWhere: Prisma.UserWhereInput = { deletedAt: null };
+    const [
+      allUsers,
+      customers,
+      sellers,
+      approvedSellers,
+      admins,
+      pendingApplications,
+      rejectedApplications,
+      suspendedSellers,
+    ] = await this.prisma.$transaction([
+      this.prisma.user.count({ where: userWhere }),
+      this.prisma.user.count({ where: { ...userWhere, role: "CUSTOMER" } }),
+      this.prisma.user.count({ where: { ...userWhere, role: "SELLER" } }),
+      this.prisma.user.count({
+        where: {
+          ...userWhere,
+          role: "SELLER",
+          sellerProfile: { is: { status: "APPROVED" } },
+        },
+      }),
+      this.prisma.user.count({ where: { ...userWhere, role: "ADMIN" } }),
+      this.prisma.sellerProfile.count({ where: { status: "PENDING" } }),
+      this.prisma.sellerProfile.count({ where: { status: "REJECTED" } }),
+      this.prisma.sellerProfile.count({ where: { status: "SUSPENDED" } }),
+    ]);
+    return {
+      allUsers,
+      customers,
+      sellers,
+      approvedSellers,
+      admins,
+      pendingApplications,
+      rejectedApplications,
+      suspendedSellers,
+    };
+  }
+
   async get(id: string) {
     const user = await this.prisma.user.findFirst({
       where: { id, deletedAt: null },

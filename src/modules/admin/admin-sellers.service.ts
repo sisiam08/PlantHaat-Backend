@@ -121,6 +121,14 @@ export class AdminSellersService {
 
   async approve(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const profile = await this.getOrThrow(id);
+    if (profile.status !== "PENDING") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        profile.status === "APPROVED"
+          ? "Seller is already approved"
+          : "Only pending seller applications can be approved",
+      );
+    }
     const now = new Date();
     const operations: Prisma.PrismaPromise<unknown>[] = [
       this.prisma.sellerProfile.update({
@@ -169,6 +177,12 @@ export class AdminSellersService {
 
   async reject(id: string, reason: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const profile = await this.getOrThrow(id);
+    if (profile.status !== "PENDING") {
+      throw AppException.conflict(
+        ErrorCode.CONFLICT,
+        "Only pending seller applications can be rejected",
+      );
+    }
     const now = new Date();
     await this.prisma.$transaction([
       this.prisma.sellerProfile.update({
@@ -211,6 +225,10 @@ export class AdminSellersService {
     meta: RequestMeta,
   ) {
     const profile = await this.getOrThrow(id);
+    if (profile.status === "SUSPENDED") {
+      throw AppException.conflict(ErrorCode.CONFLICT, "Seller is already suspended");
+    }
+    this.assertApprovedSeller(profile, "Seller must be approved before suspension");
     const openOrderCount = await this.openOrderCount(id);
     await this.prisma.$transaction([
       this.prisma.sellerProfile.update({
@@ -310,7 +328,13 @@ export class AdminSellersService {
     actor: AuthenticatedUser,
     meta: RequestMeta,
   ) {
-    await this.getOrThrow(id);
+    const profile = await this.getOrThrow(id);
+    if (profile.status !== "APPROVED" && profile.status !== "SUSPENDED") {
+      throw AppException.forbidden(
+        ErrorCode.SELLER_NOT_APPROVED,
+        "Seller must be approved before managing their orders",
+      );
+    }
     const open = await this.prisma.shopOrder.findMany({
       where: {
         shop: { sellerProfileId: id },
@@ -417,6 +441,15 @@ export class AdminSellersService {
 
   async reactivate(id: string, actor: AuthenticatedUser, meta: RequestMeta) {
     const profile = await this.getOrThrow(id);
+    if (profile.status === "APPROVED") {
+      throw AppException.conflict(ErrorCode.CONFLICT, "Seller is not suspended");
+    }
+    if (profile.status !== "SUSPENDED") {
+      throw AppException.forbidden(
+        ErrorCode.SELLER_NOT_APPROVED,
+        "Only an approved, suspended seller can be reactivated",
+      );
+    }
     await this.prisma.$transaction([
       this.prisma.sellerProfile.update({
         where: { id },
@@ -470,5 +503,14 @@ export class AdminSellersService {
       throw AppException.notFound(ErrorCode.NOT_FOUND, "Seller not found");
     }
     return profile;
+  }
+
+  private assertApprovedSeller(
+    profile: { status: string },
+    message: string,
+  ): void {
+    if (profile.status !== "APPROVED") {
+      throw AppException.forbidden(ErrorCode.SELLER_NOT_APPROVED, message);
+    }
   }
 }

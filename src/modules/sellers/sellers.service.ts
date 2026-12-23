@@ -13,7 +13,9 @@ import { NotificationsService } from "../notifications/notifications.service";
 import { UploadsService } from "../uploads/uploads.service";
 import { toUniqueSlug } from "../../common/utils/slug";
 import { SettingsService } from "../settings/settings.service";
+import { AuditService } from "../audit/audit.service";
 import { enabledPayoutMethods, isPayoutProvider } from "../../common/payout-methods";
+import type { RequestMeta } from "../../common/utils/request-meta";
 import { SellerContextService } from "./seller-context.service";
 import type { AddDocumentDto } from "./dto/add-document.dto";
 import type { CreatePayoutAccountDto } from "./dto/create-payout-account.dto";
@@ -34,6 +36,7 @@ export class SellersService {
     private readonly notifications: NotificationsService,
     private readonly uploads: UploadsService,
     private readonly settings: SettingsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -150,7 +153,11 @@ export class SellersService {
     return Promise.reject(this.draftOnboardingDisabled());
   }
 
-  async submitApplication(userId: string, dto: SubmitSellerApplicationDto) {
+  async submitApplication(
+    userId: string,
+    dto: SubmitSellerApplicationDto,
+    meta: RequestMeta = {},
+  ) {
     const fullName = dto.personal.fullName.trim();
     if (fullName.length < 2) {
       throw AppException.badRequest(
@@ -482,6 +489,8 @@ export class SellersService {
       return {
         profileId,
         businessName: shopName,
+        actorRole: user.role,
+        previousStatus: existingProfile?.status ?? null,
         oldLogoUrl: existingShop?.logoUrl ?? null,
         oldBannerUrl: existingShop?.bannerUrl ?? null,
       };
@@ -493,6 +502,22 @@ export class SellersService {
     if (submitted.oldBannerUrl && submitted.oldBannerUrl !== bannerUrl) {
       await this.uploads.deleteByUrl(submitted.oldBannerUrl).catch(() => undefined);
     }
+
+    // Record exactly one audit event after the atomic submission commits.
+    await this.audit.record({
+      actorId: userId,
+      actorRole: submitted.actorRole,
+      action: "seller.application.submit",
+      entityType: "SellerProfile",
+      entityId: submitted.profileId,
+      before: submitted.previousStatus ? { status: submitted.previousStatus } : undefined,
+      after: {
+        status: "PENDING",
+        businessName: submitted.businessName,
+        resubmission: submitted.previousStatus === "REJECTED",
+      },
+      ...meta,
+    });
 
     // Admin visibility/notification starts only after the atomic submission
     // transaction has committed.
